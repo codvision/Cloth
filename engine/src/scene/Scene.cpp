@@ -248,6 +248,13 @@ void Scene::beginPlay() {
         registry_.emplace_or_replace<AnimatorStateComponent>(e, state);
     }
 
+    for (auto e : registry_.view<AudioSourceComponent>()) {
+        registry_.emplace_or_replace<AudioSourceStateComponent>(e);
+    }
+    for (auto e : registry_.view<CharacterAudioComponent>()) {
+        registry_.emplace_or_replace<CharacterAudioStateComponent>(e);
+    }
+
     for (auto [e, camera] : registry_.view<SideCameraComponent>().each()) {
         SideCamera sideCamera(camera.settings, plane_.z);
         const entt::entity target = handleOf(camera.target);
@@ -259,7 +266,7 @@ void Scene::beginPlay() {
 void Scene::endPlay() {
     playing_ = false;
     registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent,
-                    AnimatorStateComponent>();
+                    AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent>();
 }
 
 void Scene::update(float dt, const PlayerInput& input) {

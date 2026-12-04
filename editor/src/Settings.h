@@ -25,6 +25,10 @@ struct EditorSettings {
     float snapRotate = 15.0f; // graus
     float snapScale = 0.25f;
 
+    // Som do editor (prévia e modo de jogo)
+    float volume = 0.8f;
+    bool muted = false;
+
     static std::filesystem::path filePath();
     static EditorSettings load();
     void save() const;

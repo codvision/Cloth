@@ -12,11 +12,11 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, projetos. Não depende de janela nem de GPU e é testado sem tela. |
-| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática. |
-| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
+| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets (com prévia de sons). Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF, animação. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF, animação, áudio. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
@@ -69,7 +69,8 @@ e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
 | Recortar / copiar / colar | **Ctrl+X** / **Ctrl+C** / **Ctrl+V** (funciona entre cenas) |
 | Mudar o pai | Arraste uma entidade sobre outra na hierarquia. Solte na borda de cima ou de baixo para reordenar e no cabeçalho de uma camada para tirar do pai. |
 | Prefab | Botão direito na entidade → **Salvar como prefab**. Ele vai para `prefabs/`. Arraste-o do painel Assets para a cena. |
-| Usar um modelo | Arraste um `.glb`/`.gltf` do painel Assets para a cena, ou use **Arquivo → Importar modelo...** |
+| Usar um modelo | Arraste um `.glb`/`.gltf` do painel Assets para a cena, ou use **Arquivo → Importar modelo ou som...** |
+| Sons | Clique duplo num `.wav`/`.ogg` no painel Assets para ouvir. Arraste-o para a cena para criar um som. O botão de alto-falante (canto da barra) liga e desliga o som do editor. |
 | Desfazer / refazer | **Ctrl+Z** / **Ctrl+Y** |
 | Nova / abrir / salvar | **Ctrl+N** / **Ctrl+O** / **Ctrl+S** (Ctrl+Shift+S: salvar como) |
 | Jogar / pausar / avançar quadro | **F5** / **F6** / **F7** |
@@ -94,6 +95,7 @@ meu_jogo/
   cenas/      fases (.izscene)
   modelos/    glTF 2.0 (.glb ou .gltf com seus arquivos)
   prefabs/    grupos de entidades reutilizáveis (.izprefab)
+  sons/       efeitos, ambientes e músicas (.wav ou .ogg)
   texturas/
 ```
 
@@ -101,11 +103,19 @@ meu_jogo/
   `modelos/caixote.glb`. Assim o projeto pode ser movido ou versionado no git sem quebrar.
 - **Recarga automática.** Se você salvar um modelo de novo no Blender, o editor e o
   player recarregam o arquivo sozinhos.
-- **Projeto de exemplo.** Fica em `exemplos/demo`. Os modelos de exemplo são gerados por
-  `tools/gerar_modelos_exemplo.py`.
+- **Projeto de exemplo.** Fica em `exemplos/demo`. Os modelos e sons de exemplo são gerados
+  por `tools/gerar_modelos_exemplo.py` e `tools/gerar_sons_exemplo.py`.
 - **Personagens animados.** Coloque o modelo com esqueleto num filho do jogador e adicione
   **Animação** a ele. O componente toca `idle`, `run`, `jump` e `fall` sozinho conforme o
   personagem se move (os nomes podem ser trocados no inspetor). Veja o `Boneco` da demo.
+- **Sons.** O componente **Som** toca um arquivo ao começar o jogo.
+  - *Posicional* (o padrão): o volume cai com a distância e o som vai para o lado em que
+    está. Na cena, o círculo cheio marca a distância de volume total e o tracejado, o
+    alcance.
+  - *Não posicional*: para música e ambiente.
+  - Cada som pertence a um grupo (efeitos, música, ambiente), e o jogo pode ter um volume
+    para cada grupo.
+  - **Sons do personagem** tocam pulo, pouso e passos sozinhos.
 - **Material.** No inspetor, cor, metálico e rugosidade multiplicam os valores do arquivo
   do modelo. Os predefinidos (pedra, madeira, ouro...) ajudam a começar.
 

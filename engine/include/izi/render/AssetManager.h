@@ -1,7 +1,9 @@
 #pragma once
 
+#include "izi/audio/AudioClip.h"
 #include "izi/render/ModelLibrary.h"
 
+#include <memory>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -28,6 +30,8 @@ public:
     static const std::vector<std::string>& builtinNames();
 
     const GpuModel* model(std::string_view name);
+    // Som do projeto ("sons/pulo.wav"); nullptr se não existir ou não puder ser lido.
+    std::shared_ptr<const AudioClip> audioClip(std::string_view name);
     const std::string* loadError(std::string_view name) const;
 
     // Verifica (no máximo a cada `intervalSeconds`) se arquivos carregados mudaram.
@@ -36,6 +40,7 @@ public:
 
     // Modelos encontrados no projeto (caminhos relativos, em ordem). Atualizado em refresh().
     const std::vector<std::string>& modelFiles() const { return modelFiles_; }
+    const std::vector<std::string>& audioFiles() const { return audioFiles_; }
     void refresh();
 
     ModelLibrary& library() { return library_; }
@@ -46,13 +51,22 @@ private:
         std::string error; // vazio = carregado
     };
 
+    struct AudioEntry {
+        std::filesystem::file_time_type writeTime{};
+        std::shared_ptr<const AudioClip> clip;
+        std::string error;
+    };
+
     bool load(const std::string& name);
+    bool loadAudio(const std::string& name);
     std::filesystem::file_time_type writeTime(const std::string& name) const;
 
     ModelLibrary library_;
     std::filesystem::path root_;
     std::unordered_map<std::string, Entry> entries_;
+    std::unordered_map<std::string, AudioEntry> audio_;
     std::vector<std::string> modelFiles_;
+    std::vector<std::string> audioFiles_;
     std::uint64_t lastCheckTicks_ = 0;
 };
 

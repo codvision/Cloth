@@ -21,12 +21,13 @@ A IziEngine é construída em cima delas:
              │   izi_imgui             │                   │
              ▼                         ▼                   │
           ┌──────────── izi::engine ─────────┐             │
-          │  app/  platform/  render/        │  SDL3       │
+          │  app/  platform/  render/ audio/ │  SDL3       │
           └───────────────┬──────────────────┘             │
                           ▼                                ▼
           ┌──────────── izi::core ───────────────────────────┐
-          │  core/ world/ geometry/ asset/ scene/ systems/   │  GLM, EnTT, JSON,
-          │                                                  │  cgltf, stb_image
+          │  core/ world/ geometry/ asset/ audio/ scene/     │  GLM, EnTT, JSON,
+          │  systems/                                        │  cgltf, stb_image,
+          │                                                  │  stb_vorbis
           └──────────────────────────────────────────────────┘
 ```
 
@@ -40,6 +41,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `world/` | Convenções do mundo lateral: `DepthLayer`, `GameplayPlane` |
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz e caminhos relativos) |
+| `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
@@ -101,11 +103,13 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `ParentComponent` | sim (campo `parent` da entidade) | UUID do pai. Sem ele, a entidade é raiz |
 | `MeshRendererComponent` | sim | Malha (primitiva `cube`/`sphere`/`plane`/`cylinder` ou caminho de modelo do projeto) e material: cor, metálico, rugosidade, emissão, projeta sombra |
 | `PointLightComponent` | sim | Luz pontual: cor, intensidade, alcance. Segue o pai |
+| `AudioSourceComponent` | sim | Som da cena: arquivo, grupo (efeitos, música, ambiente), volume, tom, laço, tocar ao iniciar, posicional com distância cheia e alcance |
+| `CharacterAudioComponent` | sim | Sons de pulo, pouso e passos do personagem (desta entidade ou do pai) |
 | `AnimatorComponent` | sim | Toca os clipes do modelo da entidade: um clipe fixo ou, seguindo o personagem (dela ou de um ancestral), parado/correndo/pulando/caindo. Velocidade e tempo de transição |
 | `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY |
 | `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
-| `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent` | não | Estado de execução, criado em `beginPlay()` |
+| `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -237,6 +241,36 @@ como uniform (`set = 1, binding = 1`) para os pipelines com skin, inclusive o de
 O modelo de exemplo `boneco.glb` (gerado por `tools/gerar_modelos_exemplo.py`) tem os
 clipes `idle`, `run`, `jump` e `fall`.
 
+## Áudio
+
+O som segue a mesma divisão do resto da engine:
+
+- **`izi::core`**:
+  - `AudioClip` decodifica WAV (PCM 8/16/24/32 bits ou float) e Ogg Vorbis (stb_vorbis)
+    para float na memória.
+  - `Mixer` mistura as vozes em estéreo. Faz reamostragem linear, tom, laço, entrada e
+    saída suaves, rampas de volume e pan para não estalar, e um limitador suave no fim.
+    As vozes são agrupadas em efeitos, música e ambiente, cada grupo com seu volume.
+  - `SceneAudio` liga a cena ao mixer, como o `SceneRenderer` liga a cena à GPU.
+  - Nada disso usa SDL, então os testes rodam sem placa de som.
+- **`izi::engine`**: `AudioDevice` abre a saída do sistema e chama `Mixer::mix` na thread de
+  áudio do SDL. Sem dispositivo, a engine continua funcionando, só que em silêncio.
+
+Som posicional para câmera lateral:
+
+- O ouvinte é o ponto onde o olhar da câmera encontra o plano de jogo, não a câmera.
+  Assim o volume é o mesmo para o jogador em qualquer zoom.
+- O volume cai de `minDistance` até `maxDistance`. A profundidade (Z) pesa metade, para o
+  fundo não sumir só por estar atrás.
+- O pan vem da distância em X: cerca de 9 m leva até 80% para um lado.
+
+O `CharacterSystem` conta pulos e pousos (`CharacterStateComponent::jumps/landings`).
+Com esses contadores, o áudio, e no futuro partículas e vibração do controle, reagem sem
+perder eventos entre passos fixos.
+
+Os sons do projeto ficam em `sons/` e passam pelo `AssetManager`, como os modelos: são
+carregados sob demanda e recarregados quando o arquivo muda.
+
 ## Renderização
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
@@ -324,7 +358,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [ ] Scripting de gameplay (Lua ou C++ com hot-reload)
 - [x] Controles (gamepad) com zona morta e analógico proporcional
-- [ ] Áudio espacial por camada
+- [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 2.5D, sons do personagem
+- [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
 - [ ] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
 - [ ] Streaming de níveis por segmentos em X
 

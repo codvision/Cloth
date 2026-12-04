@@ -5,6 +5,7 @@
 #include "Widgets.h"
 
 #include <izi/asset/ModelLoader.h>
+#include <izi/audio/AudioClip.h>
 #include <izi/asset/Project.h>
 #include <izi/core/Text.h>
 #include <izi/render/AssetManager.h>
@@ -14,6 +15,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <format>
 #include <optional>
 #include <system_error>
 
@@ -23,7 +25,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-enum class Kind { Folder, Model, Prefab, Scene, Image, Other };
+enum class Kind { Folder, Model, Prefab, Scene, Image, Audio, Other };
 
 Kind kindOf(const fs::path& path, bool directory) {
     if (directory) {
@@ -31,6 +33,9 @@ Kind kindOf(const fs::path& path, bool directory) {
     }
     if (isModelFile(path)) {
         return Kind::Model;
+    }
+    if (isAudioFile(path)) {
+        return Kind::Audio;
     }
     if (path.extension() == SceneSerializer::kFileExtension) {
         return Kind::Scene;
@@ -51,6 +56,7 @@ ImVec4 kindColor(Kind kind) {
     case Kind::Prefab: return {0.72f, 0.56f, 0.98f, 1.0f};
     case Kind::Scene:  return theme::kAccent;
     case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
+    case Kind::Audio:  return {0.36f, 0.82f, 0.80f, 1.0f};
     case Kind::Other:  return theme::kTextMuted;
     }
     return theme::kTextMuted;
@@ -119,6 +125,19 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
         dl->AddTriangleFilled({a.x + s * 0.08f, b.y - s * 0.08f}, {c.x, c.y - s * 0.05f},
                               {b.x - s * 0.08f, b.y - s * 0.08f}, dim);
         dl->AddCircleFilled({c.x + s * 0.15f, c.y - s * 0.18f}, s * 0.08f, col);
+        break;
+    }
+    case Kind::Audio: {
+        // Forma de onda: barras de alturas diferentes.
+        static constexpr float kBars[] = {0.25f, 0.55f, 0.85f, 0.45f, 0.7f, 0.3f, 0.5f};
+        const float step = s * 0.13f;
+        const float x0 = c.x - step * 3.0f;
+        for (int i = 0; i < 7; ++i) {
+            const float h = s * 0.42f * kBars[i];
+            const float x = x0 + step * static_cast<float>(i);
+            dl->AddRectFilled({x - step * 0.3f, c.y - h}, {x + step * 0.3f, c.y + h}, i % 2 ? dim : col,
+                              step * 0.3f);
+        }
         break;
     }
     case Kind::Other: {
@@ -264,13 +283,29 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             case Kind::Scene:  editor.openScenePath(item.path); break;
             case Kind::Model:  editor.createModelEntity(relative, editor.spawnPoint()); break;
             case Kind::Prefab: editor.instantiatePrefabAt(relative, editor.spawnPoint()); break;
+            case Kind::Audio:
+                if (editor.isPreviewing(relative)) {
+                    editor.stopPreview();
+                } else {
+                    editor.previewAudio(relative);
+                }
+                break;
             default:           revealInFileManager(item.path); break;
             }
         }
         if (hovered) {
-            ImGui::SetTooltip("%s", relative.c_str());
+            if (kind == Kind::Audio) {
+                const auto clip = editor.assets().audioClip(relative);
+                ImGui::SetTooltip("%s\n%s", relative.c_str(),
+                                  clip ? std::format("{:.2f} s · {} · {} Hz\nClique duplo para ouvir",
+                                                     clip->duration(), clip->channels == 2 ? "estéreo" : "mono",
+                                                     clip->sampleRate).c_str()
+                                       : "Não foi possível ler o arquivo");
+            } else {
+                ImGui::SetTooltip("%s", relative.c_str());
+            }
         }
-        if ((kind == Kind::Model || kind == Kind::Prefab) && ImGui::BeginDragDropSource()) {
+        if ((kind == Kind::Model || kind == Kind::Prefab || kind == Kind::Audio) && ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(ui::kAssetPayload, relative.c_str(), relative.size() + 1);
             drawKindIcon(ImGui::GetWindowDrawList(), kind,
                          ImGui::GetCursorScreenPos() + ImVec2(iconSize * 0.5f, iconSize * 0.5f),
@@ -294,6 +329,18 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             if (kind == Kind::Prefab && ImGui::MenuItem("Instanciar na cena")) {
                 editor.instantiatePrefabAt(relative, editor.spawnPoint());
             }
+            if (kind == Kind::Audio) {
+                if (editor.isPreviewing(relative) ? ImGui::MenuItem("Parar") : ImGui::MenuItem("Ouvir")) {
+                    if (editor.isPreviewing(relative)) {
+                        editor.stopPreview();
+                    } else {
+                        editor.previewAudio(relative);
+                    }
+                }
+                if (ImGui::MenuItem("Criar som na cena")) {
+                    editor.createSoundEntity(relative, editor.spawnPoint());
+                }
+            }
             if (ImGui::MenuItem("Mostrar no gerenciador de arquivos")) {
                 revealInFileManager(item.directory ? item.path : item.path.parent_path());
             }
@@ -301,9 +348,16 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
         }
 
         drawKindIcon(dl, kind, {start.x + tile * 0.5f, start.y + tile * 0.42f}, iconSize);
+        if (kind == Kind::Audio && editor.isPreviewing(relative)) {
+            // Tocando agora: moldura na cor de destaque e um "play" no canto.
+            dl->AddRect(start, {start.x + tile, start.y + tile + ImGui::GetTextLineHeight()},
+                        ui::color(theme::kAccent), ui::em(0.3f), 0, ui::em(0.1f));
+            ui::drawIcon(dl, ui::Icon::Play, {start.x + tile - ui::em(0.8f), start.y + ui::em(0.8f)},
+                         ui::em(0.45f), ui::color(theme::kAccent));
+        }
         // Nome centralizado, cortado se for longo.
         // Cenas e prefabs: o ícone já diz o tipo, então a extensão sai do nome.
-        std::string label = (kind == Kind::Scene || kind == Kind::Prefab)
+        std::string label = (kind == Kind::Scene || kind == Kind::Prefab || kind == Kind::Audio)
                                 ? item.path.stem().string()
                                 : item.name;
         const float maxWidth = tile - ui::em(0.3f);
@@ -325,7 +379,7 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
 
     if (shown == 0) {
         ImGui::Spacing();
-        ImGui::TextDisabled(items_.empty() ? "Pasta vazia. Use \"Importar...\" para trazer modelos."
+        ImGui::TextDisabled(items_.empty() ? "Pasta vazia. Use \"Importar...\" para trazer modelos e sons."
                                            : "Nada encontrado.");
     }
     ImGui::EndChild();

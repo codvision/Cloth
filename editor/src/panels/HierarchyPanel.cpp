@@ -45,6 +45,8 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
         dl->AddCircleFilled({center.x, center.y - size * 0.2f}, size * 0.22f, ui::color(theme::kAccent));
         dl->AddRectFilled({center.x - size * 0.25f, center.y + size * 0.05f},
                           {center.x + size * 0.25f, center.y + size * 0.45f}, ui::color(theme::kAccent), 2.0f);
+    } else if (entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>()) {
+        ui::drawIcon(dl, ui::Icon::Sound, center, size * 0.75f, ui::color({0.36f, 0.82f, 0.80f, 1.0f}));
     } else if (const auto* mesh = entity.tryGet<MeshRendererComponent>()) {
         const ImU32 c = ui::color({mesh->color.r, mesh->color.g, mesh->color.b, 1.0f});
         if (mesh->mesh == "sphere") {

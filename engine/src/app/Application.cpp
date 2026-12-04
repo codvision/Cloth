@@ -1,5 +1,6 @@
 #include "izi/app/Application.h"
 
+#include "izi/audio/AudioDevice.h"
 #include "izi/core/Log.h"
 #include "izi/platform/Window.h"
 #include "izi/render/RenderDevice.h"
@@ -54,6 +55,7 @@ int Application::run() {
         window_ = std::make_unique<Window>(
             Window::Config{config_.title, config_.width, config_.height, config_.maximized});
         renderDevice_ = std::make_unique<RenderDevice>(*window_, config_.vsync);
+        audio_ = std::make_unique<AudioDevice>();
         onInit();
         mainLoop();
     } catch (const std::exception& e) {
@@ -175,6 +177,7 @@ void Application::shutdown() {
     if (hadLayers || renderDevice_) {
         onShutdown();
     }
+    audio_.reset();
     renderDevice_.reset();
     window_.reset();
     if (sdlInitialized_) {

@@ -9,6 +9,7 @@
 //   4. Escreva drawComponent() no inspetor do editor (editor/src/panels/InspectorPanel.cpp).
 // Sistemas que usam o componente ficam em src/scene/systems/.
 
+#include "izi/audio/AudioBus.h"
 #include "izi/core/UUID.h"
 #include "izi/scene/SideCamera.h"
 #include "izi/world/DepthLayer.h"
@@ -135,6 +136,38 @@ struct AnimatorComponent {
     std::string fallClip = "fall";
 };
 
+// Som da cena: música, ambiente (vento, chuva) ou um som posicionado (máquina, rio).
+// Com `spatial`, o volume cai com a distância até o ouvinte (o ponto que a câmera
+// acompanha no plano de jogo) e o som vai para a esquerda ou direita conforme o lado.
+struct AudioSourceComponent {
+    static constexpr const char* kKey = "audioSource";
+    static constexpr const char* kLabel = "Som";
+
+    std::string clip;         // caminho no projeto ("sons/vento.ogg")
+    AudioBus bus = AudioBus::Effects;
+    float volume = 1.0f;
+    float pitch = 1.0f;
+    bool loop = true;
+    bool playOnStart = true;
+    bool spatial = true;
+    float minDistance = 2.0f; // até aqui, volume cheio
+    float maxDistance = 25.0f; // daqui em diante, silêncio
+};
+
+// Sons do personagem (desta entidade ou de um pai): pulo, pouso e passos. Os passos
+// acompanham a distância percorrida no chão, então seguem a velocidade da corrida.
+struct CharacterAudioComponent {
+    static constexpr const char* kKey = "characterAudio";
+    static constexpr const char* kLabel = "Sons do personagem";
+
+    std::string jumpClip;
+    std::string landClip;
+    std::string stepClip;
+    float volume = 0.8f;
+    float stepDistance = 1.6f; // metros entre passos
+    float pitchVariation = 0.08f; // ± variação aleatória, para não soar repetitivo
+};
+
 // Pai na hierarquia de entidades. A transformação da entidade passa a ser relativa ao pai.
 // Não é um componente "de inspetor": é salvo como o campo "parent" da entidade.
 // Use Scene::setParent para mudar (verifica ciclos e preserva a posição no mundo).
@@ -194,6 +227,24 @@ struct CharacterStateComponent {
     bool grounded = false;
     float coyote = 0.0f;
     float jumpBuffer = 0.0f;
+    // Contadores de eventos, para sons e efeitos reagirem sem perder nada entre passos fixos.
+    std::uint32_t jumps = 0;
+    std::uint32_t landings = 0;
+    float landingSpeed = 0.0f; // velocidade de queda no último pouso (m/s)
+};
+
+// Estado de execução do áudio (criado em beginPlay).
+struct AudioSourceStateComponent {
+    std::uint32_t voice = 0; // VoiceId do mixer
+    bool started = false;
+};
+
+struct CharacterAudioStateComponent {
+    std::uint32_t jumps = 0;
+    std::uint32_t landings = 0;
+    float stepTravel = 0.0f;
+    float lastX = 0.0f;
+    bool initialized = false;
 };
 
 // Estado de execução do AnimatorComponent (criado em beginPlay).
@@ -219,7 +270,7 @@ struct TypeList {};
 // Ordem = ordem de exibição no inspetor e no arquivo.
 using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
-             AnimatorComponent, BoxCollider2DComponent, CharacterControllerComponent,
-             SideCameraComponent>;
+             AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
+             BoxCollider2DComponent, CharacterControllerComponent, SideCameraComponent>;
 
 } // namespace izi

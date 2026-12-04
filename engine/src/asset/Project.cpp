@@ -39,7 +39,7 @@ std::optional<Info> open(const std::filesystem::path& root) {
 
 bool create(const std::filesystem::path& root, std::string_view name, std::string* error) {
     std::error_code ec;
-    for (const char* dir : {"", "cenas", "modelos", "prefabs", "texturas"}) {
+    for (const char* dir : {"", "cenas", "modelos", "prefabs", "sons", "texturas"}) {
         std::filesystem::create_directories(root / dir, ec);
         if (ec) {
             if (error) {

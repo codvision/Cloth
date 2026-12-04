@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/audio/AudioClip.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/render/SceneRenderer.h>
@@ -306,6 +307,10 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
             point = ray.origin + ray.direction * t;
         }
     }
+    if (isAudioFile(path)) {
+        editor.createSoundEntity(path, point);
+        return;
+    }
     if (path.ends_with(SceneSerializer::kPrefabExtension)) {
         // O prefab mantém a profundidade em que foi salvo; o ponto é onde o raio do mouse
         // cruza essa profundidade (assim um poste de fundo pousa sob o cursor).
@@ -475,23 +480,35 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
     const float s = ImGui::GetFontSize();
     const Entity selected = editor.selected();
 
-    // Alcance da luz selecionada: círculo no plano XY da luz (de frente para a vista lateral).
+    // Alcances da seleção: círculos no plano XY da entidade (de frente para a vista lateral).
+    const auto drawRange = [&](const glm::vec3& center, float radius, ImU32 color, bool dashed) {
+        constexpr int kSegments = 64;
+        ImVec2 points[kSegments];
+        for (int i = 0; i < kSegments; ++i) {
+            const float a = static_cast<float>(i) / kSegments * glm::two_pi<float>();
+            const auto p = toScreen(center + glm::vec3(std::cos(a), std::sin(a), 0.0f) * radius, false);
+            if (!p) {
+                return;
+            }
+            points[i] = *p;
+        }
+        if (!dashed) {
+            dl->AddPolyline(points, kSegments, color, ImDrawFlags_Closed, 1.5f);
+            return;
+        }
+        for (int i = 0; i < kSegments; i += 2) {
+            dl->AddLine(points[i], points[(i + 1) % kSegments], color, 1.5f);
+        }
+    };
     if (selected) {
+        const glm::vec3 center = scene.worldPosition(selected.handle());
         if (const auto* light = selected.tryGet<PointLightComponent>()) {
-            const glm::vec3 center = scene.worldPosition(selected.handle());
-            constexpr int kSegments = 64;
-            ImVec2 points[kSegments];
-            int count = 0;
-            for (int i = 0; i < kSegments; ++i) {
-                const float a = static_cast<float>(i) / kSegments * glm::two_pi<float>();
-                if (auto p = toScreen(center + glm::vec3(std::cos(a), std::sin(a), 0.0f) * light->range, false)) {
-                    points[count++] = *p;
-                }
-            }
-            if (count == kSegments) {
-                dl->AddPolyline(points, count, ui::color({light->color.r, light->color.g, light->color.b, 0.7f}),
-                                ImDrawFlags_Closed, 1.5f);
-            }
+            drawRange(center, light->range, ui::color({light->color.r, light->color.g, light->color.b, 0.7f}), false);
+        }
+        if (const auto* sound = selected.tryGet<AudioSourceComponent>(); sound && sound->spatial) {
+            const ImVec4 teal{0.36f, 0.82f, 0.80f, 0.75f};
+            drawRange(center, sound->minDistance, ui::color(teal), false);
+            drawRange(center, sound->maxDistance, ui::color(teal, 0.6f), true);
         }
     }
 
@@ -499,9 +516,10 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         Entity entity = scene.wrap(handle);
         const auto* light = entity.tryGet<PointLightComponent>();
         const bool camera = entity.has<SideCameraComponent>();
-        const bool empty = !light && !camera && !entity.has<MeshRendererComponent>() &&
+        const bool sound = entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>();
+        const bool empty = !light && !camera && !sound && !entity.has<MeshRendererComponent>() &&
                            !entity.has<CharacterControllerComponent>();
-        if (!light && !camera && !empty) {
+        if (!light && !camera && !sound && !empty) {
             continue;
         }
         const auto center = toScreen(scene.worldPosition(handle));
@@ -520,6 +538,10 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             }
             dl->AddCircleFilled(*center, s * 0.32f, outline);
             dl->AddCircleFilled(*center, s * 0.25f, fill);
+        } else if (sound) {
+            dl->AddCircleFilled(*center, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.8f}));
+            ui::drawIcon(dl, ui::Icon::Sound, *center + ImVec2(s * 0.05f, 0.0f), s * 0.7f,
+                         isSelected ? ui::color(theme::kAccent) : ui::color({0.36f, 0.82f, 0.80f, 1.0f}));
         } else if (camera) {
             dl->AddCircleFilled(*center, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.8f}));
             ui::drawIcon(dl, ui::Icon::Camera, *center, s * 0.8f,

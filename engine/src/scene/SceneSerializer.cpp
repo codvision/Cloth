@@ -145,6 +145,52 @@ void read(const json& j, PointLightComponent& c) {
     read(j, "range", c.range);
 }
 
+void write(json& j, const AudioSourceComponent& c) {
+    j["clip"] = c.clip;
+    j["bus"] = audioBusKey(c.bus);
+    j["volume"] = number(c.volume);
+    j["pitch"] = number(c.pitch);
+    j["loop"] = c.loop;
+    j["playOnStart"] = c.playOnStart;
+    j["spatial"] = c.spatial;
+    j["minDistance"] = number(c.minDistance);
+    j["maxDistance"] = number(c.maxDistance);
+}
+void read(const json& j, AudioSourceComponent& c) {
+    read(j, "clip", c.clip);
+    std::string bus;
+    read(j, "bus", bus);
+    for (std::size_t i = 0; i < kAudioBusCount; ++i) {
+        if (bus == audioBusKey(static_cast<AudioBus>(i))) {
+            c.bus = static_cast<AudioBus>(i);
+        }
+    }
+    read(j, "volume", c.volume);
+    read(j, "pitch", c.pitch);
+    read(j, "loop", c.loop);
+    read(j, "playOnStart", c.playOnStart);
+    read(j, "spatial", c.spatial);
+    read(j, "minDistance", c.minDistance);
+    read(j, "maxDistance", c.maxDistance);
+}
+
+void write(json& j, const CharacterAudioComponent& c) {
+    j["jumpClip"] = c.jumpClip;
+    j["landClip"] = c.landClip;
+    j["stepClip"] = c.stepClip;
+    j["volume"] = number(c.volume);
+    j["stepDistance"] = number(c.stepDistance);
+    j["pitchVariation"] = number(c.pitchVariation);
+}
+void read(const json& j, CharacterAudioComponent& c) {
+    read(j, "jumpClip", c.jumpClip);
+    read(j, "landClip", c.landClip);
+    read(j, "stepClip", c.stepClip);
+    read(j, "volume", c.volume);
+    read(j, "stepDistance", c.stepDistance);
+    read(j, "pitchVariation", c.pitchVariation);
+}
+
 void write(json& j, const BoxCollider2DComponent& c) {
     j["size"] = vec(c.size);
     j["offset"] = vec(c.offset);

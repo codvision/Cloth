@@ -98,6 +98,7 @@ void stepCharacters(Scene& scene, float dt) {
         state.coyote = state.grounded ? controller.coyoteTime : std::max(state.coyote - dt, 0.0f);
         if (state.jumpBuffer > 0.0f && state.coyote > 0.0f) {
             state.velocity.y = controller.jumpSpeed;
+            ++state.jumps;
             state.jumpBuffer = 0.0f;
             state.coyote = 0.0f;
             state.grounded = false;
@@ -124,12 +125,17 @@ void stepCharacters(Scene& scene, float dt) {
             }
         }
 
+        const bool wasGrounded = state.grounded;
         state.grounded = false;
         self.center.y += state.velocity.y * dt;
         for (const Box& solid : solids) {
             if (overlaps(self, solid)) {
                 if (state.velocity.y <= 0.0f) {
                     self.center.y = solid.center.y + solid.half.y + self.half.y;
+                    if (!wasGrounded && !state.grounded) {
+                        ++state.landings;
+                        state.landingSpeed = -state.velocity.y;
+                    }
                     state.grounded = true;
                 } else {
                     self.center.y = solid.center.y - solid.half.y - self.half.y;

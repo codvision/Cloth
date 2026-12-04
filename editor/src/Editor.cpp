@@ -3,6 +3,7 @@
 #include <izi/app/Application.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/asset/Project.h>
+#include <izi/audio/AudioDevice.h>
 #include <izi/platform/Window.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/scene/SceneSerializer.h>
@@ -33,7 +34,11 @@ struct Editor::DialogMailbox {
 namespace {
 
 constexpr SDL_DialogFileFilter kSceneFilter{"Cena da IziEngine", "izscene"};
-constexpr SDL_DialogFileFilter kModelFilter{"Modelo glTF 2.0", "glb;gltf"};
+constexpr SDL_DialogFileFilter kImportFilters[] = {
+    {"Modelos e sons", "glb;gltf;wav;ogg"},
+    {"Modelo glTF 2.0", "glb;gltf"},
+    {"Som (WAV, Ogg Vorbis)", "wav;ogg"},
+};
 
 // Callback dos diálogos do SDL. userdata é um shared_ptr alocado para a chamada:
 // se o editor fechar antes da resposta, a caixa de correio continua válida.
@@ -63,6 +68,7 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Sphere:               return "Esfera";
     case EntityPreset::Cylinder:             return "Cilindro";
     case EntityPreset::Lamp:                 return "Lâmpada";
+    case EntityPreset::Sound:                return "Som";
     case EntityPreset::Platform:             return "Plataforma";
     case EntityPreset::Character:            return "Personagem";
     case EntityPreset::Camera:               return "Câmera lateral";
@@ -85,9 +91,16 @@ Editor::Editor(Application& app)
     tools_.snapMove = settings_.snapMove;
     tools_.snapRotate = settings_.snapRotate;
     tools_.snapScale = settings_.snapScale;
+
+    AssetManager& assetManager = app_.renderDevice().assets();
+    sceneAudio_ = std::make_unique<SceneAudio>(
+        app_.audio().mixer(), [&assetManager](const std::string& path) { return assetManager.audioClip(path); });
+    applyVolume();
 }
 
 Editor::~Editor() {
+    stopPreview();
+    sceneAudio_.reset();
     saveSettings();
     log::removeSink(logSink_);
 }
@@ -266,6 +279,16 @@ Entity Editor::buildPreset(EntityPreset preset) {
         renderer.emissiveIntensity = 8.0f;
         renderer.castShadows = false;
         e.add<PointLightComponent>();
+        break;
+    }
+    case EntityPreset::Sound: {
+        layer(DepthLayer::Gameplay);
+        AudioSourceComponent source;
+        const auto& files = assets().audioFiles();
+        if (!files.empty()) {
+            source.clip = files.front();
+        }
+        e.add<AudioSourceComponent>(source);
         break;
     }
     case EntityPreset::Platform:
@@ -669,7 +692,7 @@ void Editor::showFileDialog(DialogKind kind) {
         break;
     case DialogKind::ImportModel:
         SDL_ShowOpenFileDialog(onDialogResult<DialogKind::ImportModel>, request, window,
-                               &kModelFilter, 1, nullptr, false);
+                               kImportFilters, static_cast<int>(std::size(kImportFilters)), nullptr, false);
         break;
     }
 }
@@ -778,8 +801,49 @@ void Editor::importModel() {
     showFileDialog(DialogKind::ImportModel);
 }
 
+void Editor::importAudioFrom(const std::filesystem::path& source) {
+    namespace fs = std::filesystem;
+    std::string error;
+    if (!loadAudio(source, &error)) {
+        notify("Som inválido: " + error, true);
+        return;
+    }
+    const fs::path folder = projectRoot() / "sons";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const fs::path destination = folder / source.filename();
+    fs::copy_file(source, destination, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        notify("Falha ao copiar o som: " + ec.message(), true);
+        return;
+    }
+    assets().refresh();
+    const std::string relative = project::relativeAssetPath(projectRoot(), destination);
+    notify("Som importado: " + relative);
+    createSoundEntity(relative, spawnPoint_);
+}
+
+Entity Editor::createSoundEntity(const std::string& clipPath, const glm::vec3& position) {
+    Entity created;
+    const std::string name = std::filesystem::path(clipPath).stem().string();
+    execute("Criar som " + name, [&] {
+        created = scene_.createEntity(name);
+        created.get<TransformComponent>().position = position;
+        created.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        AudioSourceComponent audio;
+        audio.clip = clipPath;
+        created.add<AudioSourceComponent>(audio);
+    });
+    select(created);
+    return created;
+}
+
 void Editor::importModelFrom(const std::filesystem::path& source) {
     namespace fs = std::filesystem;
+    if (isAudioFile(source)) {
+        importAudioFrom(source);
+        return;
+    }
     std::string error;
     if (!loadModel(source, &error)) {
         notify("Modelo inválido: " + error, true);
@@ -870,6 +934,49 @@ void Editor::stop() {
         selection_ = UUID::null();
     }
     ++version_;
+}
+
+void Editor::updateAudio(float dt) {
+    Mixer& mixer = app_.audio().mixer();
+    mixer.setPaused(mode_ == Mode::Paused);
+    sceneAudio_->update(scene_, dt);
+    if (previewVoice_ && !mixer.isPlaying(previewVoice_)) {
+        previewVoice_ = 0;
+        previewPath_.clear();
+    }
+}
+
+void Editor::previewAudio(const std::string& path) {
+    stopPreview();
+    auto clip = assets().audioClip(path);
+    if (!clip) {
+        const std::string* error = assets().loadError(path);
+        notify("Não foi possível tocar " + path + (error ? ": " + *error : std::string()), true);
+        return;
+    }
+    if (settings_.muted) {
+        notify("O som do editor está desligado (botão de som na barra)");
+    }
+    VoiceParams params;
+    params.bus = AudioBus::Effects;
+    previewVoice_ = app_.audio().mixer().play(std::move(clip), params);
+    previewPath_ = previewVoice_ ? path : std::string();
+}
+
+void Editor::stopPreview() {
+    if (previewVoice_) {
+        app_.audio().mixer().stop(previewVoice_);
+    }
+    previewVoice_ = 0;
+    previewPath_.clear();
+}
+
+bool Editor::isPreviewing(const std::string& path) const {
+    return previewVoice_ != 0 && previewPath_ == path;
+}
+
+void Editor::applyVolume() {
+    app_.audio().mixer().setMasterVolume(settings_.muted ? 0.0f : settings_.volume);
 }
 
 void Editor::stepFrame() {

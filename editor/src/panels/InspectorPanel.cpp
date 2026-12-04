@@ -5,6 +5,7 @@
 #include "Widgets.h"
 
 #include <izi/asset/ModelLoader.h>
+#include <izi/audio/AudioClip.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/SceneRenderer.h>
 
@@ -207,6 +208,114 @@ void clipProperty(DrawContext& ctx, const char* label, std::string& value, const
         ImGui::EndCombo();
     }
     ImGui::PopID();
+}
+
+// Som do projeto: lista os .wav/.ogg, aceita arrastar do painel Assets e tem um botão
+// para ouvir.
+void audioClipProperty(DrawContext& ctx, const char* label, std::string& value, const char* tooltip = nullptr) {
+    Editor& ed = ctx.editor;
+    AssetManager& assets = ed.assets();
+    ui::propertyRow(label, tooltip);
+    ImGui::PushID(label);
+    const float button = ImGui::GetFrameHeight() * 1.25f;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::BeginCombo("##som", value.empty() ? "(nenhum)" : value.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("(nenhum)", value.empty()) && !value.empty()) {
+            ed.execute("Trocar som", [&] { value.clear(); });
+        }
+        if (assets.audioFiles().empty()) {
+            ImGui::TextDisabled("Nenhum .wav/.ogg na pasta do projeto");
+        }
+        for (const std::string& name : assets.audioFiles()) {
+            if (ImGui::Selectable(name.c_str(), name == value) && name != value) {
+                ed.execute("Trocar som", [&] { value = name; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (isAudioFile(path) && path != value) {
+                ed.execute("Trocar som", [&] { value = path; });
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::SameLine();
+    const bool previewing = ed.isPreviewing(value);
+    if (ui::iconButton("##ouvir", previewing ? ui::Icon::Stop : ui::Icon::Play, previewing,
+                       previewing ? "Parar" : "Ouvir", !value.empty())) {
+        if (previewing) {
+            ed.stopPreview();
+        } else {
+            ed.previewAudio(value);
+        }
+    }
+    if (const std::string* error = value.empty() ? nullptr : assets.loadError(value)) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(1);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(theme::kError, "Não carregou: %s", error->c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopID();
+}
+
+void drawComponent(DrawContext& ctx, AudioSourceComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        audioClipProperty(ctx, "Som", c.clip, "Arquivo .wav ou .ogg do projeto. Arraste do painel Assets.");
+        if (!c.clip.empty()) {
+            if (const auto clip = ed.assets().audioClip(c.clip)) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextDisabled("%.2f s, %s, %d Hz", static_cast<double>(clip->duration()),
+                                    clip->channels == 2 ? "estéreo" : "mono", clip->sampleRate);
+            }
+        }
+        ui::propertyRow("Grupo", "Grupo de volume: o jogo pode ter um volume para cada.");
+        if (ImGui::BeginCombo("##grupo", audioBusLabel(c.bus))) {
+            for (std::size_t i = 0; i < kAudioBusCount; ++i) {
+                const auto bus = static_cast<AudioBus>(i);
+                if (ImGui::Selectable(audioBusLabel(bus), bus == c.bus) && bus != c.bus) {
+                    ed.execute("Mudar grupo de som", [&] { c.bus = bus; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::sliderProperty(ed, "Volume", c.volume, 0.0f, 2.0f, "Ajustar som");
+        ui::floatProperty(ed, "Tom", c.pitch, 0.01f, 0.25f, 4.0f, "Ajustar som", "%.2f",
+                          "1 = original; 2 = uma oitava acima e mais rápido.");
+        ui::checkboxProperty(ed, "Repetir", c.loop, "Ajustar som");
+        ui::checkboxProperty(ed, "Tocar ao iniciar", c.playOnStart, "Ajustar som");
+        ui::checkboxProperty(ed, "Posicional", c.spatial, "Ajustar som",
+                             "Volume cai com a distância até a câmera e o som vai para o lado "
+                             "em que está. Desligado: música e ambiente que tocam igual em "
+                             "toda a fase.");
+        if (c.spatial) {
+            ui::floatProperty(ed, "Distância cheia", c.minDistance, 0.1f, 0.0f, 500.0f, "Ajustar som",
+                              "%.1f m", "Até esta distância, o volume é total.");
+            ui::floatProperty(ed, "Alcance", c.maxDistance, 0.1f, 0.1f, 1000.0f, "Ajustar som", "%.1f m",
+                              "Daqui em diante, silêncio. O círculo na cena mostra o alcance.");
+        }
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, CharacterAudioComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        audioClipProperty(ctx, "Pulo", c.jumpClip);
+        audioClipProperty(ctx, "Pouso", c.landClip, "Mais alto quanto maior a queda.");
+        audioClipProperty(ctx, "Passo", c.stepClip, "Toca a cada \"Distância do passo\" percorrida no chão.");
+        ui::sliderProperty(ed, "Volume", c.volume, 0.0f, 2.0f, "Ajustar sons do personagem");
+        ui::floatProperty(ed, "Distância do passo", c.stepDistance, 0.01f, 0.2f, 5.0f,
+                          "Ajustar sons do personagem", "%.2f m");
+        ui::sliderProperty(ed, "Variação de tom", c.pitchVariation, 0.0f, 0.3f, "Ajustar sons do personagem",
+                           "%.2f", "Cada som sai um pouco mais grave ou agudo, para não repetir igual.");
+        ui::endProperties();
+    }
 }
 
 void drawComponent(DrawContext& ctx, AnimatorComponent& c) {

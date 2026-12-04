@@ -7,6 +7,9 @@ add_library(izi_core STATIC
     src/core/Log.cpp
     src/core/UUID.cpp
     src/core/Text.cpp
+    src/audio/AudioClip.cpp
+    src/audio/Mixer.cpp
+    src/audio/SceneAudio.cpp
     src/world/DepthLayer.cpp
     src/geometry/MeshData.cpp
     src/geometry/Primitives.cpp
@@ -36,6 +39,7 @@ add_library(izi_engine STATIC
     src/app/Application.cpp
     src/app/Input.cpp
     src/app/Layer.cpp
+    src/audio/AudioDevice.cpp
     src/platform/Window.cpp
     src/render/AssetManager.cpp
     src/render/ModelLibrary.cpp

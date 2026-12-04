@@ -12,6 +12,7 @@ namespace izi {
 
 class Window;
 class RenderDevice;
+class AudioDevice;
 
 struct AppConfig {
     std::string title = "IziEngine";
@@ -48,6 +49,7 @@ public:
 
     Window& window() { return *window_; }
     RenderDevice& renderDevice() { return *renderDevice_; }
+    AudioDevice& audio() { return *audio_; }
     Input& input() { return input_; }
     const Input& input() const { return input_; }
     const AppConfig& config() const { return config_; }
@@ -65,6 +67,7 @@ private:
     Input input_;
     std::unique_ptr<Window> window_;
     std::unique_ptr<RenderDevice> renderDevice_;
+    std::unique_ptr<AudioDevice> audio_;
     std::vector<std::unique_ptr<Layer>> layers_;
     bool running_ = false;
     bool sdlInitialized_ = false;

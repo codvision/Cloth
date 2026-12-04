@@ -1,0 +1,192 @@
+#include "izi/audio/SceneAudio.h"
+
+#include "izi/scene/Scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+
+namespace izi {
+
+namespace {
+
+// Largura (m) do plano de jogo que vai de um lado ao outro do estéreo: perto da metade
+// da largura visível numa câmera lateral típica.
+constexpr float kPanWidth = 9.0f;
+constexpr float kMaxPan = 0.8f; // nunca só num ouvido: soa artificial
+
+const CharacterStateComponent* findCharacter(const Scene& scene, entt::entity e) {
+    const entt::registry& registry = scene.registry();
+    int guard = 0;
+    for (entt::entity current = e; current != entt::null && guard < 256;
+         current = scene.parentOf(current), ++guard) {
+        if (const auto* state = registry.try_get<CharacterStateComponent>(current)) {
+            return state;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+SceneAudio::SceneAudio(Mixer& mixer, ClipLoader loader) : mixer_(mixer), loader_(std::move(loader)) {}
+
+SceneAudio::~SceneAudio() {
+    stopAll();
+}
+
+float SceneAudio::attenuation(float distance, float minDistance, float maxDistance) {
+    minDistance = std::max(minDistance, 0.0f);
+    maxDistance = std::max(maxDistance, minDistance + 0.01f);
+    if (distance <= minDistance) {
+        return 1.0f;
+    }
+    if (distance >= maxDistance) {
+        return 0.0f;
+    }
+    const float x = (distance - minDistance) / (maxDistance - minDistance);
+    return (1.0f - x) * (1.0f - x); // cai rápido no começo e some sem degrau no fim
+}
+
+glm::vec3 SceneAudio::listenerPosition(const CameraData& camera, float gameplayZ) {
+    const glm::mat4 world = glm::inverse(camera.view);
+    const glm::vec3 forward = -glm::vec3(world[2]);
+    if (std::abs(forward.z) > 0.05f) {
+        const float t = (gameplayZ - camera.position.z) / forward.z;
+        if (t > 0.0f) {
+            return camera.position + forward * t;
+        }
+    }
+    return {camera.position.x, camera.position.y, gameplayZ};
+}
+
+SceneAudio::Spatial SceneAudio::spatialize(const glm::vec3& source, const glm::vec3& listener,
+                                           float minDistance, float maxDistance) {
+    glm::vec3 delta = source - listener;
+    delta.z *= 0.5f; // profundidade pesa menos: o fundo não pode sumir só por estar atrás
+    Spatial result;
+    result.gain = attenuation(glm::length(delta), minDistance, maxDistance);
+    result.pan = std::clamp(delta.x / kPanWidth, -1.0f, 1.0f) * kMaxPan;
+    return result;
+}
+
+float SceneAudio::random() {
+    seed_ = seed_ * 1664525u + 1013904223u;
+    return static_cast<float>(seed_ >> 8) / static_cast<float>(1u << 23) - 1.0f;
+}
+
+void SceneAudio::stopAll() {
+    for (const VoiceId voice : voices_) {
+        mixer_.stop(voice, 0.15f);
+    }
+    voices_.clear();
+    active_ = false;
+}
+
+void SceneAudio::playOneShot(const std::string& clip, const glm::vec3& position, float volume,
+                             float pitchVariation) {
+    if (clip.empty() || volume <= 0.0f) {
+        return;
+    }
+    auto data = loader_(clip);
+    if (!data) {
+        return;
+    }
+    const Spatial spatial = spatialize(position, listener_, 4.0f, 30.0f);
+    VoiceParams params;
+    params.gain = volume * spatial.gain;
+    params.pan = spatial.pan;
+    params.pitch = 1.0f + random() * pitchVariation;
+    params.bus = AudioBus::Effects;
+    if (const VoiceId voice = mixer_.play(std::move(data), params)) {
+        voices_.push_back(voice);
+    }
+}
+
+void SceneAudio::update(Scene& scene, float dt) {
+    (void)dt;
+    if (!scene.isPlaying()) {
+        if (active_) {
+            stopAll();
+        }
+        return;
+    }
+    active_ = true;
+    const float planeZ = scene.gameplayPlane().z;
+    if (const auto camera = scene.activeCamera()) {
+        listener_ = listenerPosition(*camera, planeZ);
+    }
+
+    entt::registry& registry = scene.registry();
+    for (auto [e, source, state] : registry.view<const AudioSourceComponent, AudioSourceStateComponent>().each()) {
+        const glm::vec3 position = scene.worldPosition(e);
+        Spatial spatial;
+        if (source.spatial) {
+            spatial = spatialize(position, listener_, source.minDistance, source.maxDistance);
+        }
+        const float gain = source.volume * spatial.gain;
+        if (!state.started) {
+            state.started = true;
+            if (!source.playOnStart || source.clip.empty()) {
+                continue;
+            }
+            auto clip = loader_(source.clip);
+            if (!clip) {
+                continue;
+            }
+            VoiceParams params;
+            params.gain = gain;
+            params.pan = spatial.pan;
+            params.pitch = source.pitch;
+            params.loop = source.loop;
+            params.bus = source.bus;
+            params.fadeIn = source.loop ? 0.3f : 0.0f; // laços entram sem estalo
+            state.voice = mixer_.play(std::move(clip), params);
+            if (state.voice) {
+                voices_.push_back(state.voice);
+            }
+        } else if (state.voice) {
+            mixer_.setGainPan(state.voice, gain, spatial.pan);
+        }
+    }
+
+    for (auto [e, sounds, state] : registry.view<const CharacterAudioComponent, CharacterAudioStateComponent>().each()) {
+        const CharacterStateComponent* character = findCharacter(scene, e);
+        if (!character) {
+            continue;
+        }
+        const glm::vec3 position = scene.worldPosition(e);
+        if (!state.initialized) {
+            state.initialized = true;
+            state.jumps = character->jumps;
+            state.landings = character->landings;
+            state.lastX = position.x;
+            continue;
+        }
+        if (character->jumps != state.jumps) {
+            state.jumps = character->jumps;
+            playOneShot(sounds.jumpClip, position, sounds.volume, sounds.pitchVariation);
+        }
+        if (character->landings != state.landings) {
+            state.landings = character->landings;
+            const float strength = std::clamp(character->landingSpeed / 15.0f, 0.3f, 1.0f);
+            playOneShot(sounds.landClip, position, sounds.volume * strength, sounds.pitchVariation);
+            state.stepTravel = sounds.stepDistance * 0.5f; // o próximo passo vem logo depois
+        }
+        const float moved = std::abs(position.x - state.lastX);
+        state.lastX = position.x;
+        if (character->grounded && std::abs(character->velocity.x) > 0.5f && moved < 2.0f) {
+            state.stepTravel += moved;
+            if (state.stepTravel >= sounds.stepDistance) {
+                state.stepTravel = std::fmod(state.stepTravel, std::max(sounds.stepDistance, 0.1f));
+                playOneShot(sounds.stepClip, position, sounds.volume * 0.6f, sounds.pitchVariation);
+            }
+        }
+    }
+
+    // Esquece vozes que já terminaram (o mixer as removeu sozinho).
+    std::erase_if(voices_, [&](VoiceId voice) { return !mixer_.isPlaying(voice); });
+}
+
+} // namespace izi

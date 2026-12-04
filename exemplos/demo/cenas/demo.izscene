@@ -2211,6 +2211,17 @@
     },
     {
       "components": {
+        "audioSource": {
+          "bus": "ambient",
+          "clip": "sons/zumbido.wav",
+          "loop": true,
+          "maxDistance": 7.0,
+          "minDistance": 1.0,
+          "pitch": 1.0,
+          "playOnStart": true,
+          "spatial": true,
+          "volume": 0.35
+        },
         "layer": {
           "layer": "background"
         },
@@ -2336,6 +2347,17 @@
     },
     {
       "components": {
+        "audioSource": {
+          "bus": "ambient",
+          "clip": "sons/zumbido.wav",
+          "loop": true,
+          "maxDistance": 7.0,
+          "minDistance": 1.0,
+          "pitch": 1.0,
+          "playOnStart": true,
+          "spatial": true,
+          "volume": 0.35
+        },
         "layer": {
           "layer": "background"
         },
@@ -2461,6 +2483,17 @@
     },
     {
       "components": {
+        "audioSource": {
+          "bus": "ambient",
+          "clip": "sons/zumbido.wav",
+          "loop": true,
+          "maxDistance": 7.0,
+          "minDistance": 1.0,
+          "pitch": 1.0,
+          "playOnStart": true,
+          "spatial": true,
+          "volume": 0.35
+        },
         "layer": {
           "layer": "background"
         },
@@ -3171,6 +3204,14 @@
             1.7
           ]
         },
+        "characterAudio": {
+          "jumpClip": "sons/pulo.wav",
+          "landClip": "sons/pouso.wav",
+          "pitchVariation": 0.08,
+          "stepClip": "sons/passo.wav",
+          "stepDistance": 1.6,
+          "volume": 0.8
+        },
         "characterController": {
           "airAcceleration": 25.0,
           "coyoteTime": 0.1,
@@ -3303,6 +3344,43 @@
       },
       "id": "e8ecc830d3382eab",
       "name": "Câmera"
+    },
+    {
+      "components": {
+        "audioSource": {
+          "bus": "ambient",
+          "clip": "sons/vento.wav",
+          "loop": true,
+          "maxDistance": 25.0,
+          "minDistance": 2.0,
+          "pitch": 1.0,
+          "playOnStart": true,
+          "spatial": false,
+          "volume": 0.6
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "transform": {
+          "position": [
+            0.0,
+            4.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "5e7a0c1d9b3f2a64",
+      "name": "Vento"
     }
   ],
   "environment": {

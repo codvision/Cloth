@@ -4,6 +4,7 @@
 #include "Widgets.h"
 
 #include <izi/app/Application.h>
+#include <izi/audio/AudioDevice.h>
 #include <izi/render/RenderDevice.h>
 
 #include <SDL3/SDL.h>
@@ -77,6 +78,7 @@ bool EditorLayer::onQuitRequested() {
 // Simulação: só roda no modo de jogo
 // ---------------------------------------------------------------------------
 void EditorLayer::onUpdate(float dt) {
+    editor_->updateAudio(dt);
     if (editor_->mode() != Mode::Play) {
         return;
     }
@@ -236,7 +238,7 @@ void EditorLayer::drawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Novo projeto...")) ed.chooseNewProjectFolder();
         if (ImGui::MenuItem("Abrir pasta do projeto...")) ed.chooseProjectFolder();
-        if (ImGui::MenuItem("Importar modelo...", nullptr, false, ed.isEditing())) ed.importModel();
+        if (ImGui::MenuItem("Importar modelo ou som...", nullptr, false, ed.isEditing())) ed.importModel();
         ImGui::Separator();
         if (ImGui::MenuItem("Sair")) ed.requestQuit();
         ImGui::EndMenu();
@@ -358,6 +360,20 @@ void EditorLayer::drawToolbar() {
         ImGui::SameLine();
         if (ui::iconButton("##passo", ui::Icon::Step, false, "Avançar um passo (F7)")) {
             ed.stepFrame();
+        }
+
+        // Direita: som do editor
+        ImGui::SameLine(ImGui::GetWindowWidth() - button - ImGui::GetStyle().WindowPadding.x - ui::em(0.4f));
+        EditorSettings& settings = ed.settings();
+        const std::string soundTip =
+            settings.muted ? std::string("Som desligado — clique para ligar")
+                           : std::format("Som ligado ({:.0f}%) — clique para desligar\n"
+                                         "Volume em Editar → Preferências",
+                                         settings.volume * 100.0f);
+        if (ui::iconButton("##som", settings.muted ? ui::Icon::Muted : ui::Icon::Sound, false, soundTip.c_str())) {
+            settings.muted = !settings.muted;
+            ed.applyVolume();
+            ed.saveSettings();
         }
     }
     ImGui::End();
@@ -495,7 +511,7 @@ void EditorLayer::drawModals() {
         case Kind::SaveScene:   question = "Salvar a cena em:"; action = "Salvar"; break;
         case Kind::OpenProject: question = "Pasta do projeto:"; break;
         case Kind::NewProject:  question = "Criar projeto na pasta:"; action = "Criar"; break;
-        case Kind::ImportModel: question = "Modelo a importar (.glb ou .gltf):"; action = "Importar"; break;
+        case Kind::ImportModel: question = "Modelo ou som a importar (.glb, .gltf, .wav ou .ogg):"; action = "Importar"; break;
         }
         ImGui::TextUnformatted(question);
         ImGui::SetNextItemWidth(ui::em(32.0f));
@@ -536,6 +552,19 @@ void EditorLayer::drawModals() {
         ImGui::DragFloat("Girar (graus)", &tools.snapRotate, 0.5f, 1.0f, 90.0f, "%.0f");
         ImGui::SetNextItemWidth(ui::em(8.0f));
         ImGui::DragFloat("Escalar", &tools.snapScale, 0.01f, 0.01f, 5.0f, "%.2f");
+        ImGui::SeparatorText("Som");
+        float percent = settings.volume * 100.0f;
+        ImGui::SetNextItemWidth(ui::em(8.0f));
+        if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f%%")) {
+            settings.volume = percent / 100.0f;
+            ed.applyVolume();
+        }
+        if (ImGui::Checkbox("Sem som", &settings.muted)) {
+            ed.applyVolume();
+        }
+        if (!ed.app().audio().available()) {
+            ImGui::TextColored(theme::kWarning, "Nenhuma saída de áudio encontrada neste computador.");
+        }
         ImGui::Spacing();
         ImGui::TextDisabled("Salvas em %s", EditorSettings::filePath().string().c_str());
         ImGui::Spacing();

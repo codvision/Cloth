@@ -104,6 +104,23 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
         dl->AddTriangleFilled({c.x + s * 0.25f, c.y}, {c.x + s * 0.85f, c.y - s * 0.45f},
                               {c.x + s * 0.85f, c.y + s * 0.45f}, col);
         break;
+    case Icon::Sound:
+    case Icon::Muted: {
+        // Alto-falante: corpo e cone; ondas (ligado) ou um X (mudo).
+        dl->AddRectFilled({c.x - s * 0.85f, c.y - s * 0.28f}, {c.x - s * 0.45f, c.y + s * 0.28f}, col, 1.0f);
+        dl->AddQuadFilled({c.x - s * 0.5f, c.y - s * 0.28f}, {c.x - s * 0.05f, c.y - s * 0.7f},
+                          {c.x - s * 0.05f, c.y + s * 0.7f}, {c.x - s * 0.5f, c.y + s * 0.28f}, col);
+        if (icon == Icon::Sound) {
+            dl->PathArcTo({c.x - s * 0.1f, c.y}, s * 0.45f, -0.8f, 0.8f, 10);
+            dl->PathStroke(col, 0, t);
+            dl->PathArcTo({c.x - s * 0.1f, c.y}, s * 0.85f, -0.8f, 0.8f, 14);
+            dl->PathStroke(col, 0, t);
+        } else {
+            dl->AddLine({c.x + s * 0.25f, c.y - s * 0.35f}, {c.x + s * 0.85f, c.y + s * 0.35f}, col, t);
+            dl->AddLine({c.x + s * 0.25f, c.y + s * 0.35f}, {c.x + s * 0.85f, c.y - s * 0.35f}, col, t);
+        }
+        break;
+    }
     case Icon::Plus:
         dl->AddLine({c.x - s * 0.6f, c.y}, {c.x + s * 0.6f, c.y}, col, t * 1.2f);
         dl->AddLine({c.x, c.y - s * 0.6f}, {c.x, c.y + s * 0.6f}, col, t * 1.2f);

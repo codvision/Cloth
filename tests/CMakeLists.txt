@@ -11,10 +11,12 @@ add_executable(izi_tests
     test_model.cpp
     test_hierarchy.cpp
     test_animation.cpp
+    test_audio.cpp
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)
-target_compile_definitions(izi_tests PRIVATE IZI_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/exemplos")
+target_compile_definitions(izi_tests PRIVATE IZI_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/exemplos"
+                                             IZI_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_test(NAME izi_tests COMMAND izi_tests)
 
 # Testes da engine que usam o SDL mas não abrem janela nem GPU (entrada, por exemplo).

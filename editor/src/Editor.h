@@ -3,6 +3,7 @@
 #include "Settings.h"
 #include "UndoStack.h"
 
+#include <izi/audio/SceneAudio.h>
 #include <izi/core/Log.h>
 #include <izi/scene/Scene.h>
 
@@ -35,12 +36,13 @@ enum class EntityPreset {
     Backdrop,
     ForegroundSilhouette,
     Lamp,
+    Sound,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
-    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Backdrop,
-    EntityPreset::ForegroundSilhouette,
+    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Sound,
+    EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
 
@@ -122,6 +124,8 @@ public:
 
     // Cria uma entidade que usa um modelo do projeto (caminho relativo), com desfazer.
     Entity createModelEntity(const std::string& modelPath, const glm::vec3& position);
+    // Cria uma entidade com um som do projeto (posicional, em laço), com desfazer.
+    Entity createSoundEntity(const std::string& clipPath, const glm::vec3& position);
 
     // ---- Hierarquia -----------------------------------------------------
     enum class Placement { Inside, Before, After };
@@ -155,7 +159,7 @@ public:
     void chooseProjectFolder();   // diálogo: abrir pasta de projeto
     void chooseNewProjectFolder(); // diálogo: criar projeto numa pasta
     void createProject(const std::filesystem::path& root);
-    void importModel();           // diálogo: copiar um .glb/.gltf para modelos/
+    void importModel();           // diálogo: copiar um modelo (modelos/) ou som (sons/) para o projeto
 
     // ---- Arquivos -------------------------------------------------------
     enum class PendingAction { None, NewScene, NewDemo, Open, OpenPath, Quit };
@@ -194,6 +198,13 @@ public:
     void stepFrame();
     bool consumeStep() { return std::exchange(stepRequested_, false); }
 
+    // ---- Áudio ----------------------------------------------------------
+    void updateAudio(float dt);        // a cada quadro: sons da cena no modo de jogo
+    void previewAudio(const std::string& path); // ouvir um som do projeto (para o anterior)
+    void stopPreview();
+    bool isPreviewing(const std::string& path) const;
+    void applyVolume(); // volume e mudo das preferências no mixer
+
     // ---- Avisos ---------------------------------------------------------
     void notify(std::string text, bool error = false);
     const std::deque<Toast>& toasts() const { return toasts_; }
@@ -215,6 +226,7 @@ private:
     void processDialogResults();
     void updateWindowTitle();
     Entity buildPreset(EntityPreset preset);
+    void importAudioFrom(const std::filesystem::path& source);
 
     Application& app_;
     Scene scene_;
@@ -246,6 +258,10 @@ private:
     glm::vec3 spawnPoint_{0.0f, 2.0f, 0.0f};
     std::deque<Toast> toasts_;
     std::shared_ptr<log::MemorySink> logSink_;
+
+    std::unique_ptr<SceneAudio> sceneAudio_;
+    VoiceId previewVoice_ = 0;
+    std::string previewPath_;
 };
 
 } // namespace izi::editor

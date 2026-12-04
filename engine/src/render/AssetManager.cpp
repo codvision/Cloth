@@ -50,6 +50,7 @@ void AssetManager::setRoot(const fs::path& root) {
         library_.remove(name);
     }
     entries_.clear();
+    audio_.clear();
     root_ = std::move(absolute);
     log::info("Pasta do projeto: {}", root_.string());
     refresh();
@@ -102,7 +103,41 @@ const GpuModel* AssetManager::model(std::string_view name) {
 
 const std::string* AssetManager::loadError(std::string_view name) const {
     const auto it = entries_.find(std::string(name));
-    return it == entries_.end() || it->second.error.empty() ? nullptr : &it->second.error;
+    if (it != entries_.end()) {
+        return it->second.error.empty() ? nullptr : &it->second.error;
+    }
+    const auto audio = audio_.find(std::string(name));
+    return audio == audio_.end() || audio->second.error.empty() ? nullptr : &audio->second.error;
+}
+
+bool AssetManager::loadAudio(const std::string& name) {
+    AudioEntry& entry = audio_[name];
+    entry.writeTime = writeTime(name);
+    std::string error;
+    auto clip = izi::loadAudio(root_ / fs::path(name), &error);
+    if (!clip) {
+        entry.error = error;
+        entry.clip.reset();
+        log::error("Não foi possível carregar o som '{}': {}", name, error);
+        return false;
+    }
+    log::info("Som '{}' carregado: {:.2f} s, {} canal(is), {} Hz", name, clip->duration(), clip->channels,
+              clip->sampleRate);
+    entry.error.clear();
+    entry.clip = std::make_shared<const AudioClip>(std::move(*clip));
+    return true;
+}
+
+std::shared_ptr<const AudioClip> AssetManager::audioClip(std::string_view name) {
+    if (name.empty()) {
+        return nullptr;
+    }
+    const std::string key(name);
+    if (const auto it = audio_.find(key); it != audio_.end()) {
+        return it->second.clip; // nullptr se falhou: tenta de novo quando o arquivo mudar
+    }
+    loadAudio(key);
+    return audio_[key].clip;
 }
 
 std::vector<std::string> AssetManager::checkForChanges(double intervalSeconds) {
@@ -121,11 +156,21 @@ std::vector<std::string> AssetManager::checkForChanges(double intervalSeconds) {
             }
         }
     }
+    for (auto& [name, entry] : audio_) {
+        const fs::file_time_type time = writeTime(name);
+        if (time != fs::file_time_type{} && time != entry.writeTime) {
+            log::info("'{}' mudou no disco; recarregando", name);
+            if (loadAudio(name)) {
+                reloaded.push_back(name);
+            }
+        }
+    }
     return reloaded;
 }
 
 void AssetManager::refresh() {
     modelFiles_.clear();
+    audioFiles_.clear();
     std::error_code ec;
     if (root_.empty() || !fs::is_directory(root_, ec)) {
         return;
@@ -146,9 +191,12 @@ void AssetManager::refresh() {
         }
         if (it->is_regular_file(ec) && isModelFile(it->path())) {
             modelFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
+        } else if (it->is_regular_file(ec) && isAudioFile(it->path())) {
+            audioFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
         }
     }
     std::sort(modelFiles_.begin(), modelFiles_.end());
+    std::sort(audioFiles_.begin(), audioFiles_.end());
 }
 
 } // namespace izi

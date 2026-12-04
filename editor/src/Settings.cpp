@@ -87,6 +87,8 @@ EditorSettings EditorSettings::load() {
     }
     read(j, "reopenLastScene", settings.reopenLastScene);
     read(j, "showGrid", settings.showGrid);
+    read(j, "volume", settings.volume);
+    read(j, "muted", settings.muted);
     read(j, "snap", settings.snap);
     read(j, "lockToGameplayPlane", settings.lockToGameplayPlane);
     read(j, "snapMove", settings.snapMove);
@@ -111,6 +113,8 @@ void EditorSettings::save() const {
     }
     j["reopenLastScene"] = reopenLastScene;
     j["showGrid"] = showGrid;
+    j["volume"] = volume;
+    j["muted"] = muted;
     j["snap"] = snap;
     j["lockToGameplayPlane"] = lockToGameplayPlane;
     j["snapMove"] = snapMove;
