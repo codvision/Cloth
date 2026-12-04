@@ -109,6 +109,17 @@ void read(const json& j, MeshRendererComponent& c) {
     read(j, "castShadows", c.castShadows);
 }
 
+void write(json& j, const PointLightComponent& c) {
+    j["color"] = vec(c.color);
+    j["intensity"] = number(c.intensity);
+    j["range"] = number(c.range);
+}
+void read(const json& j, PointLightComponent& c) {
+    read(j, "color", c.color);
+    read(j, "intensity", c.intensity);
+    read(j, "range", c.range);
+}
+
 void write(json& j, const BoxCollider2DComponent& c) {
     j["size"] = vec(c.size);
     j["offset"] = vec(c.offset);

@@ -71,7 +71,10 @@ e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
 | Nova / abrir / salvar | **Ctrl+N** / **Ctrl+O** / **Ctrl+S** (Ctrl+Shift+S: salvar como) |
 | Jogar / pausar / avançar quadro | **F5** / **F6** / **F7** |
 
-No modo de jogo: **A/D** ou setas para andar e **Espaço** (ou W, seta para cima) para pular. O que você
+No modo de jogo: **A/D** ou setas para andar e **Espaço** (ou W, seta para cima) para pular.
+Com controle (Xbox, PlayStation, Switch e outros que o SDL reconhece): analógico esquerdo
+ou direcional para andar e o botão de baixo (A/Cruz) para pular. No player, **Start** ou
+**R** reinicia a fase. O que você
 mudar enquanto joga é descartado ao parar, como em outras engines.
 
 Com a trava de plano ligada (ícone laranja na barra da cena), objetos do plano de jogo

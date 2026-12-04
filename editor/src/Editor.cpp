@@ -246,6 +246,7 @@ Entity Editor::buildPreset(EntityPreset preset) {
         renderer.emissive = {1.0f, 0.72f, 0.4f};
         renderer.emissiveIntensity = 8.0f;
         renderer.castShadows = false;
+        e.add<PointLightComponent>();
         break;
     }
     case EntityPreset::Platform:

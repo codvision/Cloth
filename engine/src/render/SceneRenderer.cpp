@@ -42,6 +42,9 @@ struct FrameUniforms {
     glm::vec4 skyZenith;
     glm::vec4 groundRadiance;
     glm::mat4 lightViewProjection;
+    glm::vec4 pointLightCount; // x: quantidade
+    glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
+    glm::vec4 pointRadiance[SceneRenderer::kMaxPointLights];
 };
 
 struct MaterialUniforms {
@@ -354,6 +357,34 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
 // Quadro
 // ---------------------------------------------------------------------------
 
+void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& camera,
+                                       const glm::mat4& viewProjection) {
+    lights_.clear();
+    const Frustum frustum = Frustum::fromMatrix(viewProjection);
+    for (auto [e, light] : scene.registry().view<const PointLightComponent>().each()) {
+        const float range = std::max(light.range, 0.01f);
+        if (light.intensity <= 0.0f) {
+            continue;
+        }
+        const glm::vec3 position = scene.worldPosition(e);
+        // Só luzes cuja esfera de alcance toca a vista.
+        if (!frustum.intersects(Aabb{position - glm::vec3(range), position + glm::vec3(range)})) {
+            continue;
+        }
+        lights_.push_back({position, range, light.color * light.intensity});
+    }
+    // Com mais luzes que o limite, ficam as mais próximas da câmera.
+    if (lights_.size() > static_cast<std::size_t>(kMaxPointLights)) {
+        const auto score = [&](const PointLight& l) {
+            return glm::distance(l.position, camera.position) - l.range;
+        };
+        std::partial_sort(lights_.begin(), lights_.begin() + kMaxPointLights, lights_.end(),
+                          [&](const PointLight& a, const PointLight& b) { return score(a) < score(b); });
+        lights_.resize(kMaxPointLights);
+    }
+    stats_.pointLights = static_cast<std::uint32_t>(lights_.size());
+}
+
 void SceneRenderer::collectDrawItems(const Scene& scene) {
     items_.clear();
     AssetManager& assets = device_.assets();
@@ -472,6 +503,7 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
 
     collectDrawItems(scene);
+    collectPointLights(scene, camera, viewProjection);
 
     const bool shadows = env.shadows && env.sunIntensity > 0.0f;
     glm::mat4 lightViewProjection{1.0f};
@@ -543,7 +575,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     const float sunHeight = std::max(-env.sunDirection().y, 0.0f);
     const glm::vec3 groundRadiance =
         env.groundColor * 0.25f * (sunColor * sunHeight + env.skyColor * env.skyIntensity);
-    const FrameUniforms frame{
+    FrameUniforms frame{
         glm::vec4(env.sunDirection(), 0.0f),
         glm::vec4(sunColor, 0.0f),
         glm::vec4(env.skyColor * env.skyIntensity, 0.0f),
@@ -556,7 +588,14 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(env.skyZenithColor, 0.0f),
         glm::vec4(groundRadiance, 0.0f),
         lightViewProjection,
+        glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
+        {},
+        {},
     };
+    for (std::size_t i = 0; i < lights_.size(); ++i) {
+        frame.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
+        frame.pointRadiance[i] = glm::vec4(lights_[i].radiance, 0.0f);
+    }
 
     const Frustum frustum = Frustum::fromMatrix(viewProjection);
     SDL_GPUGraphicsPipeline* bound = nullptr;

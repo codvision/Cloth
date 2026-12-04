@@ -3,7 +3,9 @@
 #include "common.glsl"
 
 // Iluminação física (PBR metallic/roughness, GGX + Smith + Schlick), sol com sombra,
-// ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
+// luzes pontuais, ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
+
+#define MAX_POINT_LIGHTS 16 // igual a SceneRenderer::kMaxPointLights
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vNormal;
@@ -31,6 +33,9 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 skyZenith;      // rgb: cor do céu no alto (o que superfícies lisas refletem)
     vec4 groundRadiance; // rgb: brilho aproximado do chão iluminado (reflexos para baixo)
     mat4 lightViewProj;
+    vec4 pointLightCount;                      // x: quantidade
+    vec4 pointPositionRange[MAX_POINT_LIGHTS]; // xyz: posição, w: alcance
+    vec4 pointRadiance[MAX_POINT_LIGHTS];      // rgb: cor * intensidade
 } f;
 
 layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
@@ -80,6 +85,28 @@ vec3 environmentRadiance(vec3 dir) {
     return mix(horizon, f.groundRadiance.rgb, min(-dir.y * 3.0, 1.0));
 }
 
+// Resposta de uma luz direcional (difuso + especular) já multiplicada por N.L.
+vec3 directLight(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float a, vec3 f0) {
+    float NdotL = max(dot(n, l), 0.0);
+    if (NdotL <= 0.0) {
+        return vec3(0.0);
+    }
+    vec3 h = normalize(v + l);
+    float NdotV = max(dot(n, v), 1e-4);
+    vec3 F = fresnelSchlick(max(dot(v, h), 0.0), f0);
+    vec3 kd = (1.0 - F) * (1.0 - metallic);
+    vec3 specular = F * distributionGGX(max(dot(n, h), 0.0), a) * visibilitySmith(NdotV, NdotL, a) * PI;
+    return (kd * albedo + specular) * NdotL;
+}
+
+// Queda física (inverso do quadrado) que chega suavemente a zero no alcance
+// (Karis, "Real Shading in Unreal Engine 4").
+float pointAttenuation(float distance, float range) {
+    float ratio = distance / range;
+    float window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
+    return window * window / (distance * distance + 1.0);
+}
+
 float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
     if (f.shadowParams.x < 0.5) {
         return 1.0;
@@ -127,7 +154,6 @@ void main() {
     float dist = length(toCamera);
     vec3 v = toCamera / max(dist, 1e-4);
     vec3 l = normalize(-f.sunDirection.xyz);
-    vec3 h = normalize(v + l);
 
     vec3 albedo = base.rgb;
     vec4 mr = texture(metallicRoughnessMap, vUv);
@@ -139,15 +165,24 @@ void main() {
 
     float NdotL = max(dot(n, l), 0.0);
     float NdotV = max(dot(n, v), 1e-4);
-    float NdotH = max(dot(n, h), 0.0);
-    float VdotH = max(dot(v, h), 0.0);
 
     // Sol. As intensidades da engine já incluem o fator PI (intensidade 1 = Lambert puro).
-    vec3 F = fresnelSchlick(VdotH, f0);
-    vec3 kd = (1.0 - F) * (1.0 - metallic);
-    vec3 specular = F * distributionGGX(NdotH, a) * visibilitySmith(NdotV, NdotL, a) * PI;
     float shadow = NdotL > 0.0 ? sunShadow(vWorldPos, n, NdotL) : 0.0;
-    vec3 color = (kd * albedo + specular) * f.sunColor.rgb * NdotL * shadow;
+    vec3 color = directLight(n, v, l, albedo, metallic, a, f0) * f.sunColor.rgb * shadow;
+
+    // Luzes pontuais.
+    int pointCount = int(f.pointLightCount.x);
+    for (int i = 0; i < pointCount; ++i) {
+        vec3 toLight = f.pointPositionRange[i].xyz - vWorldPos;
+        float d = length(toLight);
+        float range = f.pointPositionRange[i].w;
+        if (d >= range) {
+            continue;
+        }
+        vec3 pl = toLight / max(d, 1e-4);
+        color += directLight(n, v, pl, albedo, metallic, a, f0) * f.pointRadiance[i].rgb *
+                 pointAttenuation(d, range);
+    }
 
     // Ambiente: céu/chão na normal (difuso) e na reflexão (especular).
     vec3 r = reflect(-v, n);

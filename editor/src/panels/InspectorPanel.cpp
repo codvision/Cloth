@@ -6,6 +6,7 @@
 
 #include <izi/asset/ModelLoader.h>
 #include <izi/render/AssetManager.h>
+#include <izi/render/SceneRenderer.h>
 
 #include <imgui_stdlib.h>
 
@@ -164,6 +165,20 @@ void drawComponent(DrawContext& ctx, MeshRendererComponent& c) {
         ui::checkboxProperty(ed, "Projeta sombra", c.castShadows, "Ajustar material");
         ui::endProperties();
     }
+}
+
+void drawComponent(DrawContext& ctx, PointLightComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        ui::colorProperty(ed, "Cor", c.color, "Ajustar luz");
+        ui::floatProperty(ed, "Intensidade", c.intensity, 0.05f, 0.0f, 1000.0f, "Ajustar luz",
+                          "%.2f", "Brilho a 1 m de distância (1 = sol de intensidade 1).");
+        ui::floatProperty(ed, "Alcance", c.range, 0.05f, 0.1f, 100.0f, "Ajustar luz", "%.2f m",
+                          "Até onde a luz chega. Menor = mais barato e mais localizado.");
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("Até %d luzes pontuais por quadro (as mais próximas da câmera).",
+                        SceneRenderer::kMaxPointLights);
 }
 
 void drawComponent(DrawContext& ctx, BoxCollider2DComponent& c) {

@@ -135,6 +135,7 @@ void buildDemoScene(Scene& scene) {
         lightMaterial.emissive = {1.0f, 0.72f, 0.4f};
         lightMaterial.emissiveIntensity = 8.0f;
         lightMaterial.castShadows = false;
+        light.add<PointLightComponent>();
         scene.setParent(light, group);
     }
 

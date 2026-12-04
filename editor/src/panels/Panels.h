@@ -123,6 +123,14 @@ private:
     bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
     void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);
     void drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    // Ícones de entidades sem malha visível (luzes, câmeras, grupos) e o alcance da luz
+    // selecionada. Os ícones também podem ser clicados para selecionar.
+    void drawSceneIcons(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    struct IconHit {
+        entt::entity handle;
+        ImVec2 center;
+    };
+    std::vector<IconHit> iconHits_;
     void focusOnSelection(Editor& editor);
 
     SceneRenderer& renderer_;

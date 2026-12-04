@@ -35,7 +35,7 @@ public:
         if (input.pressed(SDL_SCANCODE_ESCAPE)) {
             app().quit();
         }
-        if (input.pressed(SDL_SCANCODE_R)) {
+        if (input.pressed(SDL_SCANCODE_R) || input.pressed(SDL_GAMEPAD_BUTTON_START)) {
             loadScene();
         }
         app().renderDevice().assets().checkForChanges(); // modelos editados aparecem na hora

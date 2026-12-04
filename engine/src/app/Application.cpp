@@ -44,6 +44,10 @@ int Application::run() {
         return 1;
     }
     sdlInitialized_ = true;
+    // Controles são opcionais: sem eles a engine continua funcionando.
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        log::warn("Controles indisponíveis: {}", SDL_GetError());
+    }
 
     int exitCode = 0;
     try {
@@ -174,6 +178,7 @@ void Application::shutdown() {
     renderDevice_.reset();
     window_.reset();
     if (sdlInitialized_) {
+        input_.closeGamepads();
         SDL_Quit();
         sdlInitialized_ = false;
     }

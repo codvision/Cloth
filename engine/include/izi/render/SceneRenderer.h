@@ -28,6 +28,7 @@ struct RenderStats {
     std::uint32_t drawCalls = 0;       // objetos desenhados na câmera
     std::uint32_t shadowDrawCalls = 0; // objetos desenhados no mapa de sombra
     std::uint32_t culled = 0;          // objetos fora da câmera (não desenhados)
+    std::uint32_t pointLights = 0;     // luzes pontuais usadas no quadro
 };
 
 // Desenha uma cena num RenderTarget. Etapas de cada quadro:
@@ -39,6 +40,7 @@ struct RenderStats {
 class SceneRenderer {
 public:
     static constexpr std::uint32_t kShadowMapSize = 2048;
+    static constexpr int kMaxPointLights = 16; // igual a MAX_POINT_LIGHTS em lit.frag
 
     explicit SceneRenderer(RenderDevice& device);
     ~SceneRenderer();
@@ -65,6 +67,12 @@ private:
         bool doubleSided;
     };
 
+    struct PointLight {
+        glm::vec3 position;
+        float range;
+        glm::vec3 radiance; // cor * intensidade
+    };
+
     struct FrameTextures {
         glm::uvec2 size{0};
         SDL_GPUTexture* hdr = nullptr;
@@ -80,6 +88,8 @@ private:
     void releaseFrameTextures();
 
     void collectDrawItems(const Scene& scene);
+    void collectPointLights(const Scene& scene, const CameraData& camera,
+                            const glm::mat4& viewProjection);
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
                                          float aspect) const;
     void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
@@ -113,6 +123,7 @@ private:
     std::uint32_t shadowFormat_ = 0;
     FrameTextures frame_;
     std::vector<DrawItem> items_;
+    std::vector<PointLight> lights_;
     RenderStats stats_;
 };
 

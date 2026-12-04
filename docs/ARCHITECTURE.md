@@ -100,6 +100,7 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `LayerComponent` | sim | Camada de profundidade |
 | `ParentComponent` | sim (campo `parent` da entidade) | UUID do pai. Sem ele, a entidade é raiz |
 | `MeshRendererComponent` | sim | Malha (primitiva `cube`/`sphere`/`plane`/`cylinder` ou caminho de modelo do projeto) e material: cor, metálico, rugosidade, emissão, projeta sombra |
+| `PointLightComponent` | sim | Luz pontual: cor, intensidade, alcance. Segue o pai |
 | `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY |
 | `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
@@ -224,6 +225,8 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
 2. **Cena em HDR (RGBA16F).**
    - PBR metal/rugosidade: GGX, Smith, Schlick. Mapas de cor, metal/rugosidade, normal
      (tangentes do arquivo ou calculadas na importação), oclusão e emissão.
+   - Até 16 luzes pontuais por quadro: as que tocam a vista, priorizando as mais próximas
+     da câmera. A queda é pelo inverso do quadrado, suavizada até zero no alcance.
    - Luz ambiente hemisférica. O reflexo especular usa o gradiente do céu e do chão, com a
      aproximação de BRDF do ambiente de Karis.
    - Névoa atmosférica que ganha a cor do sol na direção dele.
@@ -247,7 +250,10 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 
 - `izi::core` compila com avisos estritos (`-Wconversion`, `-Wshadow`, ...). O CI liga
   `IZI_WARNINGS_AS_ERRORS`.
-- Os testes do núcleo rodam sem GPU: `ctest --preset debug`.
+- Os testes rodam sem GPU nem janela: `ctest --preset debug`.
+  - `izi_tests` testa o núcleo.
+  - `izi_engine_tests` testa as partes da engine que usam o SDL sem abrir janela, como a
+    entrada com um controle virtual.
 - As dependências têm versões fixas em `cmake/Dependencies.cmake`. Para atualizar uma,
   basta mudar uma linha.
 
@@ -280,7 +286,9 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 ### Fase 4: Visual realista
 - [x] Sombras do sol ajustadas à câmera lateral
 - [ ] Sombras de luzes locais
-- [ ] Luzes pontuais e spot, com image-based lighting
+- [x] Luzes pontuais (até 16 por quadro)
+- [ ] Luzes spot, sombras de luzes locais, forward+ por clusters para muitas luzes
+- [ ] Image-based lighting
 - [ ] Neblina volumétrica e feixes de luz
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
 - [x] HDR, bloom, ACES, vinheta, FXAA
@@ -290,7 +298,9 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Jolt Physics travado no plano (rampas, objetos empurráveis)
 - [ ] Skinning e blending de animação, IK de pés e mãos
 - [ ] Scripting de gameplay (Lua ou C++ com hot-reload)
-- [ ] Áudio espacial por camada; gamepad
+- [x] Controles (gamepad) com zona morta e analógico proporcional
+- [ ] Áudio espacial por camada
+- [ ] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
 - [ ] Streaming de níveis por segmentos em X
 
 ### Fase 6: Produção

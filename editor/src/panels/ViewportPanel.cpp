@@ -1,7 +1,5 @@
 #include "panels/Panels.h"
 
-#include <izi/scene/SceneSerializer.h>
-
 #include "Editor.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -9,8 +7,10 @@
 #include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/render/SceneRenderer.h>
+#include <izi/scene/SceneSerializer.h>
 
 #include <ImGuizmo.h>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
@@ -137,6 +137,11 @@ void ViewportPanel::draw(Editor& editor) {
         gizmoWasUsing_ = false;
     }
 
+    if (!gameView) {
+        drawSceneIcons(editor, origin, size);
+    } else {
+        iconHits_.clear();
+    }
     drawOverlay(editor, origin, size);
 
     // Clique esquerdo seleciona (se não estiver no gizmo nem nos botões sobrepostos).
@@ -228,8 +233,12 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
         break;
     }
 
+    // O gizmo trabalha no espaço do mundo; com pai, o resultado volta para o espaço local.
+    Scene& scene = editor.scene();
     auto& transform = entity.get<TransformComponent>();
-    glm::mat4 matrix = transform.matrix();
+    const entt::entity parent = scene.parentOf(entity.handle());
+    const glm::mat4 parentWorld = parent == entt::null ? glm::mat4(1.0f) : scene.worldMatrix(parent);
+    glm::mat4 matrix = parentWorld * transform.matrix();
     const glm::mat4 view = camera_.view();
     const glm::mat4 projection = camera_.gizmoProjection(size.x / size.y);
     const bool snapping = tools.snap || ImGui::GetIO().KeyCtrl;
@@ -244,15 +253,15 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
         editor.beginContinuousEdit();
     }
     if (using_) {
-        float t[3], r[3], s[3];
-        ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(matrix), t, r, s);
+        TransformComponent local;
+        local.setFromMatrix(glm::inverse(parentWorld) * matrix);
         // Só grava o que a ferramenta altera: evita acumular erro de arredondamento.
         if (tools.gizmo == GizmoTool::Translate) {
-            transform.position = glm::make_vec3(t);
+            transform.position = local.position;
         } else if (tools.gizmo == GizmoTool::Rotate) {
-            transform.rotation = glm::make_vec3(r);
+            transform.rotation = local.rotation;
         } else {
-            transform.scale = glm::make_vec3(s);
+            transform.scale = local.scale;
         }
         editor.markDirty();
     }
@@ -315,6 +324,15 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
 }
 
 void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) {
+    // Ícones (luzes, câmeras, grupos) têm prioridade: são pequenos e ficam por cima.
+    const float iconRadius = ImGui::GetFontSize() * 0.75f;
+    for (auto it = iconHits_.rbegin(); it != iconHits_.rend(); ++it) {
+        const ImVec2 d = mouse - it->center;
+        if (d.x * d.x + d.y * d.y <= iconRadius * iconRadius) {
+            editor.select(editor.scene().wrap(it->handle));
+            return;
+        }
+    }
     const Ray ray = mouseRay(mouse, origin, size);
     const glm::vec3 rayOrigin = ray.origin;
     const glm::vec3 rayDirection = ray.direction;
@@ -353,6 +371,91 @@ void ViewportPanel::focusOnSelection(Editor& editor) {
     }
     const Aabb world = box.transformed(editor.scene().worldMatrix(entity.handle()));
     camera_.focus(world.center(), std::max(glm::length(world.extents()), 0.5f));
+}
+
+void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const ImVec2& size) {
+    iconHits_.clear();
+    Scene& scene = editor.scene();
+    const glm::mat4 viewProjection = camera_.gizmoProjection(size.x / size.y) * camera_.view();
+    // `onlyVisible`: descarta pontos fora da vista (ícones); linhas podem sair da tela.
+    const auto toScreen = [&](const glm::vec3& world, bool onlyVisible = true) -> std::optional<ImVec2> {
+        const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0f);
+        if (clip.w <= 0.05f) {
+            return std::nullopt; // atrás da câmera
+        }
+        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+        if (onlyVisible && (std::abs(ndc.x) > 1.2f || std::abs(ndc.y) > 1.2f)) {
+            return std::nullopt;
+        }
+        return ImVec2{origin.x + (ndc.x * 0.5f + 0.5f) * size.x,
+                      origin.y + (0.5f - ndc.y * 0.5f) * size.y};
+    };
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(origin, origin + size, true);
+    const float s = ImGui::GetFontSize();
+    const Entity selected = editor.selected();
+
+    // Alcance da luz selecionada: círculo no plano XY da luz (de frente para a vista lateral).
+    if (selected) {
+        if (const auto* light = selected.tryGet<PointLightComponent>()) {
+            const glm::vec3 center = scene.worldPosition(selected.handle());
+            constexpr int kSegments = 64;
+            ImVec2 points[kSegments];
+            int count = 0;
+            for (int i = 0; i < kSegments; ++i) {
+                const float a = static_cast<float>(i) / kSegments * glm::two_pi<float>();
+                if (auto p = toScreen(center + glm::vec3(std::cos(a), std::sin(a), 0.0f) * light->range, false)) {
+                    points[count++] = *p;
+                }
+            }
+            if (count == kSegments) {
+                dl->AddPolyline(points, count, ui::color({light->color.r, light->color.g, light->color.b, 0.7f}),
+                                ImDrawFlags_Closed, 1.5f);
+            }
+        }
+    }
+
+    for (entt::entity handle : scene.entities()) {
+        Entity entity = scene.wrap(handle);
+        const auto* light = entity.tryGet<PointLightComponent>();
+        const bool camera = entity.has<SideCameraComponent>();
+        const bool empty = !light && !camera && !entity.has<MeshRendererComponent>() &&
+                           !entity.has<CharacterControllerComponent>();
+        if (!light && !camera && !empty) {
+            continue;
+        }
+        const auto center = toScreen(scene.worldPosition(handle));
+        if (!center) {
+            continue;
+        }
+        const bool isSelected = entity == selected;
+        const ImU32 outline = isSelected ? ui::color(theme::kAccent) : ui::color({0.05f, 0.05f, 0.06f, 0.75f});
+        if (light) {
+            // Lâmpada: disco na cor da luz com raios.
+            const ImU32 fill = ui::color({light->color.r, light->color.g, light->color.b, 1.0f});
+            for (int i = 0; i < 8; ++i) {
+                const float a = static_cast<float>(i) * glm::quarter_pi<float>();
+                const ImVec2 dir{std::cos(a), std::sin(a)};
+                dl->AddLine(*center + dir * (s * 0.42f), *center + dir * (s * 0.62f), fill, 1.5f);
+            }
+            dl->AddCircleFilled(*center, s * 0.32f, outline);
+            dl->AddCircleFilled(*center, s * 0.25f, fill);
+        } else if (camera) {
+            dl->AddCircleFilled(*center, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.8f}));
+            ui::drawIcon(dl, ui::Icon::Camera, *center, s * 0.8f,
+                         isSelected ? ui::color(theme::kAccent) : ui::color({0.55f, 0.75f, 1.0f, 1.0f}));
+        } else {
+            // Grupo / entidade vazia: losango vazado.
+            const float r = s * 0.35f;
+            const ImVec2 c = *center;
+            dl->AddQuad({c.x, c.y - r}, {c.x + r, c.y}, {c.x, c.y + r}, {c.x - r, c.y},
+                        isSelected ? ui::color(theme::kAccent) : ui::color({0.85f, 0.87f, 0.9f, 0.7f}),
+                        2.0f);
+        }
+        iconHits_.push_back({handle, *center});
+    }
+    dl->PopClipRect();
 }
 
 void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size) {
@@ -435,7 +538,7 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
     // ---- Dicas (rodapé)
     const char* hint = editor.mode() == Mode::Edit
                            ? "Clique: selecionar   Botão direito: girar vista   Meio ou Shift+direito: mover vista   Roda: zoom"
-                           : (focused_ ? "A/D: andar   Espaço: pular   F5: parar"
+                           : (focused_ ? "A/D ou analógico: andar   Espaço ou A/Cruz: pular   F5: parar"
                                        : "Clique na cena para controlar o personagem");
     const ImVec2 hintSize = ImGui::CalcTextSize(hint);
     const ImVec2 hintPos{origin.x + pad, origin.y + size.y - hintSize.y - pad};

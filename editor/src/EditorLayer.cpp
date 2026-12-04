@@ -334,8 +334,9 @@ void EditorLayer::drawStatusBar() {
 
         // Estatísticas à direita
         const std::string stats = std::format(
-            "{} entidades   {} draws   {:.0f} FPS ({:.1f} ms)   {}", ed.scene().entityCount(),
-            sceneRenderer_->stats().drawCalls, ImGui::GetIO().Framerate,
+            "{} entidades   {} draws   {} luzes   {:.0f} FPS ({:.1f} ms)   {}",
+            ed.scene().entityCount(), sceneRenderer_->stats().drawCalls,
+            sceneRenderer_->stats().pointLights, ImGui::GetIO().Framerate,
             1000.0f / std::max(ImGui::GetIO().Framerate, 1.0f), app().renderDevice().backendName());
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats.c_str()).x - ui::em(0.8f));
         ImGui::TextDisabled("%s", stats.c_str());

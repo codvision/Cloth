@@ -103,6 +103,17 @@ struct MeshRendererComponent {
     bool castShadows = true;
 };
 
+// Luz pontual (lâmpadas, tochas, telas). Ilumina tudo dentro do alcance, sem sombra
+// por enquanto. A posição é a da entidade no mundo (segue o pai).
+struct PointLightComponent {
+    static constexpr const char* kKey = "pointLight";
+    static constexpr const char* kLabel = "Luz pontual";
+
+    glm::vec3 color{1.0f, 0.78f, 0.52f}; // linear
+    float intensity = 6.0f;               // 1 = o brilho do sol de intensidade 1 a 1 m
+    float range = 8.0f;                   // metros; a luz some suavemente até zero aqui
+};
+
 // Pai na hierarquia de entidades. A transformação da entidade passa a ser relativa ao pai.
 // Não é um componente "de inspetor": é salvo como o campo "parent" da entidade.
 // Use Scene::setParent para mudar (verifica ciclos e preserva a posição no mundo).
@@ -174,7 +185,7 @@ struct TypeList {};
 
 // Ordem = ordem de exibição no inspetor e no arquivo.
 using SerializableComponents =
-    TypeList<TransformComponent, LayerComponent, MeshRendererComponent, BoxCollider2DComponent,
-             CharacterControllerComponent, SideCameraComponent>;
+    TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
+             BoxCollider2DComponent, CharacterControllerComponent, SideCameraComponent>;
 
 } // namespace izi

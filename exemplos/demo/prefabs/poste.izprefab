@@ -94,6 +94,15 @@
           "metallic": 0.0,
           "roughness": 0.9
         },
+        "pointLight": {
+          "color": [
+            1.0,
+            0.78,
+            0.52
+          ],
+          "intensity": 6.0,
+          "range": 8.0
+        },
         "transform": {
           "position": [
             0.0,
