@@ -20,6 +20,10 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
+*As capturas foram feitas num servidor sem GPU, com renderização por software (lavapipe).
+Por isso o FPS da barra de status é baixo. Numa placa de vídeo comum, a cena de
+demonstração roda a centenas de quadros por segundo.*
+
 ## Compilar
 
 Requisitos (Ubuntu 24.04 ou equivalente):
