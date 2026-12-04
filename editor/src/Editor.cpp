@@ -77,10 +77,29 @@ Editor::Editor(Application& app)
       logSink_(std::make_shared<log::MemorySink>()) {
     log::addSink(logSink_);
     buildDemoScene(scene_);
+
+    settings_ = EditorSettings::load();
+    tools_.snap = settings_.snap;
+    tools_.lockToGameplayPlane = settings_.lockToGameplayPlane;
+    tools_.showGrid = settings_.showGrid;
+    tools_.snapMove = settings_.snapMove;
+    tools_.snapRotate = settings_.snapRotate;
+    tools_.snapScale = settings_.snapScale;
 }
 
 Editor::~Editor() {
+    saveSettings();
     log::removeSink(logSink_);
+}
+
+void Editor::saveSettings() {
+    settings_.snap = tools_.snap;
+    settings_.lockToGameplayPlane = tools_.lockToGameplayPlane;
+    settings_.showGrid = tools_.showGrid;
+    settings_.snapMove = tools_.snapMove;
+    settings_.snapRotate = tools_.snapRotate;
+    settings_.snapScale = tools_.snapScale;
+    settings_.save();
 }
 
 // ---------------------------------------------------------------------------
@@ -587,6 +606,8 @@ bool Editor::saveTo(std::filesystem::path path) {
     scenePath_ = path;
     dirty_ = false;
     setProjectRoot(project::findRoot(path));
+    settings_.addRecentScene(path);
+    saveSettings();
     notify("Cena salva: " + path.filename().string());
     return true;
 }
@@ -607,6 +628,8 @@ bool Editor::loadFrom(const std::filesystem::path& path) {
     ++version_;
     ++sceneGeneration_;
     dirty_ = false;
+    settings_.addRecentScene(path);
+    saveSettings();
     notify("Cena aberta: " + path.filename().string());
     return true;
 }
@@ -727,6 +750,9 @@ void Editor::setProjectRoot(const std::filesystem::path& root) {
     }
     assets().setRoot(root);
     ++version_; // modelos podem ter mudado de significado: redesenha e atualiza listas
+    if (std::filesystem::exists(root / project::kProjectFileName, ec)) {
+        settings_.addRecentProject(root);
+    }
 }
 
 void Editor::chooseProjectFolder() {

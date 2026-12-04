@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Settings.h"
 #include "UndoStack.h"
 
 #include <izi/core/Log.h>
@@ -48,6 +49,10 @@ struct ToolSettings {
     bool snap = false;
     bool lockToGameplayPlane = true; // objetos do plano de jogo só se movem em X/Y
     bool gameCameraInPlay = true;    // no modo de jogo, mostra a câmera do jogo
+    bool showGrid = true;            // grade do plano de jogo
+    float snapMove = 0.5f;
+    float snapRotate = 15.0f;
+    float snapScale = 0.25f;
 };
 
 struct Toast {
@@ -68,6 +73,8 @@ public:
     Application& app() { return app_; }
     Scene& scene() { return scene_; }
     ToolSettings& tools() { return tools_; }
+    EditorSettings& settings() { return settings_; }
+    void saveSettings(); // grava as preferências (inclui o estado das ferramentas)
 
     void beginFrame(); // no início de cada quadro de interface
 
@@ -213,6 +220,7 @@ private:
     Scene scene_;
     std::uint64_t sceneGeneration_ = 1;
     ToolSettings tools_;
+    EditorSettings settings_;
     UUID selection_ = UUID::null();
     bool focusRequested_ = false;
 

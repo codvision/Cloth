@@ -103,7 +103,10 @@ meu_jogo/
 - **Material.** No inspetor, cor, metálico e rugosidade multiplicam os valores do arquivo
   do modelo. Os predefinidos (pedra, madeira, ouro...) ajudam a começar.
 
-O layout das janelas fica salvo em `~/.local/share/IziEngine/Editor/`. Para voltar ao
+O layout das janelas e as preferências (**Editar → Preferências**) ficam salvos em
+`~/.local/share/IziEngine/Editor/`. As preferências guardam os arquivos e projetos recentes
+(**Arquivo → Abrir recente**), a grade, a trava no plano e os passos de encaixe. Sem
+argumentos, o editor reabre a última cena. Para voltar ao
 layout padrão, use **Janela → Restaurar layout padrão**.
 
 ## Estrutura

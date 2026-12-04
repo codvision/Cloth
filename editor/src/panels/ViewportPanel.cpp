@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <optional>
 
@@ -138,6 +139,9 @@ void ViewportPanel::draw(Editor& editor) {
     }
 
     if (!gameView) {
+        if (editor.tools().showGrid) {
+            drawGrid(editor, origin, size);
+        }
         drawSceneIcons(editor, origin, size);
     } else {
         iconHits_.clear();
@@ -213,7 +217,7 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
     // Objetos do plano de jogo só se movem em X/Y e giram em Z: a jogabilidade é 2D.
     const bool onPlane = tools.lockToGameplayPlane && layerOf(entity) == DepthLayer::Gameplay;
     ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
-    float snap = 0.5f;
+    float snap = tools.snapMove;
     const char* undoLabel = "Mover";
     switch (tools.gizmo) {
     case GizmoTool::Translate:
@@ -221,12 +225,12 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
         break;
     case GizmoTool::Rotate:
         operation = onPlane ? ImGuizmo::ROTATE_Z : ImGuizmo::ROTATE;
-        snap = 15.0f;
+        snap = tools.snapRotate;
         undoLabel = "Girar";
         break;
     case GizmoTool::Scale:
         operation = ImGuizmo::SCALE;
-        snap = 0.25f;
+        snap = tools.snapScale;
         undoLabel = "Escalar";
         break;
     case GizmoTool::Select:
@@ -373,6 +377,81 @@ void ViewportPanel::focusOnSelection(Editor& editor) {
     camera_.focus(world.center(), std::max(glm::length(world.extents()), 0.5f));
 }
 
+void ViewportPanel::drawGrid(Editor& editor, const ImVec2& origin, const ImVec2& size) {
+    const float planeZ = editor.scene().gameplayPlane().z;
+    const glm::mat4 viewProjection = camera_.gizmoProjection(size.x / size.y) * camera_.view();
+
+    // Área do plano vista pela câmera: onde os raios dos cantos (e do centro) o cruzam.
+    glm::vec2 lo{std::numeric_limits<float>::max()};
+    glm::vec2 hi{std::numeric_limits<float>::lowest()};
+    int hits = 0;
+    for (const ImVec2 corner : {ImVec2{0, 0}, ImVec2{1, 0}, ImVec2{0, 1}, ImVec2{1, 1}, ImVec2{0.5f, 0.5f}}) {
+        const Ray ray = mouseRay(origin + ImVec2(corner.x * size.x, corner.y * size.y), origin, size);
+        if (std::abs(ray.direction.z) < 1e-4f) {
+            continue;
+        }
+        const float t = (planeZ - ray.origin.z) / ray.direction.z;
+        if (t <= 0.0f) {
+            continue;
+        }
+        const glm::vec2 p = glm::vec2(ray.origin + ray.direction * std::min(t, 300.0f));
+        lo = glm::min(lo, p);
+        hi = glm::max(hi, p);
+        ++hits;
+    }
+    if (hits < 2) {
+        return; // olhando para longe do plano
+    }
+    lo = glm::floor(glm::max(lo, glm::vec2(-500.0f))) - 1.0f;
+    hi = glm::ceil(glm::min(hi, glm::vec2(500.0f))) + 1.0f;
+
+    const auto project = [&](float x, float y) -> std::optional<ImVec2> {
+        const glm::vec4 clip = viewProjection * glm::vec4(x, y, planeZ, 1.0f);
+        if (clip.w <= 0.05f) {
+            return std::nullopt;
+        }
+        return ImVec2{origin.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x,
+                      origin.y + (0.5f - clip.y / clip.w * 0.5f) * size.y};
+    };
+    // Linhas finas só quando cabem (pelo menos ~8 px entre elas no centro da vista).
+    const glm::vec2 mid = (lo + hi) * 0.5f;
+    const auto a = project(mid.x, mid.y);
+    const auto b = project(mid.x + 1.0f, mid.y);
+    const float pixelsPerMeter = (a && b) ? std::abs(b->x - a->x) : 0.0f;
+    const int step = pixelsPerMeter >= 8.0f ? 1 : (pixelsPerMeter * 5.0f >= 8.0f ? 5 : 25);
+    if ((hi.x - lo.x) / static_cast<float>(step) > 400.0f || (hi.y - lo.y) / static_cast<float>(step) > 400.0f) {
+        return;
+    }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(origin, origin + size, true);
+    // Linhas escuras: a cena costuma ser clara (céu, névoa); os eixos ficam coloridos.
+    const ImU32 minor = ui::color({0.06f, 0.08f, 0.12f, 0.13f});
+    const ImU32 major = ui::color({0.06f, 0.08f, 0.12f, 0.28f});
+    const ImU32 axisX = ui::color({0.95f, 0.30f, 0.26f, 0.7f}); // linha y = 0
+    const ImU32 axisY = ui::color({0.35f, 0.80f, 0.30f, 0.7f}); // linha x = 0
+    const auto line = [&](float x0, float y0, float x1, float y1, ImU32 color, float width) {
+        const auto p0 = project(x0, y0);
+        const auto p1 = project(x1, y1);
+        if (p0 && p1) {
+            dl->AddLine(*p0, *p1, color, width);
+        }
+    };
+    const int x0 = static_cast<int>(lo.x) / step * step;
+    const int y0 = static_cast<int>(lo.y) / step * step;
+    for (int x = x0; static_cast<float>(x) <= hi.x; x += step) {
+        const bool isMajor = x % (step * 5) == 0;
+        line(static_cast<float>(x), lo.y, static_cast<float>(x), hi.y,
+             x == 0 ? axisY : (isMajor ? major : minor), x == 0 ? 1.5f : 1.0f);
+    }
+    for (int y = y0; static_cast<float>(y) <= hi.y; y += step) {
+        const bool isMajor = y % (step * 5) == 0;
+        line(lo.x, static_cast<float>(y), hi.x, static_cast<float>(y),
+             y == 0 ? axisX : (isMajor ? major : minor), y == 0 ? 1.5f : 1.0f);
+    }
+    dl->PopClipRect();
+}
+
 void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const ImVec2& size) {
     iconHits_.clear();
     Scene& scene = editor.scene();
@@ -495,9 +574,16 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
         }
         ImGui::TextDisabled("|");
         ImGui::SameLine();
-        if (ui::iconButton("##snap", ui::Icon::Snap, tools.snap,
-                           "Encaixe na grade (ou segure Ctrl)\nMover 0,5 m · Girar 15° · Escala 0,25")) {
+        const std::string snapTip =
+            std::format("Encaixe (ou segure Ctrl)\nMover {:.2g} m · Girar {:.0f}° · Escala {:.2g}\n"
+                        "Mude os passos em Editar → Preferências",
+                        tools.snapMove, tools.snapRotate, tools.snapScale);
+        if (ui::iconButton("##snap", ui::Icon::Snap, tools.snap, snapTip.c_str())) {
             tools.snap = !tools.snap;
+        }
+        ImGui::SameLine();
+        if (ui::iconButton("##grade", ui::Icon::Grid, tools.showGrid, "Mostrar a grade do plano de jogo")) {
+            tools.showGrid = !tools.showGrid;
         }
         ImGui::SameLine();
         if (ui::iconButton("##plano", ui::Icon::Plane, tools.lockToGameplayPlane,

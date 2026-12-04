@@ -85,6 +85,13 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
             }
         }
         break;
+    case Icon::Grid:
+        for (int i = -1; i <= 1; ++i) {
+            const float o = static_cast<float>(i) * s * 0.55f;
+            dl->AddLine({c.x + o, c.y - s * 0.85f}, {c.x + o, c.y + s * 0.85f}, col, t * 0.8f);
+            dl->AddLine({c.x - s * 0.85f, c.y + o}, {c.x + s * 0.85f, c.y + o}, col, t * 0.8f);
+        }
+        break;
     case Icon::Plane: {
         const ImVec2 pts[] = {{c.x - s * 0.9f, c.y + s * 0.5f}, {c.x - s * 0.3f, c.y - s * 0.5f},
                               {c.x + s * 0.9f, c.y - s * 0.5f}, {c.x + s * 0.3f, c.y + s * 0.5f}};

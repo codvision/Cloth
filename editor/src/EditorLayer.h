@@ -58,6 +58,7 @@ private:
     std::filesystem::path startPath_;
     bool resetLayout_ = false;
     bool openShortcuts_ = false;
+    bool openPreferences_ = false;
     bool openAbout_ = false;
     bool showImGuiDemo_ = false;
 };

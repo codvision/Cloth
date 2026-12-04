@@ -19,6 +19,14 @@ namespace {
 constexpr const char* kUnsavedPopup = "Alterações não salvas";
 constexpr const char* kPathPopup = "Caminho do arquivo";
 constexpr const char* kShortcutsPopup = "Atalhos do teclado";
+constexpr const char* kPreferencesPopup = "Preferências";
+
+// "fase1.izscene — meu_jogo/cenas" para o menu de recentes.
+std::string recentLabel(const std::filesystem::path& path) {
+    const std::filesystem::path parent = path.parent_path();
+    return path.filename().string() + "  —  " + parent.parent_path().filename().string() + "/" +
+           parent.filename().string();
+}
 constexpr const char* kAboutPopup = "Sobre a IziEngine";
 } // namespace
 
@@ -37,6 +45,12 @@ void EditorLayer::onAttach() {
             editor_->setProjectRoot(startPath_);
         } else {
             editor_->openScenePath(startPath_);
+        }
+    } else if (const EditorSettings& settings = editor_->settings();
+               settings.reopenLastScene && !settings.recentScenes.empty()) {
+        std::error_code ec;
+        if (std::filesystem::exists(settings.recentScenes.front(), ec)) {
+            editor_->openScenePath(settings.recentScenes.front());
         }
     }
     log::info("Editor pronto. Pressione F5 para jogar a cena.");
@@ -170,6 +184,53 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem("Nova cena de demonstração")) ed.newScene(true);
         ImGui::Separator();
         if (ImGui::MenuItem("Abrir...", "Ctrl+O")) ed.openScene();
+        EditorSettings& settings = ed.settings();
+        if (ImGui::BeginMenu("Abrir recente",
+                             !settings.recentScenes.empty() || !settings.recentProjects.empty())) {
+            std::optional<std::filesystem::path> scene;
+            std::optional<std::filesystem::path> project;
+            if (!settings.recentScenes.empty()) {
+                ImGui::SeparatorText("Cenas");
+                for (const auto& path : settings.recentScenes) {
+                    if (ImGui::MenuItem(recentLabel(path).c_str())) scene = path;
+                    ImGui::SetItemTooltip("%s", path.string().c_str());
+                }
+            }
+            if (!settings.recentProjects.empty()) {
+                ImGui::SeparatorText("Projetos");
+                for (const auto& path : settings.recentProjects) {
+                    if (ImGui::MenuItem(path.filename().string().c_str())) project = path;
+                    ImGui::SetItemTooltip("%s", path.string().c_str());
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Limpar lista")) {
+                settings.recentScenes.clear();
+                settings.recentProjects.clear();
+                ed.saveSettings();
+            }
+            ImGui::EndMenu();
+            // Depois do menu: abrir pode mexer na lista que estava sendo percorrida.
+            std::error_code ec;
+            if (scene) {
+                if (std::filesystem::exists(*scene, ec)) {
+                    ed.openScenePath(*scene);
+                } else {
+                    ed.notify("Arquivo não existe mais: " + scene->string(), true);
+                    std::erase(settings.recentScenes, *scene);
+                    ed.saveSettings();
+                }
+            }
+            if (project) {
+                if (std::filesystem::is_directory(*project, ec)) {
+                    ed.setProjectRoot(*project);
+                } else {
+                    ed.notify("Pasta não existe mais: " + project->string(), true);
+                    std::erase(settings.recentProjects, *project);
+                    ed.saveSettings();
+                }
+            }
+        }
         if (ImGui::MenuItem("Salvar", "Ctrl+S", false, ed.isEditing())) ed.saveScene();
         if (ImGui::MenuItem("Salvar como...", "Ctrl+Shift+S", false, ed.isEditing())) ed.saveSceneAs();
         ImGui::Separator();
@@ -196,6 +257,8 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem("Excluir", "Del", false, hasSelection && editing)) ed.deleteSelected();
         if (ImGui::MenuItem("Salvar como prefab", nullptr, false, hasSelection)) ed.savePrefab(ed.selected());
         if (ImGui::MenuItem("Focar na seleção", "F", false, hasSelection)) ed.requestFocusOnSelection();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Preferências...")) openPreferences_ = true;
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Entidade")) {
@@ -449,6 +512,36 @@ void EditorLayer::drawModals() {
         if (ImGui::Button("Cancelar", {ui::em(7.0f), 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             ImGui::CloseCurrentPopup();
             prompt.open = false;
+        }
+        ImGui::EndPopup();
+    }
+
+    // ---- Preferências
+    if (std::exchange(openPreferences_, false)) {
+        ImGui::OpenPopup(kPreferencesPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kPreferencesPopup, nullptr, modalFlags)) {
+        ToolSettings& tools = ed.tools();
+        EditorSettings& settings = ed.settings();
+        ImGui::SeparatorText("Ao abrir");
+        ImGui::Checkbox("Reabrir a última cena", &settings.reopenLastScene);
+        ImGui::SeparatorText("Viewport");
+        ImGui::Checkbox("Mostrar a grade do plano de jogo", &tools.showGrid);
+        ImGui::Checkbox("Travar no plano de jogo", &tools.lockToGameplayPlane);
+        ImGui::SeparatorText("Encaixe (Ctrl ou botão de encaixe)");
+        ImGui::SetNextItemWidth(ui::em(8.0f));
+        ImGui::DragFloat("Mover (m)", &tools.snapMove, 0.05f, 0.05f, 10.0f, "%.2f");
+        ImGui::SetNextItemWidth(ui::em(8.0f));
+        ImGui::DragFloat("Girar (graus)", &tools.snapRotate, 0.5f, 1.0f, 90.0f, "%.0f");
+        ImGui::SetNextItemWidth(ui::em(8.0f));
+        ImGui::DragFloat("Escalar", &tools.snapScale, 0.01f, 0.01f, 5.0f, "%.2f");
+        ImGui::Spacing();
+        ImGui::TextDisabled("Salvas em %s", EditorSettings::filePath().string().c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Fechar", {ui::em(7.0f), 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ed.saveSettings();
+            ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }

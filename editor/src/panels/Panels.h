@@ -126,6 +126,8 @@ private:
     // Ícones de entidades sem malha visível (luzes, câmeras, grupos) e o alcance da luz
     // selecionada. Os ícones também podem ser clicados para selecionar.
     void drawSceneIcons(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    // Grade de 1 m (com linhas fortes a cada 5 m) no plano de jogo, só na área visível.
+    void drawGrid(Editor& editor, const ImVec2& origin, const ImVec2& size);
     struct IconHit {
         entt::entity handle;
         ImVec2 center;

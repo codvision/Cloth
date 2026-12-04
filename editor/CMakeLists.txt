@@ -3,6 +3,7 @@ add_executable(iziengine-editor
     src/Editor.cpp
     src/EditorCamera.cpp
     src/EditorLayer.cpp
+    src/Settings.cpp
     src/ImGuiSystem.cpp
     src/Theme.cpp
     src/UndoStack.cpp
