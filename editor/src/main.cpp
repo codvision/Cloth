@@ -1,23 +1,34 @@
 // iziengine-editor: editor visual da IziEngine.
+//
+//   iziengine-editor                     abre com a cena de demonstração
+//   iziengine-editor <pasta do projeto>  usa a pasta como projeto
+//   iziengine-editor <cena.izscene>      abre a cena (e o projeto dela)
 
 #include "EditorLayer.h"
 
 #include <izi/app/Application.h>
 
+#include <filesystem>
+#include <string>
+
 namespace {
 
 class EditorApp final : public izi::Application {
 public:
-    EditorApp()
-        : Application(izi::AppConfig{.title = "IziEngine", .width = 1600, .height = 900, .maximized = true}) {}
+    explicit EditorApp(std::filesystem::path startPath)
+        : Application(izi::AppConfig{.title = "IziEngine", .width = 1600, .height = 900, .maximized = true}),
+          startPath_(std::move(startPath)) {}
 
 protected:
-    void onInit() override { emplaceLayer<izi::editor::EditorLayer>(); }
+    void onInit() override { emplaceLayer<izi::editor::EditorLayer>(startPath_); }
+
+private:
+    std::filesystem::path startPath_;
 };
 
 } // namespace
 
-int main() {
-    EditorApp app;
+int main(int argc, char** argv) {
+    EditorApp app(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path());
     return app.run();
 }

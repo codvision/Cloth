@@ -48,6 +48,7 @@ struct MaterialUniforms {
     glm::vec4 baseColor;
     glm::vec4 emissive;
     glm::vec4 params;
+    glm::vec4 alpha;
 };
 
 struct SkyUniforms {
@@ -134,13 +135,13 @@ SceneRenderer::~SceneRenderer() {
     releaseFrameTextures();
     releaseTexture(gpu, shadowMap_);
     for (SDL_GPUGraphicsPipeline* pipeline :
-         {shadowPipeline_, litPipeline_, skyPipeline_, bloomDownPipeline_, bloomUpPipeline_,
+         {shadowPipeline_, litPipeline_, litDoubleSidedPipeline_, skyPipeline_, bloomDownPipeline_, bloomUpPipeline_,
           compositePipeline_, fxaaPipeline_}) {
         if (pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);
         }
     }
-    for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_}) {
+    for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_, materialSampler_}) {
         if (sampler) {
             SDL_ReleaseGPUSampler(gpu, sampler);
         }
@@ -168,7 +169,23 @@ void SceneRenderer::createShadowResources() {
     shadow.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     shadowSampler_ = SDL_CreateGPUSampler(gpu, &shadow);
 
-    if (!linearSampler_ || !shadowSampler_) {
+    SDL_GPUSamplerCreateInfo material{};
+    material.min_filter = SDL_GPU_FILTER_LINEAR;
+    material.mag_filter = SDL_GPU_FILTER_LINEAR;
+    material.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    material.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    material.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    material.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    material.max_lod = 1000.0f;
+    material.enable_anisotropy = true;
+    material.max_anisotropy = 8.0f;
+    materialSampler_ = SDL_CreateGPUSampler(gpu, &material);
+    if (!materialSampler_) {
+        material.enable_anisotropy = false; // GPU sem filtragem anisotrópica
+        materialSampler_ = SDL_CreateGPUSampler(gpu, &material);
+    }
+
+    if (!linearSampler_ || !shadowSampler_ || !materialSampler_) {
         fail("Falha ao criar samplers");
     }
 }
@@ -208,10 +225,11 @@ void SceneRenderer::createPipelines() {
     vertexBuffer.pitch = sizeof(Vertex);
     vertexBuffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    std::array<SDL_GPUVertexAttribute, 3> attributes{};
+    std::array<SDL_GPUVertexAttribute, 4> attributes{};
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)};
     attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)};
     attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)};
+    attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Vertex, tangent)};
 
     // 1. Sombra: só profundidade, sem cull (planos finos também projetam sombra).
     {
@@ -236,14 +254,15 @@ void SceneRenderer::createPipelines() {
     SDL_GPUColorTargetDescription hdrTarget{};
     hdrTarget.format = format(hdrFormat_);
 
-    // 2. Materiais PBR em HDR.
-    {
+    // 2. Materiais PBR em HDR (uma face e dupla face).
+    for (bool doubleSided : {false, true}) {
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
         info.vertex_input_state.num_vertex_buffers = 1;
         info.vertex_input_state.vertex_attributes = attributes.data();
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+        info.vertex_input_state.num_vertex_attributes = 4;
+        info.rasterizer_state.cull_mode =
+            doubleSided ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
         info.depth_stencil_state.enable_depth_test = true;
         info.depth_stencil_state.enable_depth_write = true;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
@@ -251,7 +270,8 @@ void SceneRenderer::createPipelines() {
         info.target_info.num_color_targets = 1;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
-        litPipeline_ = build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 1), "PBR");
+        (doubleSided ? litDoubleSidedPipeline_ : litPipeline_) =
+            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 6), "PBR");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -336,27 +356,50 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
 
 void SceneRenderer::collectDrawItems(const Scene& scene) {
     items_.clear();
-    const MeshLibrary& meshes = device_.meshes();
-    const GpuMesh* fallback = meshes.find("cube");
+    AssetManager& assets = device_.assets();
+    const ModelLibrary& library = assets.library();
+    const GpuModel* fallback = library.find("cube");
+    auto texture = [](SDL_GPUTexture* t, SDL_GPUTexture* neutral) { return t ? t : neutral; };
+
     for (auto [e, renderer] : scene.registry().view<const MeshRendererComponent>().each()) {
-        const GpuMesh* mesh = meshes.find(renderer.mesh);
-        if (!mesh) {
-            mesh = fallback;
+        const GpuModel* model = assets.model(renderer.mesh);
+        if (!model) {
+            model = fallback; // asset ausente ou com erro: aparece como cubo
         }
-        if (!mesh || renderer.color.a <= 0.0f) {
+        if (!model || renderer.color.a <= 0.0f) {
             continue;
         }
-        const glm::mat4 model = scene.worldMatrix(e);
-        items_.push_back(DrawItem{
-            mesh,
-            model,
-            mesh->bounds.transformed(model),
-            renderer.color,
-            glm::vec4(renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f), 0.0f),
-            glm::vec4(renderer.metallic, renderer.roughness, 0.0f, 0.0f),
-            renderer.castShadows,
-        });
+        const glm::mat4 world = scene.worldMatrix(e);
+        const glm::vec3 extraEmissive =
+            renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f);
+
+        for (const GpuMeshPart& part : model->parts) {
+            const GpuMaterial& m = model->materials[part.material];
+            DrawItem item{};
+            item.part = &part;
+            item.model = world;
+            item.worldBounds = part.bounds.transformed(world);
+            // Os valores do componente multiplicam os do arquivo (num cubo, o arquivo é neutro).
+            item.baseColor = renderer.color * m.baseColor;
+            item.emissive = glm::vec4(m.emissive + extraEmissive, 0.0f);
+            item.params = glm::vec4(renderer.metallic * m.metallic,
+                                    renderer.roughness * m.roughness, m.normalScale,
+                                    m.occlusionTexture ? m.occlusionStrength : 0.0f);
+            item.alpha = glm::vec4(m.alphaMask ? m.alphaCutoff : -1.0f, 0.0f, 0.0f, 0.0f);
+            item.textures[0] = texture(m.baseColorTexture, library.whiteTexture());
+            item.textures[1] = texture(m.metallicRoughnessTexture, library.whiteTexture());
+            item.textures[2] = texture(m.normalTexture, library.flatNormalTexture());
+            item.textures[3] = texture(m.occlusionTexture, library.whiteTexture());
+            item.textures[4] = texture(m.emissiveTexture, library.whiteTexture());
+            item.castShadows = renderer.castShadows;
+            item.doubleSided = m.doubleSided;
+            items_.push_back(item);
+        }
     }
+    // Agrupa por pipeline (uma face primeiro) para trocar de estado o mínimo possível.
+    std::stable_sort(items_.begin(), items_.end(), [](const DrawItem& a, const DrawItem& b) {
+        return a.doubleSided < b.doubleSided;
+    });
 }
 
 glm::mat4 SceneRenderer::computeLightViewProjection(const Environment& env,
@@ -462,11 +505,11 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
         }
         const glm::mat4 mvp = lightViewProjection * item.model;
         SDL_PushGPUVertexUniformData(cmd, 0, &mvp, sizeof(mvp));
-        const SDL_GPUBufferBinding vertexBinding{item.mesh->vertexBuffer, 0};
-        const SDL_GPUBufferBinding indexBinding{item.mesh->indexBuffer, 0};
+        const SDL_GPUBufferBinding vertexBinding{item.part->vertexBuffer, 0};
+        const SDL_GPUBufferBinding indexBinding{item.part->indexBuffer, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, item.mesh->indexCount, 1, 0, 0, 0);
+        SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
         ++stats_.shadowDrawCalls;
     }
     SDL_EndGPURenderPass(pass);
@@ -515,27 +558,37 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         lightViewProjection,
     };
 
-    SDL_BindGPUGraphicsPipeline(pass, litPipeline_);
-    SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
-    const SDL_GPUTextureSamplerBinding shadowBinding{shadowMap_, shadowSampler_};
-    SDL_BindGPUFragmentSamplers(pass, 0, &shadowBinding, 1);
-
     const Frustum frustum = Frustum::fromMatrix(viewProjection);
+    SDL_GPUGraphicsPipeline* bound = nullptr;
     for (const DrawItem& item : items_) {
         if (!frustum.intersects(item.worldBounds)) {
             ++stats_.culled;
             continue;
         }
+        SDL_GPUGraphicsPipeline* pipeline =
+            item.doubleSided ? litDoubleSidedPipeline_ : litPipeline_;
+        if (pipeline != bound) {
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
+            bound = pipeline;
+        }
+        std::array<SDL_GPUTextureSamplerBinding, 6> samplers{};
+        samplers[0] = {shadowMap_, shadowSampler_};
+        for (std::size_t t = 0; t < 5; ++t) {
+            samplers[t + 1] = {item.textures[t], materialSampler_};
+        }
+        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 6);
+
         const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model)};
-        const MaterialUniforms material{item.baseColor, item.emissive, item.params};
+        const MaterialUniforms material{item.baseColor, item.emissive, item.params, item.alpha};
         SDL_PushGPUVertexUniformData(cmd, 0, &draw, sizeof(draw));
         SDL_PushGPUFragmentUniformData(cmd, 1, &material, sizeof(material));
 
-        const SDL_GPUBufferBinding vertexBinding{item.mesh->vertexBuffer, 0};
-        const SDL_GPUBufferBinding indexBinding{item.mesh->indexBuffer, 0};
+        const SDL_GPUBufferBinding vertexBinding{item.part->vertexBuffer, 0};
+        const SDL_GPUBufferBinding indexBinding{item.part->indexBuffer, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
         SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, item.mesh->indexCount, 1, 0, 0, 0);
+        SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
         ++stats_.drawCalls;
     }
 

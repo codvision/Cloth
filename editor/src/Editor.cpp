@@ -1,7 +1,10 @@
 #include "Editor.h"
 
 #include <izi/app/Application.h>
+#include <izi/asset/ModelLoader.h>
+#include <izi/asset/Project.h>
 #include <izi/platform/Window.h>
+#include <izi/render/RenderDevice.h>
 #include <izi/scene/SceneSerializer.h>
 #include <izi/scene/SceneTemplates.h>
 
@@ -18,7 +21,7 @@ namespace izi::editor {
 // Resultados dos diálogos de arquivo do sistema, que podem chegar de outra thread.
 struct Editor::DialogMailbox {
     struct Result {
-        bool save = false;
+        DialogKind kind = DialogKind::OpenScene;
         bool failed = false;
         std::string error;
         std::optional<std::string> path;
@@ -30,16 +33,17 @@ struct Editor::DialogMailbox {
 namespace {
 
 constexpr SDL_DialogFileFilter kSceneFilter{"Cena da IziEngine", "izscene"};
+constexpr SDL_DialogFileFilter kModelFilter{"Modelo glTF 2.0", "glb;gltf"};
 
 // Callback dos diálogos do SDL. userdata é um shared_ptr alocado para a chamada:
 // se o editor fechar antes da resposta, a caixa de correio continua válida.
-template <bool Save>
+template <Editor::DialogKind Kind>
 void SDLCALL onDialogResult(void* userdata, const char* const* files, int /*filter*/) {
     using Mailbox = std::shared_ptr<Editor::DialogMailbox>;
     const std::unique_ptr<Mailbox> mailbox(static_cast<Mailbox*>(userdata));
 
     Editor::DialogMailbox::Result result;
-    result.save = Save;
+    result.kind = Kind;
     result.failed = files == nullptr;
     if (result.failed) {
         result.error = SDL_GetError();
@@ -84,6 +88,9 @@ Editor::~Editor() {
 // ---------------------------------------------------------------------------
 void Editor::beginFrame() {
     processDialogResults();
+    for (const std::string& name : assets().checkForChanges()) {
+        notify("Modelo atualizado: " + name);
+    }
 
     // O instantâneo "antes" só é refeito quando a cena mudou: custo zero quando nada muda.
     if (isEditing() && snapshotVersion_ != version_) {
@@ -351,7 +358,16 @@ void Editor::openScene() {
         pending_ = PendingAction::Open;
         return;
     }
-    showFileDialog(false);
+    showFileDialog(DialogKind::OpenScene);
+}
+
+void Editor::openScenePath(const std::filesystem::path& path) {
+    if (dirty_) {
+        pendingPath_ = path;
+        pending_ = PendingAction::OpenPath;
+        return;
+    }
+    loadFrom(path);
 }
 
 bool Editor::saveScene() {
@@ -371,7 +387,7 @@ void Editor::saveSceneAs() {
         notify("Pare a execução (F5) antes de salvar", true);
         return;
     }
-    showFileDialog(true);
+    showFileDialog(DialogKind::SaveScene);
 }
 
 void Editor::requestQuit() {
@@ -398,7 +414,8 @@ void Editor::perform(PendingAction action) {
     case PendingAction::None:     break;
     case PendingAction::NewScene: resetScene(false); break;
     case PendingAction::NewDemo:  resetScene(true); break;
-    case PendingAction::Open:     showFileDialog(false); break;
+    case PendingAction::Open:     showFileDialog(DialogKind::OpenScene); break;
+    case PendingAction::OpenPath: loadFrom(pendingPath_); break;
     case PendingAction::Quit:     app_.quit(); break;
     }
 }
@@ -417,6 +434,7 @@ bool Editor::saveTo(std::filesystem::path path) {
     }
     scenePath_ = path;
     dirty_ = false;
+    setProjectRoot(project::findRoot(path));
     notify("Cena salva: " + path.filename().string());
     return true;
 }
@@ -430,6 +448,7 @@ bool Editor::loadFrom(const std::filesystem::path& path) {
         notify(error, true);
         return false;
     }
+    setProjectRoot(project::findRoot(path));
     scenePath_ = path;
     undo_.clear();
     selection_ = UUID::null();
@@ -440,23 +459,43 @@ bool Editor::loadFrom(const std::filesystem::path& path) {
     return true;
 }
 
-void Editor::showFileDialog(bool save) {
-    std::filesystem::path location = std::filesystem::current_path();
-    if (std::filesystem::is_directory(location / "assets" / "scenes")) {
-        location /= "assets/scenes";
+void Editor::showFileDialog(DialogKind kind) {
+    std::filesystem::path location = projectRoot();
+    if (kind == DialogKind::OpenScene || kind == DialogKind::SaveScene) {
+        if (!scenePath_.empty()) {
+            location = scenePath_.parent_path();
+        } else if (std::filesystem::is_directory(location / "cenas")) {
+            location /= "cenas";
+        }
     }
-    if (save) {
+    if (kind == DialogKind::SaveScene) {
         location /= (scene_.name().empty() ? std::string("cena") : scene_.name()) +
                     SceneSerializer::kFileExtension;
     }
     auto* request = new std::shared_ptr<DialogMailbox>(mailbox_);
-    const std::string locationText = location.string();
-    if (save) {
-        SDL_ShowSaveFileDialog(onDialogResult<true>, request, app_.window().handle(), &kSceneFilter, 1,
-                               locationText.c_str());
-    } else {
-        SDL_ShowOpenFileDialog(onDialogResult<false>, request, app_.window().handle(), &kSceneFilter, 1,
-                               locationText.c_str(), false);
+    const std::string where = location.string();
+    SDL_Window* window = app_.window().handle();
+    switch (kind) {
+    case DialogKind::OpenScene:
+        SDL_ShowOpenFileDialog(onDialogResult<DialogKind::OpenScene>, request, window,
+                               &kSceneFilter, 1, where.c_str(), false);
+        break;
+    case DialogKind::SaveScene:
+        SDL_ShowSaveFileDialog(onDialogResult<DialogKind::SaveScene>, request, window,
+                               &kSceneFilter, 1, where.c_str());
+        break;
+    case DialogKind::OpenProject:
+        SDL_ShowOpenFolderDialog(onDialogResult<DialogKind::OpenProject>, request, window,
+                                 where.c_str(), false);
+        break;
+    case DialogKind::NewProject:
+        SDL_ShowOpenFolderDialog(onDialogResult<DialogKind::NewProject>, request, window,
+                                 where.c_str(), false);
+        break;
+    case DialogKind::ImportModel:
+        SDL_ShowOpenFileDialog(onDialogResult<DialogKind::ImportModel>, request, window,
+                               &kModelFilter, 1, nullptr, false);
+        break;
     }
 }
 
@@ -471,30 +510,146 @@ void Editor::processDialogResults() {
             // Sem diálogo nativo (ex.: falta o xdg-desktop-portal): usa a caixa do editor.
             log::warn("Diálogo de arquivos do sistema indisponível: {}", result.error);
             pathPrompt_.open = true;
-            pathPrompt_.save = result.save;
-            pathPrompt_.path = scenePath_.empty()
-                                   ? (std::filesystem::current_path() / "cena.izscene").string()
-                                   : scenePath_.string();
-        } else if (result.path) {
-            if (result.save) {
-                saveTo(*result.path);
-            } else {
-                loadFrom(*result.path);
+            pathPrompt_.kind = result.kind;
+            switch (result.kind) {
+            case DialogKind::OpenScene:
+            case DialogKind::SaveScene:
+                if (!scenePath_.empty()) {
+                    pathPrompt_.path = scenePath_.string();
+                } else {
+                    std::filesystem::path folder = projectRoot();
+                    if (std::filesystem::is_directory(folder / "cenas")) {
+                        folder /= "cenas";
+                    }
+                    const std::string name = scene_.name().empty() ? "cena" : scene_.name();
+                    pathPrompt_.path =
+                        (folder / (name + SceneSerializer::kFileExtension)).string();
+                }
+                break;
+            case DialogKind::OpenProject:
+            case DialogKind::NewProject:  pathPrompt_.path = projectRoot().string(); break;
+            case DialogKind::ImportModel: pathPrompt_.path.clear(); break;
             }
+        } else if (result.path) {
+            handleDialogPath(result.kind, *result.path);
         }
     }
 }
 
 void Editor::submitPathPrompt() {
     pathPrompt_.open = false;
-    if (pathPrompt_.path.empty()) {
+    if (!pathPrompt_.path.empty()) {
+        handleDialogPath(pathPrompt_.kind, pathPrompt_.path);
+    }
+}
+
+void Editor::handleDialogPath(DialogKind kind, const std::filesystem::path& path) {
+    switch (kind) {
+    case DialogKind::OpenScene:   loadFrom(path); break;
+    case DialogKind::SaveScene:   saveTo(path); break;
+    case DialogKind::OpenProject: setProjectRoot(path); break;
+    case DialogKind::NewProject:  createProject(path); break;
+    case DialogKind::ImportModel: importModelFrom(path); break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Projeto e assets
+// ---------------------------------------------------------------------------
+AssetManager& Editor::assets() {
+    return app_.renderDevice().assets();
+}
+
+const std::filesystem::path& Editor::projectRoot() {
+    if (assets().root().empty()) {
+        setProjectRoot(std::filesystem::current_path());
+    }
+    return assets().root();
+}
+
+void Editor::setProjectRoot(const std::filesystem::path& root) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) {
+        notify("Pasta não encontrada: " + root.string(), true);
         return;
     }
-    if (pathPrompt_.save) {
-        saveTo(pathPrompt_.path);
-    } else {
-        loadFrom(pathPrompt_.path);
+    assets().setRoot(root);
+    ++version_; // modelos podem ter mudado de significado: redesenha e atualiza listas
+}
+
+void Editor::chooseProjectFolder() {
+    showFileDialog(DialogKind::OpenProject);
+}
+
+void Editor::chooseNewProjectFolder() {
+    showFileDialog(DialogKind::NewProject);
+}
+
+void Editor::createProject(const std::filesystem::path& root) {
+    std::string error;
+    const std::string name = root.filename().string();
+    if (!project::create(root, name.empty() ? "Projeto" : name, &error)) {
+        notify(error, true);
+        return;
     }
+    setProjectRoot(root);
+    notify("Projeto criado em " + root.string());
+}
+
+void Editor::importModel() {
+    showFileDialog(DialogKind::ImportModel);
+}
+
+void Editor::importModelFrom(const std::filesystem::path& source) {
+    namespace fs = std::filesystem;
+    std::string error;
+    if (!loadModel(source, &error)) {
+        notify("Modelo inválido: " + error, true);
+        return;
+    }
+    const fs::path folder = projectRoot() / "modelos";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+
+    // .glb é autocontido; .gltf leva junto os arquivos da mesma pasta (buffers e texturas).
+    fs::path destination = folder / source.filename();
+    if (source.extension() == ".gltf") {
+        destination = folder / source.stem() / source.filename();
+        fs::create_directories(destination.parent_path(), ec);
+        for (const auto& entry : fs::directory_iterator(source.parent_path(), ec)) {
+            if (entry.is_regular_file(ec) && entry.path() != source) {
+                fs::copy_file(entry.path(), destination.parent_path() / entry.path().filename(),
+                              fs::copy_options::overwrite_existing, ec);
+            }
+        }
+    }
+    fs::copy_file(source, destination, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        notify("Falha ao copiar o modelo: " + ec.message(), true);
+        return;
+    }
+    assets().refresh();
+    const std::string relative = project::relativeAssetPath(projectRoot(), destination);
+    notify("Modelo importado: " + relative);
+    createModelEntity(relative, spawnPoint_);
+}
+
+Entity Editor::createModelEntity(const std::string& modelPath, const glm::vec3& position) {
+    Entity created;
+    const std::string name = std::filesystem::path(modelPath).stem().string();
+    execute("Criar " + name, [&] {
+        created = scene_.createEntity(name);
+        created.get<TransformComponent>().position = position;
+        created.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        MeshRendererComponent renderer;
+        renderer.mesh = modelPath;
+        // Valores neutros: o material do arquivo aparece como foi feito.
+        renderer.metallic = 1.0f;
+        renderer.roughness = 1.0f;
+        created.add<MeshRendererComponent>(renderer);
+    });
+    select(created);
+    return created;
 }
 
 // ---------------------------------------------------------------------------

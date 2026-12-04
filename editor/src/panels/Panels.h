@@ -2,6 +2,7 @@
 
 #include "EditorCamera.h"
 
+#include <izi/geometry/Aabb.h>
 #include <izi/render/RenderTarget.h>
 
 #include <glm/mat4x4.hpp>
@@ -9,6 +10,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,7 @@ inline constexpr const char* kHierarchy = "Hierarquia";
 inline constexpr const char* kInspector = "Inspetor";
 inline constexpr const char* kEnvironment = "Ambiente";
 inline constexpr const char* kConsole = "Console";
+inline constexpr const char* kAssets = "Assets";
 } // namespace window
 
 // Lista de entidades agrupadas por camada de profundidade.
@@ -45,13 +48,32 @@ private:
 // Propriedades e componentes da entidade selecionada.
 class InspectorPanel {
 public:
-    void draw(Editor& editor, bool* open, const std::vector<std::string>& meshNames);
+    void draw(Editor& editor, bool* open);
 };
 
 // Iluminação, névoa e configurações da cena.
 class EnvironmentPanel {
 public:
     void draw(Editor& editor, bool* open);
+};
+
+// Arquivos do projeto: navegar, abrir cenas, arrastar modelos para a cena.
+class AssetsPanel {
+public:
+    void draw(Editor& editor, bool* open);
+
+private:
+    std::filesystem::path folder_; // relativo à raiz do projeto
+    std::filesystem::path lastRoot_;
+    std::string filter_;
+    double nextScan_ = 0.0;
+    struct Item {
+        std::filesystem::path path;
+        std::string name;
+        bool directory;
+    };
+    std::vector<Item> items_;
+    void scan(const std::filesystem::path& root);
 };
 
 // Mensagens do log, com filtros.
@@ -82,6 +104,14 @@ public:
     EditorCamera& camera() { return camera_; }
 
 private:
+    struct Ray {
+        glm::vec3 origin;
+        glm::vec3 direction;
+    };
+    Ray mouseRay(const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) const;
+    Aabb localBounds(Editor& editor, const std::string& mesh) const;
+    void dropAsset(Editor& editor, const std::string& path, const ImVec2& mouse,
+                   const ImVec2& origin, const ImVec2& size);
     void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered);
     bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
     void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);

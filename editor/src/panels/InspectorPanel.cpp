@@ -4,6 +4,9 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/asset/ModelLoader.h>
+#include <izi/render/AssetManager.h>
+
 #include <imgui_stdlib.h>
 
 #include <type_traits>
@@ -18,8 +21,28 @@ namespace {
 struct DrawContext {
     Editor& editor;
     Entity entity;
-    const std::vector<std::string>& meshNames;
 };
+
+// Troca a malha mantendo o material coerente: modelos do projeto usam valores neutros
+// (o material do arquivo aparece como foi feito); primitivas voltam a um material comum.
+void setMesh(Editor& editor, MeshRendererComponent& c, const std::string& name) {
+    if (name == c.mesh) {
+        return;
+    }
+    editor.execute("Trocar malha", [&] {
+        const bool wasBuiltin = AssetManager::isBuiltin(c.mesh);
+        const bool isBuiltin = AssetManager::isBuiltin(name);
+        if (wasBuiltin && !isBuiltin) {
+            c.color = glm::vec4(1.0f);
+            c.metallic = 1.0f;
+            c.roughness = 1.0f;
+        } else if (!wasBuiltin && isBuiltin) {
+            c.metallic = 0.0f;
+            c.roughness = 0.7f;
+        }
+        c.mesh = name;
+    });
+}
 
 void drawComponent(DrawContext& ctx, TransformComponent& c) {
     Editor& ed = ctx.editor;
@@ -48,19 +71,56 @@ void drawComponent(DrawContext& ctx, LayerComponent& c) {
 
 void drawComponent(DrawContext& ctx, MeshRendererComponent& c) {
     if (ui::beginProperties("props")) {
-        ui::propertyRow("Malha");
-        if (ImGui::BeginCombo("##malha", c.mesh.c_str())) {
-            for (const std::string& name : ctx.meshNames) {
-                if (ImGui::Selectable(name.c_str(), name == c.mesh) && name != c.mesh) {
-                    ctx.editor.execute("Trocar malha", [&] { c.mesh = name; });
+        Editor& ed = ctx.editor;
+        AssetManager& assets = ed.assets();
+        ui::propertyRow("Malha", "Primitiva ou modelo do projeto. Arraste um modelo do painel "
+                                 "Assets para cá.");
+        if (ImGui::BeginCombo("##malha", c.mesh.c_str(), ImGuiComboFlags_HeightLarge)) {
+            ImGui::SeparatorText("Primitivas");
+            for (const std::string& name : AssetManager::builtinNames()) {
+                if (ImGui::Selectable(name.c_str(), name == c.mesh)) {
+                    setMesh(ed, c, name);
+                }
+            }
+            ImGui::SeparatorText("Modelos do projeto");
+            if (assets.modelFiles().empty()) {
+                ImGui::TextDisabled("Nenhum .glb/.gltf na pasta do projeto");
+            }
+            for (const std::string& name : assets.modelFiles()) {
+                if (ImGui::Selectable(name.c_str(), name == c.mesh)) {
+                    setMesh(ed, c, name);
                 }
             }
             ImGui::EndCombo();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+                const std::string path(static_cast<const char*>(payload->Data));
+                if (isModelFile(path)) {
+                    setMesh(ed, c, path);
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (const std::string* error = assets.loadError(c.mesh)) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(1);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(theme::kError, "Não carregou: %s", error->c_str());
+            ImGui::PopTextWrapPos();
+        } else if (const GpuModel* model = assets.model(c.mesh); model && !AssetManager::isBuiltin(c.mesh)) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextDisabled("%zu triângulos, %zu materiais", model->triangles,
+                                model->materials.size() - 1);
         }
         ui::endProperties();
     }
 
     ImGui::SeparatorText("Material");
+    if (!AssetManager::isBuiltin(c.mesh)) {
+        ImGui::TextDisabled("Os valores abaixo multiplicam os do arquivo.");
+    }
     if (ui::beginProperties("material")) {
         Editor& ed = ctx.editor;
         ui::propertyRow("Predefinição", "Aplica valores prontos. Depois é só ajustar.");
@@ -261,7 +321,7 @@ void addComponentMenu(Editor& editor, Entity entity, TypeList<T...>) {
 
 } // namespace
 
-void InspectorPanel::draw(Editor& editor, bool* open, const std::vector<std::string>& meshNames) {
+void InspectorPanel::draw(Editor& editor, bool* open) {
     if (!ImGui::Begin(window::kInspector, open)) {
         ImGui::End();
         return;
@@ -290,7 +350,7 @@ void InspectorPanel::draw(Editor& editor, bool* open, const std::vector<std::str
         ImGui::TextColored(theme::kWarning, "  alterações serão descartadas ao parar");
     }
 
-    DrawContext ctx{editor, entity, meshNames};
+    DrawContext ctx{editor, entity};
     drawAllComponents(ctx, SerializableComponents{});
 
     // ---- Adicionar componente

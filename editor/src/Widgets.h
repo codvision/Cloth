@@ -15,6 +15,9 @@ class Editor;
 // um painel novo não precisa pensar nisso.
 namespace izi::editor::ui {
 
+// Tipo do payload de arrastar-e-soltar de assets (texto: caminho relativo ao projeto).
+inline constexpr const char* kAssetPayload = "IZI_ASSET";
+
 enum class Icon { Play, Pause, Stop, Step, Select, Move, Rotate, Scale, Snap, Plane, Camera, Plus };
 
 float em(float value); // tamanho relativo à fonte (escala com o DPI)

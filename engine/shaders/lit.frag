@@ -8,10 +8,16 @@
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUv;
+layout(location = 3) in vec4 vTangent;
 
 layout(location = 0) out vec4 outColor;
 
 layout(set = 2, binding = 0) uniform sampler2DShadow shadowMap;
+layout(set = 2, binding = 1) uniform sampler2D baseColorMap;
+layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap; // G: rugosidade, B: metálico
+layout(set = 2, binding = 3) uniform sampler2D normalMap;
+layout(set = 2, binding = 4) uniform sampler2D occlusionMap;         // R
+layout(set = 2, binding = 5) uniform sampler2D emissiveMap;
 
 layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 sunDirection;   // xyz: direção em que a luz viaja
@@ -30,7 +36,8 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
 layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
     vec4 baseColor;
     vec4 emissive;       // rgb * intensidade
-    vec4 params;         // x: metálico, y: rugosidade
+    vec4 params;         // x: metálico, y: rugosidade, z: força do normal map, w: força da oclusão
+    vec4 alpha;          // x: limite de recorte (< 0 = sem recorte)
 } m;
 
 float distributionGGX(float NdotH, float a) {
@@ -98,9 +105,23 @@ float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
 }
 
 void main() {
+    vec4 base = m.baseColor * texture(baseColorMap, vUv);
+    if (m.alpha.x >= 0.0 && base.a < m.alpha.x) {
+        discard;
+    }
+
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) {
         n = -n;
+    }
+    // Normal map no espaço tangente.
+    vec3 t = vTangent.xyz - n * dot(n, vTangent.xyz);
+    if (dot(t, t) > 1e-8) {
+        t = normalize(t);
+        vec3 b = cross(n, t) * (vTangent.w < 0.0 ? -1.0 : 1.0);
+        vec3 tn = texture(normalMap, vUv).xyz * 2.0 - 1.0;
+        tn.xy *= m.params.z;
+        n = normalize(mat3(t, b, n) * tn);
     }
     vec3 toCamera = f.cameraPosition.xyz - vWorldPos;
     float dist = length(toCamera);
@@ -108,9 +129,11 @@ void main() {
     vec3 l = normalize(-f.sunDirection.xyz);
     vec3 h = normalize(v + l);
 
-    vec3 albedo = m.baseColor.rgb;
-    float metallic = clamp(m.params.x, 0.0, 1.0);
-    float roughness = clamp(m.params.y, 0.04, 1.0);
+    vec3 albedo = base.rgb;
+    vec4 mr = texture(metallicRoughnessMap, vUv);
+    float metallic = clamp(m.params.x * mr.b, 0.0, 1.0);
+    float roughness = clamp(m.params.y * mr.g, 0.04, 1.0);
+    float occlusion = mix(1.0, texture(occlusionMap, vUv).r, m.params.w);
     float a = roughness * roughness;
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
 
@@ -130,9 +153,9 @@ void main() {
     vec3 r = reflect(-v, n);
     vec3 ambientSpecular = mix(environmentRadiance(r), hemisphere(r), roughness);
     vec3 envBRDF = environmentBRDF(f0, roughness, NdotV);
-    color += hemisphere(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF;
+    color += (hemisphere(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF) * occlusion;
 
-    color += m.emissive.rgb;
+    color += m.emissive.rgb * texture(emissiveMap, vUv).rgb;
 
     // Perspectiva atmosférica: quanto mais longe, mais a cor some na névoa.
     float fog = 1.0 - exp(-f.fogParams.x * max(dist - f.fogParams.y, 0.0));

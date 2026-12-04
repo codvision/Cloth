@@ -22,7 +22,8 @@ constexpr const char* kShortcutsPopup = "Atalhos do teclado";
 constexpr const char* kAboutPopup = "Sobre a IziEngine";
 } // namespace
 
-EditorLayer::EditorLayer() : Layer("Editor") {}
+EditorLayer::EditorLayer(std::filesystem::path startPath)
+    : Layer("Editor"), startPath_(std::move(startPath)) {}
 EditorLayer::~EditorLayer() = default;
 
 void EditorLayer::onAttach() {
@@ -31,7 +32,13 @@ void EditorLayer::onAttach() {
     imgui_ = std::make_unique<ImGuiSystem>(app().window(), device);
     sceneRenderer_ = std::make_unique<SceneRenderer>(device);
     viewport_ = std::make_unique<ViewportPanel>(device, *sceneRenderer_);
-    meshNames_ = device.meshes().names();
+    if (!startPath_.empty()) {
+        if (std::filesystem::is_directory(startPath_)) {
+            editor_->setProjectRoot(startPath_);
+        } else {
+            editor_->openScenePath(startPath_);
+        }
+    }
     log::info("Editor pronto. Pressione F5 para jogar a cena.");
 }
 
@@ -100,9 +107,10 @@ void EditorLayer::drawInterface() {
 
     viewport_->draw(*editor_);
     if (showHierarchy_) hierarchy_.draw(*editor_, &showHierarchy_);
-    if (showInspector_) inspector_.draw(*editor_, &showInspector_, meshNames_);
+    if (showInspector_) inspector_.draw(*editor_, &showInspector_);
     if (showEnvironment_) environment_.draw(*editor_, &showEnvironment_);
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
+    if (showAssets_) assets_.draw(*editor_, &showAssets_);
     if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
 
     drawModals();
@@ -162,6 +170,10 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem("Salvar", "Ctrl+S", false, ed.isEditing())) ed.saveScene();
         if (ImGui::MenuItem("Salvar como...", "Ctrl+Shift+S", false, ed.isEditing())) ed.saveSceneAs();
         ImGui::Separator();
+        if (ImGui::MenuItem("Novo projeto...")) ed.chooseNewProjectFolder();
+        if (ImGui::MenuItem("Abrir pasta do projeto...")) ed.chooseProjectFolder();
+        if (ImGui::MenuItem("Importar modelo...", nullptr, false, ed.isEditing())) ed.importModel();
+        ImGui::Separator();
         if (ImGui::MenuItem("Sair")) ed.requestQuit();
         ImGui::EndMenu();
     }
@@ -203,9 +215,10 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kInspector, nullptr, &showInspector_);
         ImGui::MenuItem(window::kEnvironment, nullptr, &showEnvironment_);
         ImGui::MenuItem(window::kConsole, nullptr, &showConsole_);
+        ImGui::MenuItem(window::kAssets, nullptr, &showAssets_);
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
-            showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = true;
+            showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;
             resetLayout_ = true;
         }
         ImGui::EndMenu();
@@ -353,6 +366,7 @@ void EditorLayer::buildDefaultLayout(unsigned int dockspaceId) {
     ImGui::DockBuilderDockWindow(window::kInspector, right);
     ImGui::DockBuilderDockWindow(window::kEnvironment, rightBottom);
     ImGui::DockBuilderDockWindow(window::kConsole, bottom);
+    ImGui::DockBuilderDockWindow(window::kAssets, bottom);
     ImGui::DockBuilderFinish(dockspaceId);
 }
 
@@ -400,14 +414,24 @@ void EditorLayer::drawModals() {
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
     if (ImGui::BeginPopupModal(kPathPopup, nullptr, modalFlags)) {
-        ImGui::TextUnformatted(prompt.save ? "Salvar a cena em:" : "Abrir a cena:");
+        using Kind = Editor::DialogKind;
+        const char* question = "Abrir a cena:";
+        const char* action = "Abrir";
+        switch (prompt.kind) {
+        case Kind::OpenScene:   break;
+        case Kind::SaveScene:   question = "Salvar a cena em:"; action = "Salvar"; break;
+        case Kind::OpenProject: question = "Pasta do projeto:"; break;
+        case Kind::NewProject:  question = "Criar projeto na pasta:"; action = "Criar"; break;
+        case Kind::ImportModel: question = "Modelo a importar (.glb ou .gltf):"; action = "Importar"; break;
+        }
+        ImGui::TextUnformatted(question);
         ImGui::SetNextItemWidth(ui::em(32.0f));
         if (ImGui::IsWindowAppearing()) {
             ImGui::SetKeyboardFocusHere();
         }
         const bool enter = ImGui::InputText("##caminho", &prompt.path, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::Spacing();
-        if (ImGui::Button(prompt.save ? "Salvar" : "Abrir", {ui::em(7.0f), 0}) || enter) {
+        if (ImGui::Button(action, {ui::em(7.0f), 0}) || enter) {
             ImGui::CloseCurrentPopup();
             ed.submitPathPrompt();
         }

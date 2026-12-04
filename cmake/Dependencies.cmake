@@ -37,7 +37,25 @@ FetchContent_Declare(nlohmann_json
     GIT_SHALLOW TRUE
     SYSTEM)
 
-FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json)
+# --- cgltf: leitura de modelos glTF 2.0 (.gltf/.glb)
+FetchContent_Declare(cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG v1.15
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR _sem_cmake)
+
+# --- stb_image: leitura de imagens (PNG, JPEG, ...)
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
+    SOURCE_SUBDIR _sem_cmake)
+
+FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb)
+
+# Implementações das bibliotecas de um cabeçalho só, compiladas uma vez, sem nossos avisos.
+add_library(izi_thirdparty STATIC ${CMAKE_CURRENT_LIST_DIR}/thirdparty.c)
+target_include_directories(izi_thirdparty SYSTEM PUBLIC ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR})
+set_target_properties(izi_thirdparty PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(IZI_BUILD_EDITOR)
     # --- Dear ImGui (branch docking) + ImGuizmo: interface do editor

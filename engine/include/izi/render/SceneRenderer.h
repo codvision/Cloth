@@ -22,7 +22,7 @@ class RenderDevice;
 class RenderTarget;
 class Scene;
 struct Environment;
-struct GpuMesh;
+struct GpuMeshPart;
 
 struct RenderStats {
     std::uint32_t drawCalls = 0;       // objetos desenhados na câmera
@@ -53,13 +53,16 @@ public:
 
 private:
     struct DrawItem {
-        const GpuMesh* mesh;
+        const GpuMeshPart* part;
         glm::mat4 model;
         Aabb worldBounds;
         glm::vec4 baseColor;
         glm::vec4 emissive;
-        glm::vec4 params; // x: metálico, y: rugosidade
+        glm::vec4 params; // x: metálico, y: rugosidade, z: normal map, w: oclusão
+        glm::vec4 alpha;  // x: limite de recorte (< 0 = sem recorte)
+        SDL_GPUTexture* textures[5];
         bool castShadows;
+        bool doubleSided;
     };
 
     struct FrameTextures {
@@ -94,6 +97,7 @@ private:
 
     SDL_GPUGraphicsPipeline* shadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* litPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* litDoubleSidedPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* bloomDownPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* bloomUpPipeline_ = nullptr;
@@ -102,6 +106,7 @@ private:
 
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUSampler* shadowSampler_ = nullptr;
+    SDL_GPUSampler* materialSampler_ = nullptr;
     SDL_GPUTexture* shadowMap_ = nullptr;
 
     std::uint32_t hdrFormat_ = 0;

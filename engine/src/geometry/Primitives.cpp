@@ -45,12 +45,14 @@ MeshData cube() {
     for (const Face& f : faces) {
         addQuad(mesh, f.normal * 0.5f, f.u * 0.5f, f.v * 0.5f, f.normal);
     }
+    computeTangents(mesh);
     return mesh;
 }
 
 MeshData plane() {
     MeshData mesh;
     addQuad(mesh, {0, 0, 0}, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 1, 0});
+    computeTangents(mesh);
     return mesh;
 }
 
@@ -96,6 +98,7 @@ MeshData sphere(int segments, int rings) {
             addTriangle(a, b + 1, a + 1);
         }
     }
+    computeTangents(mesh);
     return mesh;
 }
 
@@ -140,6 +143,7 @@ MeshData cylinder(int segments) {
             }
         }
     }
+    computeTangents(mesh);
     return mesh;
 }
 

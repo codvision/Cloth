@@ -1,0 +1,152 @@
+#include "izi/render/AssetManager.h"
+
+#include "izi/asset/ModelLoader.h"
+#include "izi/core/Log.h"
+#include "izi/geometry/Primitives.h"
+
+#include <SDL3/SDL_timer.h>
+
+#include <algorithm>
+#include <exception>
+#include <system_error>
+
+namespace izi {
+
+namespace fs = std::filesystem;
+
+AssetManager::AssetManager(SDL_GPUDevice* device) : library_(device) {
+    auto builtin = [&](const char* name, MeshData mesh) {
+        ModelData data;
+        data.parts.push_back({std::move(mesh), -1});
+        library_.add(name, data);
+    };
+    builtin("cube", primitives::cube());
+    builtin("sphere", primitives::sphere());
+    builtin("plane", primitives::plane());
+    builtin("cylinder", primitives::cylinder());
+}
+
+const std::vector<std::string>& AssetManager::builtinNames() {
+    static const std::vector<std::string> names(std::begin(primitives::kBuiltinNames),
+                                                std::end(primitives::kBuiltinNames));
+    return names;
+}
+
+bool AssetManager::isBuiltin(std::string_view name) {
+    const auto& names = builtinNames();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+void AssetManager::setRoot(const fs::path& root) {
+    std::error_code ec;
+    fs::path absolute = fs::weakly_canonical(fs::absolute(root, ec), ec);
+    if (absolute == root_) {
+        return;
+    }
+    // Mesmos nomes relativos agora apontam para outros arquivos: descarta o que veio do disco.
+    for (const auto& [name, entry] : entries_) {
+        library_.remove(name);
+    }
+    entries_.clear();
+    root_ = std::move(absolute);
+    log::info("Pasta do projeto: {}", root_.string());
+    refresh();
+}
+
+fs::file_time_type AssetManager::writeTime(const std::string& name) const {
+    std::error_code ec;
+    const fs::file_time_type time = fs::last_write_time(root_ / fs::path(name), ec);
+    return ec ? fs::file_time_type{} : time;
+}
+
+bool AssetManager::load(const std::string& name) {
+    Entry& entry = entries_[name];
+    entry.writeTime = writeTime(name);
+    const std::uint64_t start = SDL_GetTicksNS();
+    std::string error;
+    const auto data = loadModel(root_ / fs::path(name), &error);
+    if (!data) {
+        entry.error = error;
+        log::error("Não foi possível carregar '{}': {}", name, error);
+        return false;
+    }
+    try {
+        const GpuModel& model = library_.add(name, *data);
+        entry.error.clear();
+        log::info("Modelo '{}' carregado: {} triângulos, {} texturas ({:.0f} ms)", name,
+                  model.triangles, data->images.size(),
+                  static_cast<double>(SDL_GetTicksNS() - start) / 1e6);
+        return true;
+    } catch (const std::exception& e) {
+        entry.error = e.what();
+        log::error("Não foi possível enviar '{}' para a GPU: {}", name, e.what());
+        return false;
+    }
+}
+
+const GpuModel* AssetManager::model(std::string_view name) {
+    if (const GpuModel* model = library_.find(name)) {
+        return model;
+    }
+    if (name.empty() || isBuiltin(name)) {
+        return nullptr;
+    }
+    const std::string key(name);
+    if (entries_.contains(key)) {
+        return nullptr; // já falhou; tentará de novo quando o arquivo mudar
+    }
+    return load(key) ? library_.find(name) : nullptr;
+}
+
+const std::string* AssetManager::loadError(std::string_view name) const {
+    const auto it = entries_.find(std::string(name));
+    return it == entries_.end() || it->second.error.empty() ? nullptr : &it->second.error;
+}
+
+std::vector<std::string> AssetManager::checkForChanges(double intervalSeconds) {
+    std::vector<std::string> reloaded;
+    const std::uint64_t now = SDL_GetTicks();
+    if (now - lastCheckTicks_ < static_cast<std::uint64_t>(intervalSeconds * 1000.0)) {
+        return reloaded;
+    }
+    lastCheckTicks_ = now;
+    for (auto& [name, entry] : entries_) {
+        const fs::file_time_type time = writeTime(name);
+        if (time != fs::file_time_type{} && time != entry.writeTime) {
+            log::info("'{}' mudou no disco; recarregando", name);
+            if (load(name)) {
+                reloaded.push_back(name);
+            }
+        }
+    }
+    return reloaded;
+}
+
+void AssetManager::refresh() {
+    modelFiles_.clear();
+    std::error_code ec;
+    if (root_.empty() || !fs::is_directory(root_, ec)) {
+        return;
+    }
+    constexpr std::size_t kMaxFiles = 20000; // evita varrer o disco inteiro por engano
+    std::size_t visited = 0;
+    for (auto it = fs::recursive_directory_iterator(
+             root_, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (++visited > kMaxFiles) {
+            log::warn("Pasta do projeto grande demais; a lista de modelos foi cortada");
+            break;
+        }
+        const std::string filename = it->path().filename().string();
+        if (it->is_directory(ec) && (filename.starts_with(".") || filename == "build")) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && isModelFile(it->path())) {
+            modelFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
+        }
+    }
+    std::sort(modelFiles_.begin(), modelFiles_.end());
+}
+
+} // namespace izi

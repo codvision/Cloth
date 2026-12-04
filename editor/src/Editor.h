@@ -14,6 +14,7 @@
 
 namespace izi {
 class Application;
+class AssetManager;
 }
 
 namespace izi::editor {
@@ -109,13 +110,30 @@ public:
     void duplicateSelected();
     void deleteSelected();
     void setSpawnPoint(const glm::vec3& point) { spawnPoint_ = point; }
+    const glm::vec3& spawnPoint() const { return spawnPoint_; }
+
+    // Cria uma entidade que usa um modelo do projeto (caminho relativo), com desfazer.
+    Entity createModelEntity(const std::string& modelPath, const glm::vec3& position);
+
+    // ---- Projeto e assets -----------------------------------------------
+    AssetManager& assets();
+    const std::filesystem::path& projectRoot();
+    void setProjectRoot(const std::filesystem::path& root);
+    void chooseProjectFolder();   // diálogo: abrir pasta de projeto
+    void chooseNewProjectFolder(); // diálogo: criar projeto numa pasta
+    void createProject(const std::filesystem::path& root);
+    void importModel();           // diálogo: copiar um .glb/.gltf para modelos/
 
     // ---- Arquivos -------------------------------------------------------
-    enum class PendingAction { None, NewScene, NewDemo, Open, Quit };
+    enum class PendingAction { None, NewScene, NewDemo, Open, OpenPath, Quit };
     enum class PendingChoice { Save, Discard, Cancel };
+
+    // O que um diálogo de arquivo (do sistema ou do editor) está pedindo.
+    enum class DialogKind { OpenScene, SaveScene, OpenProject, NewProject, ImportModel };
 
     void newScene(bool demo);
     void openScene();
+    void openScenePath(const std::filesystem::path& path); // pergunta antes se houver alterações
     bool saveScene();
     void saveSceneAs();
     void requestQuit();
@@ -128,7 +146,7 @@ public:
     // Caixa de caminho do próprio editor, usada se o diálogo do sistema não estiver disponível.
     struct PathPrompt {
         bool open = false;
-        bool save = false;
+        DialogKind kind = DialogKind::OpenScene;
         std::string path;
     };
     PathPrompt& pathPrompt() { return pathPrompt_; }
@@ -158,7 +176,9 @@ private:
     void resetScene(bool demo);
     bool saveTo(std::filesystem::path path);
     bool loadFrom(const std::filesystem::path& path);
-    void showFileDialog(bool save);
+    void showFileDialog(DialogKind kind);
+    void handleDialogPath(DialogKind kind, const std::filesystem::path& path);
+    void importModelFrom(const std::filesystem::path& source);
     void processDialogResults();
     void updateWindowTitle();
     Entity buildPreset(EntityPreset preset);
@@ -178,6 +198,7 @@ private:
     bool editPending_ = false;
 
     std::filesystem::path scenePath_;
+    std::filesystem::path pendingPath_;
     bool dirty_ = false;
     PendingAction pending_ = PendingAction::None;
     PathPrompt pathPrompt_;

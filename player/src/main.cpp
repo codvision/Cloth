@@ -38,6 +38,7 @@ public:
         if (input.pressed(SDL_SCANCODE_R)) {
             loadScene();
         }
+        app().renderDevice().assets().checkForChanges(); // modelos editados aparecem na hora
         scene_.update(dt, input.playerInput());
     }
 
@@ -53,6 +54,10 @@ public:
 private:
     void loadScene() {
         std::string error;
+        if (!scenePath_.empty()) {
+            // Assets da cena ("modelos/x.glb") são relativos à pasta do projeto.
+            app().renderDevice().assets().setRoot(izi::project::findRoot(scenePath_));
+        }
         if (scenePath_.empty()) {
             izi::buildDemoScene(scene_);
         } else if (!izi::SceneSerializer::load(scene_, scenePath_, &error)) {

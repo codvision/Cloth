@@ -1,7 +1,6 @@
 #include "izi/render/RenderDevice.h"
 
 #include "izi/core/Log.h"
-#include "izi/geometry/Primitives.h"
 #include "izi/platform/Window.h"
 
 #include <SDL3/SDL.h>
@@ -39,18 +38,14 @@ RenderDevice::RenderDevice(Window& window, bool vsync) : window_(window) {
                                                   SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     depthFormat_ = d32 ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
-    meshes_ = std::make_unique<MeshLibrary>(device_);
-    meshes_->add("cube", primitives::cube());
-    meshes_->add("sphere", primitives::sphere());
-    meshes_->add("plane", primitives::plane());
-    meshes_->add("cylinder", primitives::cylinder());
+    assets_ = std::make_unique<AssetManager>(device_);
 
     log::info("GPU pronta: backend {}", backendName());
 }
 
 RenderDevice::~RenderDevice() {
     waitIdle();
-    meshes_.reset();
+    assets_.reset();
     SDL_ReleaseWindowFromGPUDevice(device_, window_.handle());
     SDL_DestroyGPUDevice(device_);
 }

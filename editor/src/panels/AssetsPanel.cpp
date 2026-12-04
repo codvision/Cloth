@@ -1,0 +1,314 @@
+#include "panels/Panels.h"
+
+#include "Editor.h"
+#include "Theme.h"
+#include "Widgets.h"
+
+#include <izi/asset/ModelLoader.h>
+#include <izi/asset/Project.h>
+#include <izi/core/Text.h>
+#include <izi/render/AssetManager.h>
+#include <izi/scene/SceneSerializer.h>
+
+#include <SDL3/SDL_misc.h>
+#include <imgui_stdlib.h>
+
+#include <algorithm>
+#include <optional>
+#include <system_error>
+
+namespace izi::editor {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+enum class Kind { Folder, Model, Scene, Image, Other };
+
+Kind kindOf(const fs::path& path, bool directory) {
+    if (directory) {
+        return Kind::Folder;
+    }
+    if (isModelFile(path)) {
+        return Kind::Model;
+    }
+    if (path.extension() == SceneSerializer::kFileExtension) {
+        return Kind::Scene;
+    }
+    if (isImageFile(path)) {
+        return Kind::Image;
+    }
+    return Kind::Other;
+}
+
+ImVec4 kindColor(Kind kind) {
+    switch (kind) {
+    case Kind::Folder: return {0.90f, 0.72f, 0.36f, 1.0f};
+    case Kind::Model:  return {0.45f, 0.70f, 0.95f, 1.0f};
+    case Kind::Scene:  return theme::kAccent;
+    case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
+    case Kind::Other:  return theme::kTextMuted;
+    }
+    return theme::kTextMuted;
+}
+
+// Ícones vetoriais simples (escalam com o DPI, sem arquivos de imagem).
+void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
+    const ImU32 col = ui::color(kindColor(kind));
+    const ImU32 dim = ui::color(kindColor(kind), 0.35f);
+    const float t = std::max(1.0f, s * 0.06f);
+    switch (kind) {
+    case Kind::Folder: {
+        const ImVec2 a{c.x - s * 0.5f, c.y - s * 0.3f};
+        const ImVec2 b{c.x + s * 0.5f, c.y + s * 0.38f};
+        dl->AddRectFilled({a.x, a.y - s * 0.1f}, {a.x + s * 0.4f, a.y + s * 0.05f}, col, s * 0.05f);
+        dl->AddRectFilled(a, b, col, s * 0.06f);
+        dl->AddRectFilled({a.x, a.y + s * 0.12f}, b, ui::color(kindColor(kind), 0.8f), s * 0.06f);
+        break;
+    }
+    case Kind::Model: {
+        // Cubo em perspectiva.
+        const float r = s * 0.42f;
+        const ImVec2 top{c.x, c.y - r};
+        const ImVec2 left{c.x - r * 0.87f, c.y - r * 0.5f};
+        const ImVec2 right{c.x + r * 0.87f, c.y - r * 0.5f};
+        const ImVec2 mid{c.x, c.y};
+        const ImVec2 bl{c.x - r * 0.87f, c.y + r * 0.5f};
+        const ImVec2 br{c.x + r * 0.87f, c.y + r * 0.5f};
+        const ImVec2 bottom{c.x, c.y + r};
+        dl->AddQuadFilled(top, right, mid, left, col);
+        dl->AddQuadFilled(left, mid, bottom, bl, ui::color(kindColor(kind), 0.7f));
+        dl->AddQuadFilled(mid, right, br, bottom, ui::color(kindColor(kind), 0.5f));
+        break;
+    }
+    case Kind::Scene: {
+        const ImVec2 a{c.x - s * 0.45f, c.y - s * 0.35f};
+        const ImVec2 b{c.x + s * 0.45f, c.y + s * 0.35f};
+        dl->AddRectFilled(a, b, dim, s * 0.08f);
+        dl->AddRect(a, b, col, s * 0.08f, 0, t);
+        // Montanhas e sol: "uma cena".
+        dl->AddTriangleFilled({a.x + s * 0.05f, b.y - s * 0.05f}, {c.x - s * 0.1f, c.y - s * 0.1f},
+                              {c.x + s * 0.15f, b.y - s * 0.05f}, col);
+        dl->AddTriangleFilled({c.x - s * 0.05f, b.y - s * 0.05f}, {c.x + s * 0.2f, c.y + s * 0.02f},
+                              {b.x - s * 0.05f, b.y - s * 0.05f}, ui::color(kindColor(kind), 0.7f));
+        dl->AddCircleFilled({b.x - s * 0.17f, a.y + s * 0.17f}, s * 0.08f, col);
+        break;
+    }
+    case Kind::Image: {
+        const ImVec2 a{c.x - s * 0.4f, c.y - s * 0.4f};
+        const ImVec2 b{c.x + s * 0.4f, c.y + s * 0.4f};
+        dl->AddRect(a, b, col, s * 0.05f, 0, t);
+        dl->AddTriangleFilled({a.x + s * 0.08f, b.y - s * 0.08f}, {c.x, c.y - s * 0.05f},
+                              {b.x - s * 0.08f, b.y - s * 0.08f}, dim);
+        dl->AddCircleFilled({c.x + s * 0.15f, c.y - s * 0.18f}, s * 0.08f, col);
+        break;
+    }
+    case Kind::Other: {
+        const ImVec2 a{c.x - s * 0.32f, c.y - s * 0.42f};
+        const ImVec2 b{c.x + s * 0.32f, c.y + s * 0.42f};
+        dl->AddRect(a, b, col, s * 0.05f, 0, t);
+        for (int i = 0; i < 3; ++i) {
+            const float y = a.y + s * (0.2f + 0.18f * static_cast<float>(i));
+            dl->AddLine({a.x + s * 0.12f, y}, {b.x - s * 0.12f, y}, dim, t);
+        }
+        break;
+    }
+    }
+}
+
+void revealInFileManager(const fs::path& path) {
+    const std::string url = "file://" + path.string();
+    SDL_OpenURL(url.c_str());
+}
+
+} // namespace
+
+void AssetsPanel::scan(const fs::path& root) {
+    items_.clear();
+    std::error_code ec;
+    const fs::path folder = root / folder_;
+    for (const auto& entry : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.starts_with(".") || name == project::kProjectFileName) {
+            continue;
+        }
+        const bool directory = entry.is_directory(ec);
+        if (!directory && name.ends_with(".tmp")) {
+            continue;
+        }
+        items_.push_back({entry.path(), name, directory});
+    }
+    std::sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) {
+        if (a.directory != b.directory) {
+            return a.directory;
+        }
+        return text::foldForSearch(a.name) < text::foldForSearch(b.name);
+    });
+}
+
+void AssetsPanel::draw(Editor& editor, bool* open) {
+    if (!ImGui::Begin(window::kAssets, open)) {
+        ImGui::End();
+        return;
+    }
+    const fs::path& root = editor.projectRoot();
+    if (root != lastRoot_) {
+        lastRoot_ = root;
+        folder_.clear();
+        nextScan_ = 0.0;
+    }
+    std::error_code ec;
+    if (!folder_.empty() && !fs::is_directory(root / folder_, ec)) {
+        folder_.clear();
+    }
+    const double now = ImGui::GetTime();
+    if (now >= nextScan_) {
+        scan(root);
+        nextScan_ = now + 2.0; // pega arquivos novos sem pesar
+    }
+    auto changeFolder = [&](fs::path folder) {
+        folder_ = std::move(folder);
+        nextScan_ = 0.0;
+    };
+
+    // ---- Barra: caminho clicável, busca, ações
+    const auto info = project::open(root);
+    const std::string projectName = info ? info->name : root.filename().string();
+    if (ImGui::SmallButton(projectName.c_str())) {
+        changeFolder({});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s%s", root.string().c_str(),
+                          info ? "" : "\n(sem projeto.izproject: use Arquivo > Novo projeto)");
+    }
+    fs::path partial;
+    for (const fs::path& part : folder_) {
+        partial /= part;
+        ImGui::SameLine(0, ui::em(0.2f));
+        ImGui::TextDisabled("/");
+        ImGui::SameLine(0, ui::em(0.2f));
+        const std::string label = part.string() + "##" + partial.generic_string();
+        if (ImGui::SmallButton(label.c_str())) {
+            changeFolder(partial);
+        }
+    }
+
+    const float buttons = ui::em(12.5f);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + ui::em(1.0f),
+                             ImGui::GetWindowContentRegionMax().x - buttons - ui::em(12.0f)));
+    ImGui::SetNextItemWidth(ui::em(11.0f));
+    ImGui::InputTextWithHint("##filtro", "Buscar...", &filter_);
+    ImGui::SameLine();
+    if (ImGui::Button("Importar...")) {
+        editor.importModel();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Copia um modelo .glb/.gltf para a pasta modelos/ do projeto");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Atualizar")) {
+        editor.assets().refresh();
+        nextScan_ = 0.0;
+    }
+    ImGui::Separator();
+
+    // ---- Grade de itens
+    ImGui::BeginChild("##itens", {0, 0}, ImGuiChildFlags_None);
+    const float tile = ui::em(6.0f);
+    const float iconSize = ui::em(2.6f);
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) /
+                                                     (tile + spacing)));
+    int column = 0;
+    int shown = 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    std::optional<fs::path> enter;
+    for (const Item& item : items_) {
+        if (!text::containsFolded(item.name, filter_)) {
+            continue;
+        }
+        ++shown;
+        const Kind kind = kindOf(item.path, item.directory);
+        const std::string relative = project::relativeAssetPath(root, item.path);
+
+        ImGui::PushID(item.name.c_str());
+        if (column > 0) {
+            ImGui::SameLine();
+        }
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        ImGui::Selectable("##tile", false, ImGuiSelectableFlags_AllowDoubleClick,
+                          {tile, tile + ImGui::GetTextLineHeight()});
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            switch (kind) {
+            case Kind::Folder: enter = folder_ / item.name; break;
+            case Kind::Scene:  editor.openScenePath(item.path); break;
+            case Kind::Model:  editor.createModelEntity(relative, editor.spawnPoint()); break;
+            default:           revealInFileManager(item.path); break;
+            }
+        }
+        if (hovered) {
+            ImGui::SetTooltip("%s", relative.c_str());
+        }
+        if (kind == Kind::Model && ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload(ui::kAssetPayload, relative.c_str(), relative.size() + 1);
+            drawKindIcon(ImGui::GetWindowDrawList(), kind,
+                         ImGui::GetCursorScreenPos() + ImVec2(iconSize * 0.5f, iconSize * 0.5f),
+                         iconSize * 0.8f);
+            ImGui::Dummy({iconSize, iconSize});
+            ImGui::SameLine();
+            ImGui::TextUnformatted(item.name.c_str());
+            ImGui::TextDisabled("Solte na cena para criar");
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginPopupContextItem("##menu")) {
+            if (kind == Kind::Folder && ImGui::MenuItem("Abrir")) {
+                enter = folder_ / item.name;
+            }
+            if (kind == Kind::Scene && ImGui::MenuItem("Abrir cena")) {
+                editor.openScenePath(item.path);
+            }
+            if (kind == Kind::Model && ImGui::MenuItem("Criar na cena")) {
+                editor.createModelEntity(relative, editor.spawnPoint());
+            }
+            if (ImGui::MenuItem("Mostrar no gerenciador de arquivos")) {
+                revealInFileManager(item.directory ? item.path : item.path.parent_path());
+            }
+            ImGui::EndPopup();
+        }
+
+        drawKindIcon(dl, kind, {start.x + tile * 0.5f, start.y + tile * 0.42f}, iconSize);
+        // Nome centralizado, cortado se for longo.
+        std::string label = item.name;
+        const float maxWidth = tile - ui::em(0.3f);
+        if (ImGui::CalcTextSize(label.c_str()).x > maxWidth) {
+            while (label.size() > 1 && ImGui::CalcTextSize((label + "…").c_str()).x > maxWidth) {
+                label.pop_back();
+                while (!label.empty() && (static_cast<unsigned char>(label.back()) & 0xC0) == 0x80) {
+                    label.pop_back(); // não corta um caractere UTF-8 ao meio
+                }
+            }
+            label += "…";
+        }
+        const float textWidth = ImGui::CalcTextSize(label.c_str()).x;
+        dl->AddText({start.x + (tile - textWidth) * 0.5f, start.y + tile * 0.82f},
+                    ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+        ImGui::PopID();
+        column = (column + 1) % columns;
+    }
+
+    if (shown == 0) {
+        ImGui::Spacing();
+        ImGui::TextDisabled(items_.empty() ? "Pasta vazia. Use \"Importar...\" para trazer modelos."
+                                           : "Nada encontrado.");
+    }
+    ImGui::EndChild();
+    ImGui::End();
+
+    if (enter) {
+        changeFolder(*enter);
+    }
+}
+
+} // namespace izi::editor

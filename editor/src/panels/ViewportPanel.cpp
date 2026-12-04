@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/render/SceneRenderer.h>
 
@@ -25,18 +26,19 @@ DepthLayer layerOf(Entity entity) {
 }
 
 // Interseção raio x caixa unitária [-0.5, 0.5]³ no espaço local (método das placas).
-std::optional<float> intersectUnitBox(const glm::vec3& origin, const glm::vec3& direction) {
+std::optional<float> intersectBox(const glm::vec3& origin, const glm::vec3& direction,
+                                  const Aabb& box) {
     float tMin = 0.0f;
     float tMax = std::numeric_limits<float>::max();
     for (int axis = 0; axis < 3; ++axis) {
         if (std::abs(direction[axis]) < 1e-8f) {
-            if (origin[axis] < -0.5f || origin[axis] > 0.5f) {
+            if (origin[axis] < box.min[axis] || origin[axis] > box.max[axis]) {
                 return std::nullopt;
             }
             continue;
         }
-        float t1 = (-0.5f - origin[axis]) / direction[axis];
-        float t2 = (0.5f - origin[axis]) / direction[axis];
+        float t1 = (box.min[axis] - origin[axis]) / direction[axis];
+        float t2 = (box.max[axis] - origin[axis]) / direction[axis];
         if (t1 > t2) {
             std::swap(t1, t2);
         }
@@ -95,6 +97,12 @@ void ViewportPanel::draw(Editor& editor) {
     ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(target_.color()))), size);
 
     const ImVec2 mouse = ImGui::GetMousePos();
+    if (editor.isEditing() && ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            dropAsset(editor, static_cast<const char*>(payload->Data), mouse, origin, size);
+        }
+        ImGui::EndDragDropTarget();
+    }
     const bool overImage = ImGui::IsMouseHoveringRect(origin, origin + size);
     const bool hovered = overImage && ImGui::IsWindowHovered();
 
@@ -253,7 +261,8 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
     return using_ || ImGuizmo::IsOver();
 }
 
-void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) {
+ViewportPanel::Ray ViewportPanel::mouseRay(const ImVec2& mouse, const ImVec2& origin,
+                                           const ImVec2& size) const {
     const glm::vec2 ndc{(mouse.x - origin.x) / size.x * 2.0f - 1.0f,
                         1.0f - (mouse.y - origin.y) / size.y * 2.0f};
     const glm::mat4 inverse = glm::inverse(camera_.gizmoProjection(size.x / size.y) * camera_.view());
@@ -261,8 +270,36 @@ void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& orig
     glm::vec4 farPoint = inverse * glm::vec4(ndc, 1.0f, 1.0f);
     nearPoint /= nearPoint.w;
     farPoint /= farPoint.w;
-    const glm::vec3 rayOrigin{nearPoint};
-    const glm::vec3 rayDirection = glm::normalize(glm::vec3(farPoint - nearPoint));
+    return {glm::vec3(nearPoint), glm::normalize(glm::vec3(farPoint - nearPoint))};
+}
+
+Aabb ViewportPanel::localBounds(Editor& editor, const std::string& mesh) const {
+    if (const GpuModel* model = editor.assets().model(mesh)) {
+        return model->bounds;
+    }
+    return {glm::vec3(-0.5f), glm::vec3(0.5f)};
+}
+
+void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImVec2& mouse,
+                              const ImVec2& origin, const ImVec2& size) {
+    const Ray ray = mouseRay(mouse, origin, size);
+    const float planeZ = editor.scene().gameplayPlane().z;
+    glm::vec3 point = editor.spawnPoint();
+    if (std::abs(ray.direction.z) > 1e-4f) {
+        const float t = (planeZ - ray.origin.z) / ray.direction.z;
+        if (t > 0.0f) {
+            point = ray.origin + ray.direction * t;
+        }
+    }
+    // Apoia a base do modelo no ponto solto.
+    point.y -= localBounds(editor, path).min.y;
+    editor.createModelEntity(path, point);
+}
+
+void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size) {
+    const Ray ray = mouseRay(mouse, origin, size);
+    const glm::vec3 rayOrigin = ray.origin;
+    const glm::vec3 rayDirection = ray.direction;
 
     Scene& scene = editor.scene();
     Entity best;
@@ -272,7 +309,7 @@ void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& orig
         const glm::mat4 toLocal = glm::inverse(model);
         const glm::vec3 localOrigin{toLocal * glm::vec4(rayOrigin, 1.0f)};
         const glm::vec3 localDirection{toLocal * glm::vec4(rayDirection, 0.0f)};
-        const auto t = intersectUnitBox(localOrigin, localDirection);
+        const auto t = intersectBox(localOrigin, localDirection, localBounds(editor, renderer.mesh));
         if (!t) {
             continue;
         }
@@ -292,9 +329,12 @@ void ViewportPanel::focusOnSelection(Editor& editor) {
         camera_.resetToSideView();
         return;
     }
-    const auto& transform = entity.get<TransformComponent>();
-    const float radius = std::max(glm::length(transform.scale) * 0.5f, 0.5f);
-    camera_.focus(editor.scene().worldPosition(entity.handle()), radius);
+    Aabb box{glm::vec3(-0.5f), glm::vec3(0.5f)};
+    if (const auto* renderer = entity.tryGet<MeshRendererComponent>()) {
+        box = localBounds(editor, renderer->mesh);
+    }
+    const Aabb world = box.transformed(editor.scene().worldMatrix(entity.handle()));
+    camera_.focus(world.center(), std::max(glm::length(world.extents()), 0.5f));
 }
 
 void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size) {

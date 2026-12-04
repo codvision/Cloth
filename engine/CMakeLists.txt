@@ -8,7 +8,10 @@ add_library(izi_core STATIC
     src/core/UUID.cpp
     src/core/Text.cpp
     src/world/DepthLayer.cpp
+    src/geometry/MeshData.cpp
     src/geometry/Primitives.cpp
+    src/asset/ModelLoader.cpp
+    src/asset/Project.cpp
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp
@@ -18,7 +21,8 @@ add_library(izi_core STATIC
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
-target_link_libraries(izi_core PUBLIC glm::glm EnTT::EnTT nlohmann_json::nlohmann_json)
+target_link_libraries(izi_core PUBLIC glm::glm EnTT::EnTT nlohmann_json::nlohmann_json
+                               PRIVATE izi_thirdparty)
 # Profundidade em [0, 1] (convenção Vulkan/D3D12) em toda a engine.
 target_compile_definitions(izi_core PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL)
 izi_set_warnings(izi_core STRICT)
@@ -31,7 +35,8 @@ add_library(izi_engine STATIC
     src/app/Input.cpp
     src/app/Layer.cpp
     src/platform/Window.cpp
-    src/render/MeshLibrary.cpp
+    src/render/AssetManager.cpp
+    src/render/ModelLibrary.cpp
     src/render/RenderDevice.cpp
     src/render/RenderTarget.cpp
     src/render/SceneRenderer.cpp

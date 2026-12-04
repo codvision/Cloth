@@ -7,6 +7,7 @@
 #include <izi/app/Layer.h>
 #include <izi/render/SceneRenderer.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,7 +16,7 @@ namespace izi::editor {
 
 class EditorLayer final : public Layer {
 public:
-    EditorLayer();
+    explicit EditorLayer(std::filesystem::path startPath = {});
     ~EditorLayer() override;
 
     void onAttach() override;
@@ -47,12 +48,14 @@ private:
     InspectorPanel inspector_;
     EnvironmentPanel environment_;
     ConsolePanel console_;
+    AssetsPanel assets_;
 
-    std::vector<std::string> meshNames_;
     bool showHierarchy_ = true;
     bool showInspector_ = true;
     bool showEnvironment_ = true;
     bool showConsole_ = true;
+    bool showAssets_ = true;
+    std::filesystem::path startPath_;
     bool resetLayout_ = false;
     bool openShortcuts_ = false;
     bool openAbout_ = false;

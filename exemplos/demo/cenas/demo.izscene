@@ -1,0 +1,3206 @@
+{
+  "entities": [
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.32,
+            0.3,
+            0.27,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            -10.0,
+            -0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            30.0,
+            1.0,
+            4.0
+          ]
+        }
+      },
+      "id": "11cbb39bbc6410a7",
+      "name": "Chão A"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.32,
+            0.3,
+            0.27,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            24.0,
+            -0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            32.0,
+            1.0,
+            4.0
+          ]
+        }
+      },
+      "id": "f29e9d4fd55ba35e",
+      "name": "Chão B"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.45,
+            0.43,
+            0.4,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            -4.0,
+            0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.2,
+            1.0,
+            1.5
+          ]
+        }
+      },
+      "id": "3e2ef57c0f75c6da",
+      "name": "Caixa"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.45,
+            0.43,
+            0.4,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            12.0,
+            2.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.0,
+            0.5,
+            2.5
+          ]
+        }
+      },
+      "id": "ca8796011506fc74",
+      "name": "Plataforma 1"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.45,
+            0.43,
+            0.4,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            17.5,
+            3.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.0,
+            0.5,
+            2.5
+          ]
+        }
+      },
+      "id": "fa04c95def429fa0",
+      "name": "Plataforma 2"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.45,
+            0.43,
+            0.4,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            26.0,
+            1.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            2.0,
+            2.0,
+            2.0
+          ]
+        }
+      },
+      "id": "423e1b5e790c9cea",
+      "name": "Bloco"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.45,
+            0.43,
+            0.4,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            -25.5,
+            4.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            10.0,
+            4.0
+          ]
+        }
+      },
+      "id": "6101b2082e46511a",
+      "name": "Parede"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.32,
+            0.3,
+            0.27,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            0.0,
+            -3.5,
+            -32.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            260.0,
+            1.0,
+            60.0
+          ]
+        }
+      },
+      "id": "f010f0eccba1a494",
+      "name": "Terreno distante"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2659375,
+            0.2657031,
+            0.28139687,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -57.55078,
+            5.720703,
+            -12.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.7734375,
+            17.441406,
+            5.7734375
+          ]
+        }
+      },
+      "id": "547740f090d5c379",
+      "name": "Prédio 01"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.26109377,
+            0.24210939,
+            0.2365125,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -53.32422,
+            3.8671875,
+            -27.648438
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.3125,
+            13.734375,
+            6.3125
+          ]
+        }
+      },
+      "id": "a4a8356320338e90",
+      "name": "Prédio 02"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.36890626,
+            0.34007812,
+            0.32992497,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -44.421875,
+            5.4541016,
+            -32.515625
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.171875,
+            16.908203,
+            4.171875
+          ]
+        }
+      },
+      "id": "5d4a6383b6250488",
+      "name": "Prédio 03"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2958203,
+            0.28978515,
+            0.300775,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -38.859375,
+            4.2543945,
+            -45.539062
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.265625,
+            14.508789,
+            5.265625
+          ]
+        }
+      },
+      "id": "80e9348c48f7fafb",
+      "name": "Prédio 04"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.32564455,
+            0.32250977,
+            0.33853748,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -33.302734,
+            5.2858887,
+            -14.203125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.5,
+            16.571777,
+            6.5
+          ]
+        }
+      },
+      "id": "305fc0ac83078b12",
+      "name": "Prédio 05"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.35125977,
+            0.35062987,
+            0.37099996,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -27.195312,
+            5.2890625,
+            -24.015625
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.078125,
+            16.578125,
+            6.078125
+          ]
+        }
+      },
+      "id": "5542ce8ce4320691",
+      "name": "Prédio 06"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.29714844,
+            0.29638672,
+            0.31336248,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -18.392578,
+            5.8476562,
+            -34.765625
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.359375,
+            17.695312,
+            4.359375
+          ]
+        }
+      },
+      "id": "656e63da0bd58c73",
+      "name": "Prédio 07"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.29859376,
+            0.28757814,
+            0.29315624,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -13.058594,
+            3.0800781,
+            -47.926758
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.5078125,
+            12.160156,
+            6.5078125
+          ]
+        }
+      },
+      "id": "e8971b829d1183ed",
+      "name": "Prédio 08"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3723828,
+            0.3491797,
+            0.34553513,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -7.53125,
+            2.2929688,
+            -13.048828
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.013672,
+            10.5859375,
+            6.013672
+          ]
+        }
+      },
+      "id": "a3dc418e9d27acc6",
+      "name": "Prédio 09"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.34078124,
+            0.32976562,
+            0.33787498,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            0.3984375,
+            1.6582031,
+            -24.578125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.109375,
+            9.316406,
+            4.109375
+          ]
+        }
+      },
+      "id": "eb074248a0374412",
+      "name": "Prédio 10"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.34304687,
+            0.3213672,
+            0.31766874,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            5.0527344,
+            1.2773438,
+            -36.59375
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.671875,
+            8.5546875,
+            3.671875
+          ]
+        }
+      },
+      "id": "616d8475cf2f8586",
+      "name": "Prédio 11"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3648047,
+            0.35302734,
+            0.36172497,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            11.623047,
+            4.2766113,
+            -46.898438
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.203125,
+            14.553223,
+            3.203125
+          ]
+        }
+      },
+      "id": "c0d08969f619f00b",
+      "name": "Prédio 12"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.38208008,
+            0.35479003,
+            0.34714997,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            19.750488,
+            1.3662109,
+            -13.9453125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.40625,
+            8.732422,
+            4.40625
+          ]
+        }
+      },
+      "id": "84d5a8b24089c539",
+      "name": "Prédio 13"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.26964843,
+            0.24732421,
+            0.23849998,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            25.34375,
+            3.6132812,
+            -22.175781
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.984375,
+            13.2265625,
+            6.984375
+          ]
+        }
+      },
+      "id": "22b533e13345cc99",
+      "name": "Prédio 14"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3076172,
+            0.28365237,
+            0.27526876,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            32.30078,
+            -0.14453125,
+            -32.92578
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.1640625,
+            5.7109375,
+            5.1640625
+          ]
+        }
+      },
+      "id": "d20c2c742375254d",
+      "name": "Prédio 15"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.280625,
+            0.27898437,
+            0.29398435,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            39.328125,
+            2.4707031,
+            -44.683594
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.401367,
+            10.941406,
+            5.401367
+          ]
+        }
+      },
+      "id": "4fb5c343ddb50257",
+      "name": "Prédio 16"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.28328124,
+            0.27484375,
+            0.2823906,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            45.242188,
+            0.56640625,
+            -13.2421875
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            6.6523438,
+            7.1328125,
+            6.6523438
+          ]
+        }
+      },
+      "id": "5230bc1a6404dae3",
+      "name": "Prédio 17"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2475,
+            0.234375,
+            0.23452498,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            50.78125,
+            1.0996094,
+            -26.921875
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.828125,
+            8.199219,
+            4.828125
+          ]
+        }
+      },
+      "id": "a092d82b64154363",
+      "name": "Prédio 18"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2582422,
+            0.2581836,
+            0.2736125,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            59.847656,
+            5.6572266,
+            -36.242188
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.109375,
+            17.314453,
+            5.109375
+          ]
+        }
+      },
+      "id": "b339b1dce9a2eafa",
+      "name": "Prédio 19"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3878711,
+            0.37049806,
+            0.3743125,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            64.107544,
+            1.9628906,
+            -43.289062
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.9375,
+            9.925781,
+            5.9375
+          ]
+        }
+      },
+      "id": "e01c0df20d2607cd",
+      "name": "Prédio 20"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.39507812,
+            0.36566406,
+            0.356425,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            71.927734,
+            1.4804688,
+            -13.453125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.828125,
+            8.9609375,
+            5.828125
+          ]
+        }
+      },
+      "id": "f4f2ce2ec9678155",
+      "name": "Prédio 21"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.31984374,
+            0.3149219,
+            0.3286,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            79.04883,
+            2.5976562,
+            -25.984375
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.7578125,
+            11.1953125,
+            3.7578125
+          ]
+        }
+      },
+      "id": "23ce398e23fde01b",
+      "name": "Prédio 22"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2878906,
+            0.25917968,
+            0.24429686,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            85.37891,
+            0.109375,
+            -34.859375
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.4296875,
+            6.21875,
+            3.4296875
+          ]
+        }
+      },
+      "id": "da42eee7b3bdbcb6",
+      "name": "Prédio 23"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.28841797,
+            0.26908204,
+            0.26473084,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            89.91016,
+            0.921875,
+            -47.671875
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.9882812,
+            7.84375,
+            5.9882812
+          ]
+        }
+      },
+      "id": "d916264b7db59f13",
+      "name": "Prédio 24"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2994531,
+            0.2817578,
+            0.27990624,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            96.26953,
+            0.8203125,
+            -15.2109375
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.984375,
+            7.640625,
+            3.984375
+          ]
+        }
+      },
+      "id": "554b3f67c825e055",
+      "name": "Prédio 25"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.27445313,
+            0.2572266,
+            0.25439999,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            103.74805,
+            5.6064453,
+            -27.296875
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            4.109375,
+            17.21289,
+            4.109375
+          ]
+        }
+      },
+      "id": "60bfe42ef56ddb3f",
+      "name": "Prédio 26"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.33382812,
+            0.32878906,
+            0.34317496,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            111.74805,
+            2.06604,
+            -34.976562
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.828125,
+            10.13208,
+            3.828125
+          ]
+        }
+      },
+      "id": "6c502a6e91297397",
+      "name": "Prédio 27"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.35492432,
+            0.34339964,
+            0.35178748,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            117.37793,
+            3.6640625,
+            -43.03125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            5.90625,
+            13.328125,
+            5.90625
+          ]
+        }
+      },
+      "id": "fbebd33113db2530",
+      "name": "Prédio 28"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3379883,
+            0.33555663,
+            0.3531125,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            122.05859,
+            0.46484375,
+            -16.242188
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.734375,
+            6.9296875,
+            3.734375
+          ]
+        }
+      },
+      "id": "258f7304208bc95b",
+      "name": "Prédio 29"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.2605469,
+            0.25808594,
+            0.2709625,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            130.52734,
+            0.8203125,
+            -24.466797
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            3.5703125,
+            7.640625,
+            3.5703125
+          ]
+        }
+      },
+      "id": "d746a82d5ec27435",
+      "name": "Prédio 30"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -120.0,
+            29.421875,
+            -125.74219
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            64.84375,
+            20.0
+          ]
+        }
+      },
+      "id": "d56323c81dc52567",
+      "name": "Montanha 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -85.0,
+            27.3125,
+            -121.77124
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            60.625,
+            20.0
+          ]
+        }
+      },
+      "id": "597246b3d85ab912",
+      "name": "Montanha 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -50.0,
+            21.375,
+            -129.92188
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            48.75,
+            20.0
+          ]
+        }
+      },
+      "id": "eb995277d35a52e2",
+      "name": "Montanha 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -15.0,
+            16.960938,
+            -128.67188
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            39.921875,
+            20.0
+          ]
+        }
+      },
+      "id": "a5f882996a20e527",
+      "name": "Montanha 4"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            20.0,
+            27.117188,
+            -117.8125
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            60.234375,
+            20.0
+          ]
+        }
+      },
+      "id": "5eafd8778751ad18",
+      "name": "Montanha 5"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            55.0,
+            20.066406,
+            -111.25
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            46.132812,
+            20.0
+          ]
+        }
+      },
+      "id": "a8b677c31c698755",
+      "name": "Montanha 6"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            90.0,
+            16.023438,
+            -119.140625
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            38.046875,
+            20.0
+          ]
+        }
+      },
+      "id": "4587b6ff37d70179",
+      "name": "Montanha 7"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "far"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.4,
+            0.42,
+            0.46,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            125.0,
+            14.65625,
+            -126.015625
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            28.0,
+            35.3125,
+            20.0
+          ]
+        }
+      },
+      "id": "ce31487a9b6d3ec5",
+      "name": "Montanha 8"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.76,
+            0.33,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "sphere",
+          "metallic": 1.0,
+          "roughness": 0.25
+        },
+        "transform": {
+          "position": [
+            2.0,
+            0.75,
+            -1.3
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.5,
+            1.5,
+            1.5
+          ]
+        }
+      },
+      "id": "2debbcc6320bada1",
+      "name": "Esfera metálica"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.08,
+            0.08,
+            0.09,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.8,
+          "roughness": 0.4
+        },
+        "transform": {
+          "position": [
+            -18.0,
+            1.6,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.15,
+            3.2,
+            0.15
+          ]
+        }
+      },
+      "id": "6d9a9441a2de25e4",
+      "name": "Poste 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": false,
+          "color": [
+            1.0,
+            0.85,
+            0.6,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.72,
+            0.4
+          ],
+          "emissiveIntensity": 8.0,
+          "mesh": "sphere",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -18.0,
+            3.35,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.45,
+            0.45,
+            0.45
+          ]
+        }
+      },
+      "id": "f2a8dc1c265c5ee6",
+      "name": "Lâmpada 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.08,
+            0.08,
+            0.09,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.8,
+          "roughness": 0.4
+        },
+        "transform": {
+          "position": [
+            6.0,
+            1.6,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.15,
+            3.2,
+            0.15
+          ]
+        }
+      },
+      "id": "84b3d7ca1dfb58a0",
+      "name": "Poste 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": false,
+          "color": [
+            1.0,
+            0.85,
+            0.6,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.72,
+            0.4
+          ],
+          "emissiveIntensity": 8.0,
+          "mesh": "sphere",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            6.0,
+            3.35,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.45,
+            0.45,
+            0.45
+          ]
+        }
+      },
+      "id": "26515017c5ef10e6",
+      "name": "Lâmpada 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.08,
+            0.08,
+            0.09,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.8,
+          "roughness": 0.4
+        },
+        "transform": {
+          "position": [
+            21.0,
+            1.6,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.15,
+            3.2,
+            0.15
+          ]
+        }
+      },
+      "id": "2058e89f94aa2270",
+      "name": "Poste 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": false,
+          "color": [
+            1.0,
+            0.85,
+            0.6,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.72,
+            0.4
+          ],
+          "emissiveIntensity": 8.0,
+          "mesh": "sphere",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            21.0,
+            3.35,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.45,
+            0.45,
+            0.45
+          ]
+        }
+      },
+      "id": "ad38fe585127ea1d",
+      "name": "Lâmpada 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.05,
+            0.05,
+            0.06,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            -9.0,
+            4.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.9,
+            12.0,
+            0.9
+          ]
+        }
+      },
+      "id": "c05592eb962f51fa",
+      "name": "Coluna 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.05,
+            0.05,
+            0.06,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            7.0,
+            4.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.9,
+            12.0,
+            0.9
+          ]
+        }
+      },
+      "id": "ba005c55a2c6751d",
+      "name": "Coluna 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.05,
+            0.05,
+            0.06,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            23.0,
+            4.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.9,
+            12.0,
+            0.9
+          ]
+        }
+      },
+      "id": "2b97c71eb25fa537",
+      "name": "Coluna 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.05,
+            0.05,
+            0.06,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            39.0,
+            4.0,
+            5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.9,
+            12.0,
+            0.9
+          ]
+        }
+      },
+      "id": "49984557bcce94cf",
+      "name": "Coluna 4"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/caixote.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            7.0,
+            0.5,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      "id": "f2a74de452e6b438",
+      "name": "Caixote 1"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/caixote.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            8.05,
+            0.5,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      "id": "6513270e269e0d37",
+      "name": "Caixote 2"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/caixote.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            7.5,
+            1.5,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      "id": "0c5c7fd0a6a3a450",
+      "name": "Caixote 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/caixote.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            -7.5,
+            0.6,
+            -1.4
+          ],
+          "rotation": [
+            0,
+            25,
+            0
+          ],
+          "scale": [
+            1.2,
+            1.2,
+            1.2
+          ]
+        }
+      },
+      "id": "d23f0824128b2f33",
+      "name": "Caixote 4"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            -20.0,
+            0.5542962677134499,
+            -1.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1.6,
+            1.6,
+            1.6
+          ]
+        }
+      },
+      "id": "1818e811892f902b",
+      "name": "Pedra 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            -2.0,
+            0.3464351673209062,
+            -1.6
+          ],
+          "rotation": [
+            0,
+            40,
+            0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "9531985d5d9dc9f8",
+      "name": "Pedra 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            15.0,
+            0.450365717517178,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            110,
+            0
+          ],
+          "scale": [
+            1.3,
+            1.3,
+            1.3
+          ]
+        }
+      },
+      "id": "e8e25d940ed90475",
+      "name": "Pedra 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            22.0,
+            0.3117916505888156,
+            1.5
+          ],
+          "rotation": [
+            0,
+            200,
+            0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        }
+      },
+      "id": "36f675cc81e74ef5",
+      "name": "Pedra 4"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            3.5,
+            0.2425046171246343,
+            1.3
+          ],
+          "rotation": [
+            0,
+            300,
+            0
+          ],
+          "scale": [
+            0.7,
+            0.7,
+            0.7
+          ]
+        }
+      },
+      "id": "1600a35a099950d8",
+      "name": "Pedra 5"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "foreground"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "modelos/pedra.glb",
+          "metallic": 1.0,
+          "roughness": 1.0
+        },
+        "transform": {
+          "position": [
+            -11.0,
+            0.27714813385672493,
+            1.6
+          ],
+          "rotation": [
+            0,
+            70,
+            0
+          ],
+          "scale": [
+            0.8,
+            0.8,
+            0.8
+          ]
+        }
+      },
+      "id": "6b0d549b6f03675a",
+      "name": "Pedra 6"
+    },
+    {
+      "components": {
+        "boxCollider2D": {
+          "offset": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            1.0,
+            1.0
+          ]
+        },
+        "characterController": {
+          "airAcceleration": 25.0,
+          "coyoteTime": 0.1,
+          "gravity": 32.0,
+          "groundAcceleration": 60.0,
+          "jumpBufferTime": 0.12,
+          "jumpCutMultiplier": 2.2,
+          "jumpSpeed": 12.5,
+          "killY": -20.0,
+          "maxFallSpeed": 30.0,
+          "playerControlled": true,
+          "runSpeed": 6.5
+        },
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.75,
+            0.12,
+            0.08,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.8
+        },
+        "transform": {
+          "position": [
+            -14.0,
+            2.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.7,
+            1.7,
+            0.7
+          ]
+        }
+      },
+      "id": "aeff8fad7ee2ca8e",
+      "name": "Jogador"
+    },
+    {
+      "components": {
+        "sideCamera": {
+          "primary": true,
+          "settings": {
+            "distance": 14.0,
+            "farZ": 400.0,
+            "followSharpness": 5.0,
+            "fovYDegrees": 38.0,
+            "height": 2.0,
+            "lookAhead": 2.5,
+            "lookAheadSharpness": 1.5,
+            "lookAtHeight": 1.0,
+            "nearZ": 0.1,
+            "verticalSharpness": 3.0
+          },
+          "target": "aeff8fad7ee2ca8e"
+        },
+        "transform": {
+          "position": [
+            -14.0,
+            4.0,
+            14.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "e8ecc830d3382eab",
+      "name": "Câmera"
+    }
+  ],
+  "environment": {
+    "antialiasing": true,
+    "bloomIntensity": 0.04,
+    "exposure": 0.8,
+    "fogColor": [
+      0.34,
+      0.4,
+      0.5
+    ],
+    "fogDensity": 0.02,
+    "fogStart": 14.0,
+    "fogSunScatter": 0.6,
+    "groundColor": [
+      1.0,
+      0.9,
+      0.8
+    ],
+    "groundIntensity": 0.05,
+    "shadowDistance": 40.0,
+    "shadowSoftness": 1.0,
+    "shadows": true,
+    "skyColor": [
+      0.62,
+      0.76,
+      1.0
+    ],
+    "skyIntensity": 0.3,
+    "skyZenithColor": [
+      0.22,
+      0.38,
+      0.7
+    ],
+    "sunAzimuthDegrees": 40.0,
+    "sunColor": [
+      1.0,
+      0.9,
+      0.76
+    ],
+    "sunElevationDegrees": 38.0,
+    "sunIntensity": 2.6,
+    "vignette": 0.25
+  },
+  "format": "izi-scene",
+  "gameplayPlane": {
+    "z": 0.0
+  },
+  "name": "Demonstração",
+  "version": 1
+}
