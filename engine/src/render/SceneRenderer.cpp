@@ -138,8 +138,9 @@ SceneRenderer::~SceneRenderer() {
     releaseFrameTextures();
     releaseTexture(gpu, shadowMap_);
     for (SDL_GPUGraphicsPipeline* pipeline :
-         {shadowPipeline_, litPipeline_, litDoubleSidedPipeline_, skyPipeline_, bloomDownPipeline_, bloomUpPipeline_,
-          compositePipeline_, fxaaPipeline_}) {
+         {shadowPipeline_, shadowSkinnedPipeline_, litPipeline_, litDoubleSidedPipeline_,
+          litSkinnedPipeline_, litSkinnedDoubleSidedPipeline_, skyPipeline_, bloomDownPipeline_,
+          bloomUpPipeline_, compositePipeline_, fxaaPipeline_}) {
         if (pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);
         }
@@ -234,6 +235,17 @@ void SceneRenderer::createPipelines() {
     attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)};
     attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Vertex, tangent)};
 
+    // Malhas com skin: um segundo buffer com juntas e pesos.
+    std::array<SDL_GPUVertexBufferDescription, 2> skinnedBuffers{vertexBuffer, vertexBuffer};
+    skinnedBuffers[1].slot = 1;
+    skinnedBuffers[1].pitch = sizeof(SkinVertex);
+    std::array<SDL_GPUVertexAttribute, 6> skinnedAttributes{};
+    std::copy(attributes.begin(), attributes.end(), skinnedAttributes.begin());
+    skinnedAttributes[4] = {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, offsetof(SkinVertex, joints)};
+    skinnedAttributes[5] = {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(SkinVertex, weights)};
+    const std::array<SDL_GPUVertexAttribute, 3> shadowSkinnedAttributes{
+        attributes[0], skinnedAttributes[4], skinnedAttributes[5]};
+
     // 1. Sombra: só profundidade, sem cull (planos finos também projetam sombra).
     {
         SDL_GPUGraphicsPipelineCreateInfo info{};
@@ -252,6 +264,13 @@ void SceneRenderer::createPipelines() {
         info.target_info.has_depth_stencil_target = true;
         shadowPipeline_ =
             build(info, load("shadow.vert.spv", 1, "shadow.frag.spv", 0, 0), "de sombra");
+
+        info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
+        info.vertex_input_state.num_vertex_buffers = 2;
+        info.vertex_input_state.vertex_attributes = shadowSkinnedAttributes.data();
+        info.vertex_input_state.num_vertex_attributes = 3;
+        shadowSkinnedPipeline_ = build(
+            info, load("shadow_skinned.vert.spv", 2, "shadow.frag.spv", 0, 0), "de sombra com skin");
     }
 
     SDL_GPUColorTargetDescription hdrTarget{};
@@ -275,6 +294,13 @@ void SceneRenderer::createPipelines() {
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? litDoubleSidedPipeline_ : litPipeline_) =
             build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 6), "PBR");
+
+        info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
+        info.vertex_input_state.num_vertex_buffers = 2;
+        info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
+        info.vertex_input_state.num_vertex_attributes = 6;
+        (doubleSided ? litSkinnedDoubleSidedPipeline_ : litSkinnedPipeline_) =
+            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 6), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -385,8 +411,56 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
     stats_.pointLights = static_cast<std::uint32_t>(lights_.size());
 }
 
+namespace {
+
+// Pose de um modelo animado: clipe atual (e o anterior, durante a transição) do estado do
+// animador; fora do modo de jogo, o primeiro quadro do clipe escolhido no componente.
+void computePose(const GpuModel& model, const AnimatorComponent* animator,
+                 const AnimatorStateComponent* state, std::vector<JointPose>& pose,
+                 std::vector<JointPose>& scratch) {
+    pose = model.skeleton.restPose();
+    const auto sample = [&](const std::string& name, float time, bool loop,
+                            std::vector<JointPose>& out) {
+        int index = findClip(model.animations, name);
+        if (index < 0 && animator) {
+            index = findClip(model.animations, animator->idleClip); // clipe que falta: parado
+        }
+        if (index < 0 && !model.animations.empty()) {
+            index = 0;
+        }
+        if (index < 0) {
+            return false;
+        }
+        const AnimationClip& clip = model.animations[static_cast<std::size_t>(index)];
+        float t = std::max(time, 0.0f);
+        if (clip.duration > 0.0f) {
+            t = loop ? std::fmod(t, clip.duration) : std::min(t, clip.duration);
+        }
+        sampleClip(clip, t, out);
+        return true;
+    };
+    if (state && !state->clip.empty()) {
+        sample(state->clip, state->time, state->loop, pose);
+        if (state->blend < 1.0f && !state->previousClip.empty()) {
+            scratch = model.skeleton.restPose();
+            if (sample(state->previousClip, state->previousTime, state->previousLoop, scratch)) {
+                const float t = state->blend * state->blend * (3.0f - 2.0f * state->blend);
+                blendPoses(scratch, pose, t, pose);
+            }
+        }
+    } else if (animator) {
+        sample(animator->followCharacter ? animator->idleClip : animator->clip, 0.0f, true, pose);
+    }
+}
+
+} // namespace
+
 void SceneRenderer::collectDrawItems(const Scene& scene) {
     items_.clear();
+    paletteCount_ = 0;
+    std::vector<JointPose> pose;
+    std::vector<JointPose> scratch;
+    std::vector<glm::mat4> skinMatrices;
     AssetManager& assets = device_.assets();
     const ModelLibrary& library = assets.library();
     const GpuModel* fallback = library.find("cube");
@@ -401,6 +475,22 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             continue;
         }
         const glm::mat4 world = scene.worldMatrix(e);
+
+        // Modelo com esqueleto: calcula a pose uma vez por entidade.
+        int palette = -1;
+        if (!model->skeleton.empty()) {
+            const entt::registry& registry = scene.registry();
+            computePose(*model, registry.try_get<AnimatorComponent>(e),
+                        registry.try_get<AnimatorStateComponent>(e), pose, scratch);
+            computeSkinMatrices(model->skeleton, pose, skinMatrices);
+            if (paletteCount_ == palettes_.size()) {
+                palettes_.emplace_back();
+            }
+            std::vector<glm::mat4>& out = palettes_[paletteCount_];
+            out.assign(Skeleton::kMaxJoints, glm::mat4(1.0f));
+            std::copy_n(skinMatrices.begin(), std::min(skinMatrices.size(), out.size()), out.begin());
+            palette = static_cast<int>(paletteCount_++);
+        }
         const glm::vec3 extraEmissive =
             renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f);
 
@@ -424,12 +514,15 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             item.textures[4] = texture(m.emissiveTexture, library.whiteTexture());
             item.castShadows = renderer.castShadows;
             item.doubleSided = m.doubleSided;
+            item.palette = part.skinBuffer ? palette : -1;
             items_.push_back(item);
         }
     }
     // Agrupa por pipeline (uma face primeiro) para trocar de estado o mínimo possível.
     std::stable_sort(items_.begin(), items_.end(), [](const DrawItem& a, const DrawItem& b) {
-        return a.doubleSided < b.doubleSided;
+        const int keyA = (a.palette >= 0 ? 2 : 0) + (a.doubleSided ? 1 : 0);
+        const int keyB = (b.palette >= 0 ? 2 : 0) + (b.doubleSided ? 1 : 0);
+        return keyA < keyB;
     });
 }
 
@@ -516,6 +609,23 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     renderComposite(cmd, target, env);
 }
 
+void SceneRenderer::bindGeometry(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
+                                 const DrawItem& item) {
+    const SDL_GPUBufferBinding indexBinding{item.part->indexBuffer, 0};
+    if (item.palette >= 0) {
+        const std::vector<glm::mat4>& joints = palettes_[static_cast<std::size_t>(item.palette)];
+        SDL_PushGPUVertexUniformData(cmd, 1, joints.data(),
+                                     static_cast<std::uint32_t>(joints.size() * sizeof(glm::mat4)));
+        const std::array<SDL_GPUBufferBinding, 2> buffers{
+            SDL_GPUBufferBinding{item.part->vertexBuffer, 0}, SDL_GPUBufferBinding{item.part->skinBuffer, 0}};
+        SDL_BindGPUVertexBuffers(pass, 0, buffers.data(), 2);
+    } else {
+        const SDL_GPUBufferBinding vertexBinding{item.part->vertexBuffer, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
+    }
+    SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+}
+
 void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
                                   const glm::mat4& lightViewProjection) {
     SDL_GPUDepthStencilTargetInfo depth{};
@@ -528,19 +638,21 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
     depth.cycle = true;
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &depth);
-    SDL_BindGPUGraphicsPipeline(pass, shadowPipeline_);
+    SDL_GPUGraphicsPipeline* bound = nullptr;
 
     const Frustum frustum = Frustum::fromMatrix(lightViewProjection);
     for (const DrawItem& item : items_) {
         if (!item.castShadows || !frustum.intersects(item.worldBounds)) {
             continue;
         }
+        SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? shadowSkinnedPipeline_ : shadowPipeline_;
+        if (pipeline != bound) {
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            bound = pipeline;
+        }
         const glm::mat4 mvp = lightViewProjection * item.model;
         SDL_PushGPUVertexUniformData(cmd, 0, &mvp, sizeof(mvp));
-        const SDL_GPUBufferBinding vertexBinding{item.part->vertexBuffer, 0};
-        const SDL_GPUBufferBinding indexBinding{item.part->indexBuffer, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
-        SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        bindGeometry(cmd, pass, item);
         SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
         ++stats_.shadowDrawCalls;
     }
@@ -605,7 +717,8 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
             continue;
         }
         SDL_GPUGraphicsPipeline* pipeline =
-            item.doubleSided ? litDoubleSidedPipeline_ : litPipeline_;
+            item.palette >= 0 ? (item.doubleSided ? litSkinnedDoubleSidedPipeline_ : litSkinnedPipeline_)
+                              : (item.doubleSided ? litDoubleSidedPipeline_ : litPipeline_);
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
@@ -623,10 +736,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         SDL_PushGPUVertexUniformData(cmd, 0, &draw, sizeof(draw));
         SDL_PushGPUFragmentUniformData(cmd, 1, &material, sizeof(material));
 
-        const SDL_GPUBufferBinding vertexBinding{item.part->vertexBuffer, 0};
-        const SDL_GPUBufferBinding indexBinding{item.part->indexBuffer, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
-        SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        bindGeometry(cmd, pass, item);
         SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
         ++stats_.drawCalls;
     }

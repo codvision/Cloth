@@ -1,5 +1,6 @@
 #pragma once
 
+#include "izi/asset/Animation.h"
 #include "izi/geometry/MeshData.h"
 
 #include <glm/vec3.hpp>
@@ -44,6 +45,15 @@ struct MaterialData {
 struct ModelPart {
     MeshData mesh;
     int material = -1; // -1 = material padrão
+
+    // Skinning (vazio = malha estática). Um par por vértice: até 4 juntas e seus pesos
+    // (somam 1). Numa malha com skin, os vértices ficam no espaço da pose de ligação.
+    std::vector<glm::uvec4> joints;
+    std::vector<glm::vec4> weights;
+    Aabb skinnedBounds; // caixa na pose de descanso, com folga para a animação
+
+    bool skinned() const { return !joints.empty(); }
+    Aabb bounds() const { return skinned() ? skinnedBounds : mesh.bounds(); }
 };
 
 // Modelo carregado de um arquivo: partes (malha + material), materiais e imagens.
@@ -51,11 +61,13 @@ struct ModelData {
     std::vector<ModelPart> parts;
     std::vector<MaterialData> materials;
     std::vector<ImageData> images;
+    Skeleton skeleton;                     // vazio se o modelo não tem skin
+    std::vector<AnimationClip> animations; // clipes que animam o esqueleto
 
     Aabb bounds() const {
         Aabb box;
         for (const ModelPart& part : parts) {
-            box.expand(part.mesh.bounds());
+            box.expand(part.bounds());
         }
         return box;
     }

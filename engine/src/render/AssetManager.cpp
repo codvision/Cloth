@@ -17,7 +17,9 @@ namespace fs = std::filesystem;
 AssetManager::AssetManager(SDL_GPUDevice* device) : library_(device) {
     auto builtin = [&](const char* name, MeshData mesh) {
         ModelData data;
-        data.parts.push_back({std::move(mesh), -1});
+        ModelPart part;
+        part.mesh = std::move(mesh);
+        data.parts.push_back(std::move(part));
         library_.add(name, data);
     };
     builtin("cube", primitives::cube());

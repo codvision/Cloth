@@ -39,9 +39,9 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT`, `Text` (busca sem acentos) |
 | `world/` | Convenções do mundo lateral: `DepthLayer`, `GameplayPlane` |
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
-| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas), `Project` (raiz e caminhos relativos) |
+| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz e caminhos relativos) |
 | `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
-| `scene/systems/` | Lógica que roda a cada passo: personagem, câmera |
+| `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
 | `platform/` | `Window` (SDL3) |
 | `render/` | `RenderDevice`, `RenderTarget`, `ModelLibrary` (modelos na GPU), `AssetManager`, `SceneRenderer` |
@@ -101,10 +101,11 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `ParentComponent` | sim (campo `parent` da entidade) | UUID do pai. Sem ele, a entidade é raiz |
 | `MeshRendererComponent` | sim | Malha (primitiva `cube`/`sphere`/`plane`/`cylinder` ou caminho de modelo do projeto) e material: cor, metálico, rugosidade, emissão, projeta sombra |
 | `PointLightComponent` | sim | Luz pontual: cor, intensidade, alcance. Segue o pai |
+| `AnimatorComponent` | sim | Toca os clipes do modelo da entidade: um clipe fixo ou, seguindo o personagem (dela ou de um ancestral), parado/correndo/pulando/caindo. Velocidade e tempo de transição |
 | `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY |
 | `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
-| `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent` | não | Estado de execução, criado em `beginPlay()` |
+| `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent` | não | Estado de execução, criado em `beginPlay()` |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -213,6 +214,29 @@ JSON da cena, com `"format": "izi-prefab"`.
   - Usa os diálogos nativos do SDL3 (portal do desktop).
   - Se não estiverem disponíveis, aparece um campo para digitar o caminho.
 
+## Animação esquelética
+
+O `ModelLoader` lê a primeira *skin* do glTF (até 128 juntas) e as animações que mexem nas
+juntas. Tudo fica em `izi::core`, sem GPU:
+
+- `Skeleton`: juntas com pai, matriz inversa de ligação e pose de repouso.
+- `AnimationClip`: canais de translação, rotação e escala (degrau, linear ou cúbica).
+- `sampleClip`, `blendPoses` e `computeSkinMatrices` montam a pose e as matrizes finais.
+- `findClip` acha um clipe pelo nome sem diferenciar maiúsculas e ignorando o prefixo que o
+  Blender põe (`Armature|run` é achado como `run`).
+
+O `AnimatorComponent` fica na entidade que tem o modelo. O padrão para um personagem é
+assim: a entidade pai tem o `CharacterController` e a caixa de colisão, e um filho tem o
+modelo e o animador, deslocado para os pés ficarem na base da caixa. O sistema
+`updateAnimators` escolhe o clipe pela velocidade do personagem, faz a transição suave
+entre clipes e vira o modelo para o lado em que ele anda.
+
+Na GPU, as malhas com skin têm um segundo buffer de vértices (juntas `uvec4` e pesos
+`vec4`, locations 4 e 5). A pose de cada entidade é calculada uma vez por quadro e enviada
+como uniform (`set = 1, binding = 1`) para os pipelines com skin, inclusive o de sombra.
+O modelo de exemplo `boneco.glb` (gerado por `tools/gerar_modelos_exemplo.py`) tem os
+clipes `idle`, `run`, `jump` e `fall`.
+
 ## Renderização
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
@@ -296,7 +320,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 
 ### Fase 5: Física, animação e jogo
 - [ ] Jolt Physics travado no plano (rampas, objetos empurráveis)
-- [ ] Skinning e blending de animação, IK de pés e mãos
+- [x] Skinning na GPU, clipes glTF e transição entre eles
+- [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [ ] Scripting de gameplay (Lua ou C++ com hot-reload)
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [ ] Áudio espacial por camada

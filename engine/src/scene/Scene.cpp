@@ -242,6 +242,12 @@ void Scene::beginPlay() {
             e, InterpolationComponent{transform.position, transform.position});
     }
 
+    for (auto [e, transform, animator] : registry_.view<TransformComponent, AnimatorComponent>().each()) {
+        AnimatorStateComponent state;
+        state.yaw = transform.rotation.y;
+        registry_.emplace_or_replace<AnimatorStateComponent>(e, state);
+    }
+
     for (auto [e, camera] : registry_.view<SideCameraComponent>().each()) {
         SideCamera sideCamera(camera.settings, plane_.z);
         const entt::entity target = handleOf(camera.target);
@@ -252,12 +258,14 @@ void Scene::beginPlay() {
 
 void Scene::endPlay() {
     playing_ = false;
-    registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent>();
+    registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent,
+                    AnimatorStateComponent>();
 }
 
 void Scene::update(float dt, const PlayerInput& input) {
     if (playing_) {
         systems::updateCharacterInput(*this, dt, input);
+        systems::updateAnimators(*this, dt);
     }
 }
 

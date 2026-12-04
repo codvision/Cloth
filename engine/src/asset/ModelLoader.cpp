@@ -2,6 +2,7 @@
 
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtx/matrix_decompose.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/mat4x4.hpp>
 #include <stb_image.h>
@@ -69,6 +70,7 @@ public:
         for (cgltf_size i = 0; i < data_->materials_count; ++i) {
             model.materials.push_back(readMaterial(data_->materials[i]));
         }
+        readSkeleton();
 
         // Cena padrão (ou a primeira); sem cenas, todos os nós raiz.
         const cgltf_scene* scene = data_->scene ? data_->scene
@@ -89,10 +91,167 @@ public:
             setError(error, "o arquivo não tem malhas de triângulos");
             return false;
         }
+        if (!model.skeleton.empty()) {
+            readAnimations();
+            computeSkinnedBounds();
+        }
         return true;
     }
 
 private:
+    // ---- Esqueleto e animações ---------------------------------------------
+    // Só a primeira skin do arquivo vira esqueleto (o caso de um personagem por arquivo).
+    void readSkeleton() {
+        if (data_->skins_count == 0) {
+            return;
+        }
+        skin_ = &data_->skins[0];
+        if (skin_->joints_count == 0 || skin_->joints_count > Skeleton::kMaxJoints) {
+            skin_ = nullptr; // sem juntas ou juntas demais: a malha fica estática
+            return;
+        }
+        Skeleton& skeleton = model_->skeleton;
+        skeleton.joints.resize(skin_->joints_count);
+        for (cgltf_size j = 0; j < skin_->joints_count; ++j) {
+            jointIndex_[skin_->joints[j]] = static_cast<int>(j);
+        }
+        for (cgltf_size j = 0; j < skin_->joints_count; ++j) {
+            const cgltf_node* node = skin_->joints[j];
+            Joint& joint = skeleton.joints[j];
+            joint.name = node->name ? node->name : "junta " + std::to_string(j);
+            if (skin_->inverse_bind_matrices) {
+                float m[16];
+                cgltf_accessor_read_float(skin_->inverse_bind_matrices, j, m, 16);
+                joint.inverseBind = glm::make_mat4(m);
+            }
+            joint.rest = localPose(*node);
+            for (const cgltf_node* p = node->parent; p; p = p->parent) {
+                if (const auto it = jointIndex_.find(p); it != jointIndex_.end()) {
+                    joint.parent = it->second;
+                    break;
+                }
+            }
+            if (joint.parent < 0 && node->parent && j == 0) {
+                // Transformação acima do esqueleto (nó "Armature" do Blender, por exemplo).
+                float world[16];
+                cgltf_node_transform_world(node->parent, world);
+                skeleton.root = glm::make_mat4(world);
+            }
+        }
+        // Ordem de avaliação: pela profundidade na árvore (pais antes dos filhos).
+        std::vector<int> depth(skeleton.joints.size(), 0);
+        for (std::size_t j = 0; j < skeleton.joints.size(); ++j) {
+            for (int p = skeleton.joints[j].parent; p >= 0 && depth[j] < 256;
+                 p = skeleton.joints[static_cast<std::size_t>(p)].parent) {
+                ++depth[j];
+            }
+            skeleton.order.push_back(static_cast<int>(j));
+        }
+        std::stable_sort(skeleton.order.begin(), skeleton.order.end(),
+                         [&](int a, int b) { return depth[static_cast<std::size_t>(a)] < depth[static_cast<std::size_t>(b)]; });
+    }
+
+    static JointPose localPose(const cgltf_node& node) {
+        JointPose pose;
+        if (node.has_matrix) {
+            glm::vec3 skew;
+            glm::vec4 perspective;
+            glm::decompose(glm::make_mat4(node.matrix), pose.scale, pose.rotation, pose.translation,
+                           skew, perspective);
+            return pose;
+        }
+        if (node.has_translation) {
+            pose.translation = glm::make_vec3(node.translation);
+        }
+        if (node.has_rotation) {
+            pose.rotation = glm::quat(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]);
+        }
+        if (node.has_scale) {
+            pose.scale = glm::make_vec3(node.scale);
+        }
+        return pose;
+    }
+
+    void readAnimations() {
+        for (cgltf_size a = 0; a < data_->animations_count; ++a) {
+            const cgltf_animation& source = data_->animations[a];
+            AnimationClip clip;
+            clip.name = source.name && *source.name ? source.name : "Animação " + std::to_string(a + 1);
+            for (cgltf_size c = 0; c < source.channels_count; ++c) {
+                const cgltf_animation_channel& channel = source.channels[c];
+                const auto joint = jointIndex_.find(channel.target_node);
+                if (joint == jointIndex_.end() || !channel.sampler || !channel.sampler->input ||
+                    !channel.sampler->output) {
+                    continue;
+                }
+                AnimationChannel out;
+                out.joint = joint->second;
+                std::size_t components = 3;
+                switch (channel.target_path) {
+                case cgltf_animation_path_type_translation: out.path = AnimationChannel::Path::Translation; break;
+                case cgltf_animation_path_type_scale:       out.path = AnimationChannel::Path::Scale; break;
+                case cgltf_animation_path_type_rotation:
+                    out.path = AnimationChannel::Path::Rotation;
+                    components = 4;
+                    break;
+                default: continue; // pesos de morph targets: ainda não
+                }
+                const cgltf_animation_sampler& sampler = *channel.sampler;
+                out.interpolation = sampler.interpolation == cgltf_interpolation_type_step ? Interpolation::Step
+                                    : sampler.interpolation == cgltf_interpolation_type_cubic_spline
+                                        ? Interpolation::CubicSpline
+                                        : Interpolation::Linear;
+                const cgltf_size keys = sampler.input->count;
+                const bool cubic = out.interpolation == Interpolation::CubicSpline;
+                if (keys == 0 || sampler.output->count < (cubic ? keys * 3 : keys)) {
+                    continue;
+                }
+                out.times.resize(keys);
+                out.values.resize(keys);
+                for (cgltf_size k = 0; k < keys; ++k) {
+                    cgltf_accessor_read_float(sampler.input, k, &out.times[k], 1);
+                    float v[4] = {0, 0, 0, 1};
+                    // CubicSpline guarda (tangente de entrada, valor, tangente de saída).
+                    cgltf_accessor_read_float(sampler.output, cubic ? k * 3 + 1 : k, v, components);
+                    out.values[k] = glm::make_vec4(v);
+                }
+                clip.duration = std::max(clip.duration, out.times.back());
+                clip.channels.push_back(std::move(out));
+            }
+            if (!clip.channels.empty()) {
+                model_->animations.push_back(std::move(clip));
+            }
+        }
+    }
+
+    // Caixa das malhas com skin na pose de descanso, com folga para braços e pernas
+    // que se movem durante a animação (a caixa serve para culling e seleção).
+    void computeSkinnedBounds() {
+        std::vector<glm::mat4> skin;
+        computeSkinMatrices(model_->skeleton, model_->skeleton.restPose(), skin);
+        for (ModelPart& part : model_->parts) {
+            if (!part.skinned()) {
+                continue;
+            }
+            Aabb box;
+            for (std::size_t v = 0; v < part.mesh.vertices.size(); ++v) {
+                const glm::vec4 p(part.mesh.vertices[v].position, 1.0f);
+                glm::vec4 skinned(0.0f);
+                for (int i = 0; i < 4; ++i) {
+                    const std::uint32_t j = part.joints[v][i];
+                    if (j < skin.size()) {
+                        skinned += part.weights[v][i] * (skin[j] * p);
+                    }
+                }
+                box.expand(glm::vec3(skinned));
+            }
+            const glm::vec3 margin = glm::max(box.extents() * 0.35f, glm::vec3(0.1f));
+            box.min -= margin;
+            box.max += margin;
+            part.skinnedBounds = box;
+        }
+    }
+
     int imageFor(const cgltf_texture_view& view, bool srgb) {
         if (!view.texture || !view.texture->image) {
             return -1;
@@ -185,20 +344,19 @@ private:
 
     void visit(const cgltf_node* node) {
         if (node->mesh) {
+            // Malha com skin: os vértices ficam no espaço da ligação e o glTF manda ignorar
+            // a transformação do nó (quem posiciona são as juntas).
+            const bool skinned = skin_ && node->skin == skin_;
             float world[16];
             cgltf_node_transform_world(node, world);
-            addMesh(*node->mesh, glm::make_mat4(world));
+            addMesh(*node->mesh, glm::make_mat4(world), skinned);
         }
         for (cgltf_size i = 0; i < node->children_count; ++i) {
             visit(node->children[i]);
         }
     }
 
-    void addMesh(const cgltf_mesh& mesh, const glm::mat4& transform) {
-        const glm::mat3 linear{transform};
-        const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
-        const bool mirrored = glm::determinant(linear) < 0.0f;
-
+    void addMesh(const cgltf_mesh& mesh, const glm::mat4& nodeWorld, bool skinNode) {
         for (cgltf_size p = 0; p < mesh.primitives_count; ++p) {
             const cgltf_primitive& primitive = mesh.primitives[p];
             if (primitive.type != cgltf_primitive_type_triangles) {
@@ -208,12 +366,24 @@ private:
             const cgltf_accessor* normals = nullptr;
             const cgltf_accessor* uvs = nullptr;
             const cgltf_accessor* tangents = nullptr;
+            const cgltf_accessor* joints = nullptr;
+            const cgltf_accessor* weights = nullptr;
             for (cgltf_size a = 0; a < primitive.attributes_count; ++a) {
                 const cgltf_attribute& attribute = primitive.attributes[a];
                 switch (attribute.type) {
                 case cgltf_attribute_type_position: positions = attribute.data; break;
                 case cgltf_attribute_type_normal:   normals = attribute.data; break;
                 case cgltf_attribute_type_tangent:  tangents = attribute.data; break;
+                case cgltf_attribute_type_joints:
+                    if (attribute.index == 0) {
+                        joints = attribute.data;
+                    }
+                    break;
+                case cgltf_attribute_type_weights:
+                    if (attribute.index == 0) {
+                        weights = attribute.data;
+                    }
+                    break;
                 case cgltf_attribute_type_texcoord:
                     if (attribute.index == 0) {
                         uvs = attribute.data;
@@ -225,6 +395,14 @@ private:
             if (!positions || positions->count == 0) {
                 continue;
             }
+            // Com skin (e os atributos de juntas), os vértices ficam como no arquivo; sem
+            // isso, a primitiva é estática e recebe a transformação do nó.
+            const bool skinned = skinNode && joints && weights && joints->count == positions->count &&
+                                 weights->count == positions->count;
+            const glm::mat4 transform = skinned ? glm::mat4(1.0f) : nodeWorld;
+            const glm::mat3 linear{transform};
+            const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
+            const bool mirrored = glm::determinant(linear) < 0.0f;
 
             ModelPart part;
             part.material = primitive.material
@@ -251,6 +429,28 @@ private:
                     cgltf_accessor_read_float(tangents, v, value, 4);
                     const glm::vec3 t = glm::normalize(linear * glm::make_vec3(value));
                     vertex.tangent = glm::vec4(t, (mirrored ? -1.0f : 1.0f) * value[3]);
+                }
+            }
+
+            if (skinned) {
+                part.joints.resize(positions->count);
+                part.weights.resize(positions->count);
+                const auto jointCount = static_cast<std::uint32_t>(skin_->joints_count);
+                for (cgltf_size v = 0; v < positions->count; ++v) {
+                    cgltf_uint j[4] = {0, 0, 0, 0};
+                    float w[4] = {0, 0, 0, 0};
+                    cgltf_accessor_read_uint(joints, v, j, 4);
+                    cgltf_accessor_read_float(weights, v, w, 4);
+                    glm::vec4 weight = glm::make_vec4(w);
+                    for (int i = 0; i < 4; ++i) {
+                        if (j[i] >= jointCount) {
+                            j[i] = 0;
+                            weight[i] = 0.0f; // índice inválido: ignora a influência
+                        }
+                    }
+                    const float sum = weight.x + weight.y + weight.z + weight.w;
+                    part.weights[v] = sum > 1e-6f ? weight / sum : glm::vec4(1, 0, 0, 0);
+                    part.joints[v] = glm::uvec4(j[0], j[1], j[2], j[3]);
                 }
             }
 
@@ -289,6 +489,8 @@ private:
     std::filesystem::path directory_;
     ModelData* model_ = nullptr;
     std::unordered_map<const cgltf_image*, int> images_;
+    const cgltf_skin* skin_ = nullptr;
+    std::unordered_map<const cgltf_node*, int> jointIndex_;
 };
 
 } // namespace

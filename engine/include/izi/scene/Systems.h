@@ -13,5 +13,6 @@ namespace izi::systems {
 void updateCharacterInput(Scene& scene, float dt, const PlayerInput& input);
 void stepCharacters(Scene& scene, float dt);
 void updateSideCameras(Scene& scene, float dt);
+void updateAnimators(Scene& scene, float dt);
 
 } // namespace izi::systems

@@ -109,6 +109,31 @@ void read(const json& j, MeshRendererComponent& c) {
     read(j, "castShadows", c.castShadows);
 }
 
+void write(json& j, const AnimatorComponent& c) {
+    j["clip"] = c.clip;
+    j["speed"] = number(c.speed);
+    j["loop"] = c.loop;
+    j["crossfade"] = number(c.crossfade);
+    j["followCharacter"] = c.followCharacter;
+    j["faceMovement"] = c.faceMovement;
+    j["idleClip"] = c.idleClip;
+    j["runClip"] = c.runClip;
+    j["jumpClip"] = c.jumpClip;
+    j["fallClip"] = c.fallClip;
+}
+void read(const json& j, AnimatorComponent& c) {
+    read(j, "clip", c.clip);
+    read(j, "speed", c.speed);
+    read(j, "loop", c.loop);
+    read(j, "crossfade", c.crossfade);
+    read(j, "followCharacter", c.followCharacter);
+    read(j, "faceMovement", c.faceMovement);
+    read(j, "idleClip", c.idleClip);
+    read(j, "runClip", c.runClip);
+    read(j, "jumpClip", c.jumpClip);
+    read(j, "fallClip", c.fallClip);
+}
+
 void write(json& j, const PointLightComponent& c) {
     j["color"] = vec(c.color);
     j["intensity"] = number(c.intensity);

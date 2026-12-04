@@ -114,6 +114,27 @@ struct PointLightComponent {
     float range = 8.0f;                   // metros; a luz some suavemente até zero aqui
 };
 
+// Toca as animações do modelo da entidade (MeshRendererComponent com um modelo que tem
+// esqueleto). Com `followCharacter`, escolhe sozinho entre parado, correndo, pulando e
+// caindo, olhando o personagem da própria entidade ou de um pai (o caso comum: o
+// personagem é o pai com o colisor, e o modelo animado é um filho).
+struct AnimatorComponent {
+    static constexpr const char* kKey = "animator";
+    static constexpr const char* kLabel = "Animação";
+
+    std::string clip = "idle"; // clipe tocado quando não segue um personagem
+    float speed = 1.0f;
+    bool loop = true;
+    float crossfade = 0.15f;    // segundos de transição entre clipes
+
+    bool followCharacter = true;
+    bool faceMovement = true;   // gira o modelo para o lado em que o personagem anda
+    std::string idleClip = "idle";
+    std::string runClip = "run";
+    std::string jumpClip = "jump";
+    std::string fallClip = "fall";
+};
+
 // Pai na hierarquia de entidades. A transformação da entidade passa a ser relativa ao pai.
 // Não é um componente "de inspetor": é salvo como o campo "parent" da entidade.
 // Use Scene::setParent para mudar (verifica ciclos e preserva a posição no mundo).
@@ -175,6 +196,18 @@ struct CharacterStateComponent {
     float jumpBuffer = 0.0f;
 };
 
+// Estado de execução do AnimatorComponent (criado em beginPlay).
+struct AnimatorStateComponent {
+    std::string clip;
+    float time = 0.0f;
+    bool loop = true;
+    std::string previousClip; // clipe que está saindo (transição)
+    float previousTime = 0.0f;
+    bool previousLoop = true;
+    float blend = 1.0f; // 0..1: quanto do clipe atual já entrou
+    float yaw = 0.0f;   // direção do modelo (graus em Y) quando segue o personagem
+};
+
 struct SideCameraStateComponent {
     SideCamera camera;
 };
@@ -186,6 +219,7 @@ struct TypeList {};
 // Ordem = ordem de exibição no inspetor e no arquivo.
 using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
-             BoxCollider2DComponent, CharacterControllerComponent, SideCameraComponent>;
+             AnimatorComponent, BoxCollider2DComponent, CharacterControllerComponent,
+             SideCameraComponent>;
 
 } // namespace izi

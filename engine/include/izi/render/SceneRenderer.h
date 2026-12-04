@@ -65,6 +65,7 @@ private:
         SDL_GPUTexture* textures[5];
         bool castShadows;
         bool doubleSided;
+        int palette; // índice em palettes_ (malhas com skin), -1 = estática
     };
 
     struct PointLight {
@@ -93,6 +94,8 @@ private:
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
                                          float aspect) const;
     void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
+    // Vértices, índices e (com skin) as matrizes das juntas de um item.
+    void bindGeometry(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const DrawItem& item);
     void renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
                      const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
                      bool shadowsEnabled);
@@ -106,6 +109,9 @@ private:
     RenderDevice& device_;
 
     SDL_GPUGraphicsPipeline* shadowPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadowSkinnedPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* litSkinnedPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* litSkinnedDoubleSidedPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* litPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* litDoubleSidedPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
@@ -123,6 +129,10 @@ private:
     std::uint32_t shadowFormat_ = 0;
     FrameTextures frame_;
     std::vector<DrawItem> items_;
+    // Matrizes de skinning de cada entidade animada no quadro (sempre kMaxJoints, para o
+    // bloco de uniforms do shader ter o tamanho certo).
+    std::vector<std::vector<glm::mat4>> palettes_;
+    std::size_t paletteCount_ = 0;
     std::vector<PointLight> lights_;
     RenderStats stats_;
 };

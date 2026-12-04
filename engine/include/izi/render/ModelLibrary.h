@@ -4,6 +4,7 @@
 #include "izi/geometry/Aabb.h"
 
 #include <glm/vec3.hpp>
+#include <glm/ext/vector_uint4.hpp>
 #include <glm/vec4.hpp>
 
 #include <cstdint>
@@ -44,6 +45,14 @@ struct GpuMeshPart {
     std::uint32_t indexCount = 0;
     std::uint32_t material = 0;
     Aabb bounds; // em espaço local
+    // Com skin: juntas (uvec4) e pesos (vec4) por vértice, num segundo buffer.
+    SDL_GPUBuffer* skinBuffer = nullptr;
+};
+
+// Dados de skin por vértice, como o shader lê (location 4 e 5).
+struct SkinVertex {
+    glm::uvec4 joints;
+    glm::vec4 weights;
 };
 
 // Modelo na GPU: partes (malha + material) e as texturas que elas usam.
@@ -53,6 +62,9 @@ struct GpuModel {
     std::vector<SDL_GPUTexture*> textures;
     Aabb bounds;
     std::size_t triangles = 0;
+    // Animação (CPU): o renderizador calcula a pose de cada entidade a partir daqui.
+    Skeleton skeleton;
+    std::vector<AnimationClip> animations;
 };
 
 // Modelos na GPU, acessados por nome ("cube", "modelos/caixote.glb"...).

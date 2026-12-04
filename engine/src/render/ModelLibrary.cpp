@@ -174,6 +174,9 @@ void ModelLibrary::release(GpuModel& model) {
         if (part.indexBuffer) {
             SDL_ReleaseGPUBuffer(device_, part.indexBuffer);
         }
+        if (part.skinBuffer) {
+            SDL_ReleaseGPUBuffer(device_, part.skinBuffer);
+        }
     }
     for (SDL_GPUTexture* texture : model.textures) {
         if (texture) {
@@ -231,7 +234,7 @@ const GpuModel& ModelLibrary::add(const std::string& name, const ModelData& data
             }
             GpuMeshPart gpu;
             gpu.indexCount = static_cast<std::uint32_t>(mesh.indices.size());
-            gpu.bounds = mesh.bounds();
+            gpu.bounds = part.bounds();
             gpu.material = part.material >= 0 &&
                                    static_cast<std::size_t>(part.material) < data.materials.size()
                                ? static_cast<std::uint32_t>(part.material)
@@ -246,18 +249,34 @@ const GpuModel& ModelLibrary::add(const std::string& name, const ModelData& data
             info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
             info.size = checkedSize(indexBytes);
             gpu.indexBuffer = SDL_CreateGPUBuffer(device_, &info);
+            std::vector<SkinVertex> skin;
+            if (part.skinned() && !data.skeleton.empty() && part.weights.size() == part.joints.size() &&
+                part.joints.size() == mesh.vertices.size()) {
+                skin.resize(mesh.vertices.size());
+                for (std::size_t v = 0; v < skin.size(); ++v) {
+                    skin[v] = {part.joints[v], part.weights[v]};
+                }
+                info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+                info.size = checkedSize(skin.size() * sizeof(SkinVertex));
+                gpu.skinBuffer = SDL_CreateGPUBuffer(device_, &info);
+            }
             model->parts.push_back(gpu);
-            if (!gpu.vertexBuffer || !gpu.indexBuffer) {
+            if (!gpu.vertexBuffer || !gpu.indexBuffer || (!skin.empty() && !gpu.skinBuffer)) {
                 fail("Falha ao criar buffers da malha");
             }
             uploader.toBuffer(mesh.vertices.data(), vertexBytes, gpu.vertexBuffer);
             uploader.toBuffer(mesh.indices.data(), indexBytes, gpu.indexBuffer);
+            if (!skin.empty()) {
+                uploader.toBuffer(skin.data(), skin.size() * sizeof(SkinVertex), gpu.skinBuffer);
+            }
             model->bounds.expand(gpu.bounds);
             model->triangles += mesh.indices.size() / 3;
         }
         if (model->parts.empty()) {
             throw std::runtime_error("Modelo vazio: " + name);
         }
+        model->skeleton = data.skeleton;
+        model->animations = data.animations;
         uploader.submit();
     } catch (...) {
         release(*model);

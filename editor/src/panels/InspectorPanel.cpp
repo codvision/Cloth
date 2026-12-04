@@ -10,6 +10,7 @@
 
 #include <imgui_stdlib.h>
 
+#include <format>
 #include <type_traits>
 
 namespace izi::editor {
@@ -179,6 +180,65 @@ void drawComponent(DrawContext& ctx, PointLightComponent& c) {
     }
     ImGui::TextDisabled("Até %d luzes pontuais por quadro (as mais próximas da câmera).",
                         SceneRenderer::kMaxPointLights);
+}
+
+// Combo com os clipes do modelo da entidade (ou campo de texto, se não houver modelo).
+void clipProperty(DrawContext& ctx, const char* label, std::string& value, const char* tooltip) {
+    const GpuModel* model = nullptr;
+    if (const auto* renderer = ctx.entity.tryGet<MeshRendererComponent>()) {
+        model = ctx.editor.assets().model(renderer->mesh);
+    }
+    if (!model || model->animations.empty()) {
+        ui::textProperty(ctx.editor, label, value, "Mudar clipe");
+        return;
+    }
+    ui::propertyRow(label, tooltip);
+    const int found = findClip(model->animations, value);
+    const std::string preview =
+        found >= 0 ? model->animations[static_cast<std::size_t>(found)].name : value + " (não existe)";
+    ImGui::PushID(label);
+    if (ImGui::BeginCombo("##clipe", preview.c_str())) {
+        for (const AnimationClip& clip : model->animations) {
+            const std::string text = std::format("{}  ({:.2f} s)", clip.name, clip.duration);
+            if (ImGui::Selectable(text.c_str(), clip.name == value) && clip.name != value) {
+                ctx.editor.execute("Mudar clipe", [&] { value = clip.name; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopID();
+}
+
+void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
+    Editor& ed = ctx.editor;
+    const MeshRendererComponent* renderer = ctx.entity.tryGet<MeshRendererComponent>();
+    const GpuModel* model = renderer ? ed.assets().model(renderer->mesh) : nullptr;
+    if (!model || model->skeleton.empty()) {
+        ImGui::TextColored(theme::kWarning, "A malha desta entidade não tem esqueleto.");
+        ImGui::TextDisabled("Use um modelo .glb/.gltf com skin e animações.");
+    } else {
+        ImGui::TextDisabled("%zu juntas, %zu clipes", model->skeleton.joints.size(), model->animations.size());
+    }
+    if (ui::beginProperties("props")) {
+        ui::checkboxProperty(ed, "Seguir personagem", c.followCharacter, "Ajustar animação",
+                             "Escolhe parado/correr/pular/cair pelo personagem desta entidade "
+                             "ou do pai.");
+        if (c.followCharacter) {
+            clipProperty(ctx, "Parado", c.idleClip, nullptr);
+            clipProperty(ctx, "Correndo", c.runClip, "A velocidade do clipe acompanha a do personagem.");
+            clipProperty(ctx, "Pulando", c.jumpClip, "Toca uma vez e segura a última pose.");
+            clipProperty(ctx, "Caindo", c.fallClip, nullptr);
+            ui::checkboxProperty(ed, "Virar ao andar", c.faceMovement, "Ajustar animação",
+                                 "Gira o modelo em Y para o lado do movimento.");
+        } else {
+            clipProperty(ctx, "Clipe", c.clip, "Mostrado também no editor (primeiro quadro).");
+            ui::checkboxProperty(ed, "Repetir", c.loop, "Ajustar animação");
+        }
+        ui::floatProperty(ed, "Velocidade", c.speed, 0.01f, 0.0f, 10.0f, "Ajustar animação", "%.2f");
+        ui::floatProperty(ed, "Transição", c.crossfade, 0.005f, 0.0f, 2.0f, "Ajustar animação", "%.2f s",
+                          "Tempo de mistura ao trocar de clipe.");
+        ui::endProperties();
+    }
 }
 
 void drawComponent(DrawContext& ctx, BoxCollider2DComponent& c) {

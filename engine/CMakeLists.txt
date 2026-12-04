@@ -10,12 +10,14 @@ add_library(izi_core STATIC
     src/world/DepthLayer.cpp
     src/geometry/MeshData.cpp
     src/geometry/Primitives.cpp
+    src/asset/Animation.cpp
     src/asset/ModelLoader.cpp
     src/asset/Project.cpp
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp
     src/scene/SideCamera.cpp
+    src/scene/systems/AnimationSystem.cpp
     src/scene/systems/CameraSystem.cpp
     src/scene/systems/CharacterSystem.cpp
 )
@@ -49,8 +51,10 @@ izi_set_warnings(izi_engine STRICT)
 izi_compile_shaders(izi_engine
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit_skinned.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_skinned.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag

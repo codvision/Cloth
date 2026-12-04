@@ -12,17 +12,16 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas, projetos. Não depende de janela nem de GPU e é testado sem tela. |
-| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática. |
 | **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF, animação. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
 *As capturas foram feitas num servidor sem GPU, com renderização por software (lavapipe).
-Por isso o FPS da barra de status é baixo. Numa placa de vídeo comum, a cena de
-demonstração roda a centenas de quadros por segundo.*
+Por isso o FPS da barra de status é baixo e não representa o desempenho numa placa de vídeo.*
 
 ## Compilar
 
@@ -104,6 +103,9 @@ meu_jogo/
   player recarregam o arquivo sozinhos.
 - **Projeto de exemplo.** Fica em `exemplos/demo`. Os modelos de exemplo são gerados por
   `tools/gerar_modelos_exemplo.py`.
+- **Personagens animados.** Coloque o modelo com esqueleto num filho do jogador e adicione
+  **Animação** a ele. O componente toca `idle`, `run`, `jump` e `fall` sozinho conforme o
+  personagem se move (os nomes podem ser trocados no inspetor). Veja o `Boneco` da demo.
 - **Material.** No inspetor, cor, metálico e rugosidade multiplicam os valores do arquivo
   do modelo. Os predefinidos (pedra, madeira, ouro...) ajudam a começar.
 
