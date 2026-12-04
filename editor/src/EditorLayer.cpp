@@ -1,0 +1,518 @@
+#include "EditorLayer.h"
+
+#include "Theme.h"
+#include "Widgets.h"
+
+#include <izi/app/Application.h>
+#include <izi/render/RenderDevice.h>
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <imgui_stdlib.h>
+
+#include <format>
+
+namespace izi::editor {
+
+namespace {
+constexpr const char* kUnsavedPopup = "Alterações não salvas";
+constexpr const char* kPathPopup = "Caminho do arquivo";
+constexpr const char* kShortcutsPopup = "Atalhos do teclado";
+constexpr const char* kAboutPopup = "Sobre a IziEngine";
+} // namespace
+
+EditorLayer::EditorLayer() : Layer("Editor") {}
+EditorLayer::~EditorLayer() = default;
+
+void EditorLayer::onAttach() {
+    RenderDevice& device = app().renderDevice();
+    editor_ = std::make_unique<Editor>(app());
+    imgui_ = std::make_unique<ImGuiSystem>(app().window(), device);
+    sceneRenderer_ = std::make_unique<SceneRenderer>(device);
+    viewport_ = std::make_unique<ViewportPanel>(device, *sceneRenderer_);
+    meshNames_ = device.meshes().names();
+    log::info("Editor pronto. Pressione F5 para jogar a cena.");
+}
+
+void EditorLayer::onDetach() {
+    viewport_.reset();
+    sceneRenderer_.reset();
+    imgui_.reset();
+    editor_.reset();
+}
+
+bool EditorLayer::onEvent(const SDL_Event& event) {
+    imgui_->processEvent(event);
+    return false;
+}
+
+bool EditorLayer::onQuitRequested() {
+    editor_->requestQuit(); // pergunta se há alterações não salvas
+    return false;           // o Editor chama app().quit() quando puder fechar
+}
+
+// ---------------------------------------------------------------------------
+// Simulação: só roda no modo de jogo
+// ---------------------------------------------------------------------------
+void EditorLayer::onUpdate(float dt) {
+    if (editor_->mode() != Mode::Play) {
+        return;
+    }
+    // O personagem só recebe o teclado com a cena em foco (não ao digitar num campo).
+    PlayerInput input;
+    if (viewport_->isFocused() && !ImGui::GetIO().WantTextInput) {
+        input = app().input().playerInput();
+    }
+    editor_->scene().update(dt, input);
+}
+
+void EditorLayer::onFixedUpdate(float dt) {
+    if (editor_->mode() == Mode::Play || (editor_->mode() == Mode::Paused && editor_->consumeStep())) {
+        editor_->scene().fixedUpdate(dt);
+    }
+}
+
+void EditorLayer::onLateUpdate(float dt, float alpha) {
+    if (editor_->mode() != Mode::Edit) {
+        editor_->scene().lateUpdate(dt, editor_->mode() == Mode::Paused ? 1.0f : alpha);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Quadro
+// ---------------------------------------------------------------------------
+void EditorLayer::onRender(FrameContext& frame) {
+    viewport_->prepare();
+    imgui_->beginFrame();
+    editor_->beginFrame();
+    handleShortcuts();
+    drawInterface();
+    viewport_->render(frame.commandBuffer, *editor_); // cena -> textura do viewport
+    imgui_->render(frame);                            // interface -> janela
+}
+
+void EditorLayer::drawInterface() {
+    drawMenuBar();
+    drawToolbar();
+    drawStatusBar();
+    drawDockspace();
+
+    viewport_->draw(*editor_);
+    if (showHierarchy_) hierarchy_.draw(*editor_, &showHierarchy_);
+    if (showInspector_) inspector_.draw(*editor_, &showInspector_, meshNames_);
+    if (showEnvironment_) environment_.draw(*editor_, &showEnvironment_);
+    if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
+    if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
+
+    drawModals();
+    drawToasts();
+}
+
+void EditorLayer::handleShortcuts() {
+    Editor& ed = *editor_;
+    constexpr ImGuiInputFlags global = ImGuiInputFlags_RouteGlobal;
+
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, global)) ed.newScene(false);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, global)) ed.openScene();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) ed.saveScene();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global)) ed.saveSceneAs();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global)) ed.undo();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global) ||
+        ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global)) {
+        ed.redo();
+    }
+    if (ImGui::Shortcut(ImGuiKey_F5, global)) {
+        if (ed.mode() == Mode::Edit) {
+            ed.play();
+            viewport_->requestWindowFocus();
+        } else {
+            ed.stop();
+        }
+    }
+    if (ImGui::Shortcut(ImGuiKey_F6, global)) ed.togglePause();
+    if (ImGui::Shortcut(ImGuiKey_F7, global)) ed.stepFrame();
+
+    if (ed.mode() == Mode::Edit && !ImGui::GetIO().WantTextInput) {
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global)) ed.duplicateSelected();
+        if (ImGui::Shortcut(ImGuiKey_Delete, global)) ed.deleteSelected();
+        if (ImGui::Shortcut(ImGuiKey_Escape, global)) ed.clearSelection();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Menu, barra de ferramentas e barra de status
+// ---------------------------------------------------------------------------
+void EditorLayer::drawMenuBar() {
+    Editor& ed = *editor_;
+    if (!ImGui::BeginMainMenuBar()) {
+        return;
+    }
+    // "Logotipo"
+    ImGui::TextColored(theme::kAccent, "izi");
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::TextUnformatted("engine");
+    ImGui::Dummy({ui::em(0.6f), 0.0f});
+
+    if (ImGui::BeginMenu("Arquivo")) {
+        if (ImGui::MenuItem("Nova cena", "Ctrl+N")) ed.newScene(false);
+        if (ImGui::MenuItem("Nova cena de demonstração")) ed.newScene(true);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Abrir...", "Ctrl+O")) ed.openScene();
+        if (ImGui::MenuItem("Salvar", "Ctrl+S", false, ed.isEditing())) ed.saveScene();
+        if (ImGui::MenuItem("Salvar como...", "Ctrl+Shift+S", false, ed.isEditing())) ed.saveSceneAs();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Sair")) ed.requestQuit();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Editar")) {
+        const std::string undo = ed.canUndo() ? "Desfazer: " + ed.undoLabel() : "Desfazer";
+        const std::string redo = ed.canRedo() ? "Refazer: " + ed.redoLabel() : "Refazer";
+        if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, ed.canUndo())) ed.undo();
+        if (ImGui::MenuItem(redo.c_str(), "Ctrl+Y", false, ed.canRedo())) ed.redo();
+        ImGui::Separator();
+        const bool hasSelection = static_cast<bool>(ed.selected());
+        if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, hasSelection)) ed.duplicateSelected();
+        if (ImGui::MenuItem("Excluir", "Del", false, hasSelection)) ed.deleteSelected();
+        if (ImGui::MenuItem("Focar na seleção", "F", false, hasSelection)) ed.requestFocusOnSelection();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Entidade")) {
+        for (EntityPreset preset : kAllPresets) {
+            if (ImGui::MenuItem(presetLabel(preset))) ed.createEntity(preset);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Executar")) {
+        if (ImGui::MenuItem(ed.isEditing() ? "Jogar" : "Parar", "F5")) {
+            if (ed.isEditing()) {
+                ed.play();
+                viewport_->requestWindowFocus();
+            } else {
+                ed.stop();
+            }
+        }
+        if (ImGui::MenuItem(ed.mode() == Mode::Paused ? "Continuar" : "Pausar", "F6", false, !ed.isEditing())) {
+            ed.togglePause();
+        }
+        if (ImGui::MenuItem("Avançar um passo", "F7")) ed.stepFrame();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Janela")) {
+        ImGui::MenuItem(window::kHierarchy, nullptr, &showHierarchy_);
+        ImGui::MenuItem(window::kInspector, nullptr, &showInspector_);
+        ImGui::MenuItem(window::kEnvironment, nullptr, &showEnvironment_);
+        ImGui::MenuItem(window::kConsole, nullptr, &showConsole_);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Restaurar layout padrão")) {
+            showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = true;
+            resetLayout_ = true;
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Ajuda")) {
+        if (ImGui::MenuItem("Atalhos do teclado")) openShortcuts_ = true;
+        if (ImGui::MenuItem("Demonstração de widgets (ImGui)", nullptr, &showImGuiDemo_)) {}
+        ImGui::Separator();
+        if (ImGui::MenuItem("Sobre a IziEngine")) openAbout_ = true;
+        ImGui::EndMenu();
+    }
+    ImGui::EndMainMenuBar();
+}
+
+void EditorLayer::drawToolbar() {
+    Editor& ed = *editor_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float height = ImGui::GetFrameHeight() + ui::em(0.8f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ui::em(0.6f), ui::em(0.4f)});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+    if (ImGui::BeginViewportSideBar("##barra", viewport, ImGuiDir_Up, height, flags)) {
+        // Esquerda: criar + desfazer/refazer
+        if (ImGui::Button("+ Criar")) {
+            ImGui::OpenPopup("criar");
+        }
+        ImGui::SetItemTooltip("Adicionar uma entidade à cena");
+        if (ImGui::BeginPopup("criar")) {
+            for (EntityPreset preset : kAllPresets) {
+                if (ImGui::MenuItem(presetLabel(preset))) ed.createEntity(preset);
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!ed.canUndo());
+        if (ImGui::ArrowButton("##desfazer", ImGuiDir_Left)) ed.undo();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", ed.canUndo() ? ("Desfazer: " + ed.undoLabel() + " (Ctrl+Z)").c_str() : "Nada para desfazer");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!ed.canRedo());
+        if (ImGui::ArrowButton("##refazer", ImGuiDir_Right)) ed.redo();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", ed.canRedo() ? ("Refazer: " + ed.redoLabel() + " (Ctrl+Y)").c_str() : "Nada para refazer");
+
+        // Centro: controles de execução
+        const float button = ImGui::GetFrameHeight() * 1.25f;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float groupWidth = button * 3.0f + spacing * 2.0f;
+        ImGui::SameLine((ImGui::GetWindowWidth() - groupWidth) * 0.5f);
+        const bool editing = ed.isEditing();
+        if (ui::iconButton("##jogar", editing ? ui::Icon::Play : ui::Icon::Stop, !editing,
+                           editing ? "Jogar (F5)" : "Parar (F5)")) {
+            if (editing) {
+                ed.play();
+                viewport_->requestWindowFocus();
+            } else {
+                ed.stop();
+            }
+        }
+        ImGui::SameLine();
+        if (ui::iconButton("##pausar", ui::Icon::Pause, ed.mode() == Mode::Paused, "Pausar (F6)", !editing)) {
+            ed.togglePause();
+        }
+        ImGui::SameLine();
+        if (ui::iconButton("##passo", ui::Icon::Step, false, "Avançar um passo (F7)")) {
+            ed.stepFrame();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
+void EditorLayer::drawStatusBar() {
+    Editor& ed = *editor_;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float height = ImGui::GetFrameHeight();
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ui::em(0.6f), ui::em(0.15f)});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+    if (ImGui::BeginViewportSideBar("##status", viewport, ImGuiDir_Down, height, flags)) {
+        // Modo
+        const char* mode = "EDITANDO";
+        ImVec4 modeColor = theme::kTextMuted;
+        if (ed.mode() == Mode::Play) {
+            mode = "EXECUTANDO";
+            modeColor = theme::kAccent;
+        } else if (ed.mode() == Mode::Paused) {
+            mode = "PAUSADO";
+            modeColor = theme::kWarning;
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(modeColor, "%s", mode);
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(ed.displayName().c_str());
+        if (ed.isDirty()) {
+            ImGui::SameLine();
+            ImGui::TextColored(theme::kWarning, "• não salvo");
+        }
+
+        // Estatísticas à direita
+        const std::string stats = std::format(
+            "{} entidades   {} draws   {:.0f} FPS ({:.1f} ms)   {}", ed.scene().entityCount(),
+            sceneRenderer_->stats().drawCalls, ImGui::GetIO().Framerate,
+            1000.0f / std::max(ImGui::GetIO().Framerate, 1.0f), app().renderDevice().backendName());
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats.c_str()).x - ui::em(0.8f));
+        ImGui::TextDisabled("%s", stats.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
+// ---------------------------------------------------------------------------
+// Docking
+// ---------------------------------------------------------------------------
+void EditorLayer::drawDockspace() {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiID dockspaceId = ImHashStr("IziDockspace");
+    if (resetLayout_ || ImGui::DockBuilderGetNode(dockspaceId) == nullptr) {
+        buildDefaultLayout(dockspaceId);
+        resetLayout_ = false;
+    }
+    ImGui::DockSpaceOverViewport(dockspaceId, viewport);
+}
+
+void EditorLayer::buildDefaultLayout(unsigned int dockspaceId) {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::DockBuilderRemoveNode(dockspaceId);
+    ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
+
+    ImGuiID center = dockspaceId;
+    const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.27f, nullptr, &center);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.24f, nullptr, &center);
+    const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.42f, nullptr, &right);
+
+    ImGui::DockBuilderDockWindow(window::kViewport, center);
+    ImGui::DockBuilderDockWindow(window::kHierarchy, left);
+    ImGui::DockBuilderDockWindow(window::kInspector, right);
+    ImGui::DockBuilderDockWindow(window::kEnvironment, rightBottom);
+    ImGui::DockBuilderDockWindow(window::kConsole, bottom);
+    ImGui::DockBuilderFinish(dockspaceId);
+}
+
+// ---------------------------------------------------------------------------
+// Janelas modais e avisos
+// ---------------------------------------------------------------------------
+void EditorLayer::drawModals() {
+    Editor& ed = *editor_;
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    const ImGuiWindowFlags modalFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+
+    // ---- Alterações não salvas
+    if (ed.pendingAction() != Editor::PendingAction::None && !ImGui::IsPopupOpen(kUnsavedPopup)) {
+        ImGui::OpenPopup(kUnsavedPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kUnsavedPopup, nullptr, modalFlags)) {
+        ImGui::Text("Salvar as alterações em \"%s\"?", ed.displayName().c_str());
+        ImGui::TextDisabled("Se não salvar, as alterações serão perdidas.");
+        ImGui::Spacing();
+        const float w = ui::em(7.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, theme::kAccentSoft);
+        if (ImGui::Button("Salvar", {w, 0})) {
+            ImGui::CloseCurrentPopup();
+            ed.resolvePending(Editor::PendingChoice::Save);
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::Button("Não salvar", {w, 0})) {
+            ImGui::CloseCurrentPopup();
+            ed.resolvePending(Editor::PendingChoice::Discard);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", {w, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+            ed.resolvePending(Editor::PendingChoice::Cancel);
+        }
+        ImGui::EndPopup();
+    }
+
+    // ---- Caminho de arquivo (quando o diálogo do sistema não está disponível)
+    Editor::PathPrompt& prompt = ed.pathPrompt();
+    if (prompt.open && !ImGui::IsPopupOpen(kPathPopup)) {
+        ImGui::OpenPopup(kPathPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kPathPopup, nullptr, modalFlags)) {
+        ImGui::TextUnformatted(prompt.save ? "Salvar a cena em:" : "Abrir a cena:");
+        ImGui::SetNextItemWidth(ui::em(32.0f));
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        const bool enter = ImGui::InputText("##caminho", &prompt.path, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::Spacing();
+        if (ImGui::Button(prompt.save ? "Salvar" : "Abrir", {ui::em(7.0f), 0}) || enter) {
+            ImGui::CloseCurrentPopup();
+            ed.submitPathPrompt();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", {ui::em(7.0f), 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+            prompt.open = false;
+        }
+        ImGui::EndPopup();
+    }
+
+    // ---- Atalhos
+    if (std::exchange(openShortcuts_, false)) {
+        ImGui::OpenPopup(kShortcutsPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kShortcutsPopup, nullptr, modalFlags)) {
+        static constexpr std::pair<const char*, const char*> kShortcuts[] = {
+            {"Ctrl+N / Ctrl+O", "Nova cena / abrir"},
+            {"Ctrl+S / Ctrl+Shift+S", "Salvar / salvar como"},
+            {"Ctrl+Z / Ctrl+Y", "Desfazer / refazer"},
+            {"Ctrl+D / Del", "Duplicar / excluir seleção"},
+            {"F5 / F6 / F7", "Jogar e parar / pausar / avançar um passo"},
+            {"Q W E R", "Selecionar / mover / girar / escalar (na cena)"},
+            {"Ctrl (segurando)", "Encaixar na grade ao usar o gizmo"},
+            {"F", "Focar na seleção (sem seleção: vista lateral)"},
+            {"Botão direito", "Girar a vista"},
+            {"Botão do meio / Shift+direito", "Mover a vista"},
+            {"Roda do mouse", "Aproximar / afastar"},
+            {"A/D, Espaço", "Andar e pular (jogando)"},
+        };
+        if (ImGui::BeginTable("atalhos", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+            for (const auto& [keys, action] : kShortcuts) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextColored(theme::kAccent, "%s", keys);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(action);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Fechar", {ui::em(7.0f), 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // ---- Sobre
+    if (std::exchange(openAbout_, false)) {
+        ImGui::OpenPopup(kAboutPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kAboutPopup, nullptr, modalFlags)) {
+        ImGui::TextColored(theme::kAccent, "izi");
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::Text("engine %s", "0.2.0");
+        ImGui::TextDisabled("Engine 3D realista para jogos de câmera lateral.");
+        ImGui::Spacing();
+        const int sdl = SDL_GetVersion();
+        ImGui::Text("SDL %d.%d.%d  ·  Dear ImGui %s  ·  GPU: %s", SDL_VERSIONNUM_MAJOR(sdl),
+                    SDL_VERSIONNUM_MINOR(sdl), SDL_VERSIONNUM_MICRO(sdl), ImGui::GetVersion(),
+                    app().renderDevice().backendName());
+        ImGui::Spacing();
+        if (ImGui::Button("Fechar", {ui::em(7.0f), 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void EditorLayer::drawToasts() {
+    const auto& toasts = editor_->toasts();
+    if (toasts.empty()) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float pad = ui::em(1.0f);
+    float y = viewport->WorkPos.y + viewport->WorkSize.y - pad;
+    const double now = ImGui::GetTime();
+
+    int index = 0;
+    for (auto it = toasts.rbegin(); it != toasts.rend(); ++it, ++index) {
+        const float age = static_cast<float>(now - it->createdAt);
+        const float alpha = std::clamp(std::min(age * 6.0f, (3.5f - age) * 2.0f), 0.0f, 1.0f);
+
+        ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x - pad, y}, ImGuiCond_Always, {1.0f, 1.0f});
+        ImGui::SetNextWindowBgAlpha(0.92f * alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ui::em(0.9f), ui::em(0.6f)});
+        ImGui::PushStyleColor(ImGuiCol_Border, it->error ? theme::kError : theme::kAccentSoft);
+        const std::string id = "##aviso" + std::to_string(index);
+        ImGui::Begin(id.c_str(), nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking |
+                         ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextColored(it->error ? theme::kError : theme::kAccent, it->error ? "!" : "•");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(it->text.c_str());
+        y -= ImGui::GetWindowHeight() + ui::em(0.4f);
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+    }
+}
+
+} // namespace izi::editor

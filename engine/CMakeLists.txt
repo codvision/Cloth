@@ -1,24 +1,45 @@
-add_library(cloth_engine STATIC
-    src/core/Application.cpp
-    src/core/Input.cpp
+# ---------------------------------------------------------------------------
+# izi::core: núcleo sem dependência de janela/GPU.
+#   Log, UUID, matemática de mundo, cena (ECS), sistemas de jogo, serialização.
+#   Pode ser testado sem tela e reaproveitado por ferramentas de linha de comando.
+# ---------------------------------------------------------------------------
+add_library(izi_core STATIC
     src/core/Log.cpp
-    src/platform/Window.cpp
-    src/render/Primitives.cpp
-    src/render/Renderer.cpp
+    src/core/UUID.cpp
+    src/world/DepthLayer.cpp
+    src/geometry/Primitives.cpp
+    src/scene/Scene.cpp
+    src/scene/SceneSerializer.cpp
+    src/scene/SceneTemplates.cpp
     src/scene/SideCamera.cpp
+    src/scene/systems/CameraSystem.cpp
+    src/scene/systems/CharacterSystem.cpp
 )
-add_library(cloth::engine ALIAS cloth_engine)
+add_library(izi::core ALIAS izi_core)
+target_include_directories(izi_core PUBLIC include)
+target_link_libraries(izi_core PUBLIC glm::glm EnTT::EnTT nlohmann_json::nlohmann_json)
+# Profundidade em [0, 1] (convenção Vulkan/D3D12) em toda a engine.
+target_compile_definitions(izi_core PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL)
+izi_set_warnings(izi_core STRICT)
 
-target_include_directories(cloth_engine PUBLIC include)
-target_link_libraries(cloth_engine PUBLIC SDL3::SDL3 glm::glm)
+# ---------------------------------------------------------------------------
+# izi::engine: runtime com janela, input, GPU e loop da aplicação.
+# ---------------------------------------------------------------------------
+add_library(izi_engine STATIC
+    src/app/Application.cpp
+    src/app/Input.cpp
+    src/app/Layer.cpp
+    src/platform/Window.cpp
+    src/render/MeshLibrary.cpp
+    src/render/RenderDevice.cpp
+    src/render/RenderTarget.cpp
+    src/render/SceneRenderer.cpp
+)
+add_library(izi::engine ALIAS izi_engine)
+target_include_directories(izi_engine PUBLIC include)
+target_link_libraries(izi_engine PUBLIC izi::core SDL3::SDL3)
+izi_set_warnings(izi_engine STRICT)
 
-# Profundidade em [0, 1] (convenção Vulkan/D3D), usada pela API de GPU do SDL.
-target_compile_definitions(cloth_engine PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(cloth_engine PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
-endif()
-
-cloth_compile_shaders(cloth_engine
+izi_compile_shaders(izi_engine
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.frag)

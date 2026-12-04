@@ -1,0 +1,62 @@
+#pragma once
+
+#include "Editor.h"
+#include "ImGuiSystem.h"
+#include "panels/Panels.h"
+
+#include <izi/app/Layer.h>
+#include <izi/render/SceneRenderer.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace izi::editor {
+
+class EditorLayer final : public Layer {
+public:
+    EditorLayer();
+    ~EditorLayer() override;
+
+    void onAttach() override;
+    void onDetach() override;
+    bool onEvent(const SDL_Event& event) override;
+    bool onQuitRequested() override;
+
+    void onUpdate(float dt) override;
+    void onFixedUpdate(float dt) override;
+    void onLateUpdate(float dt, float alpha) override;
+    void onRender(FrameContext& frame) override;
+
+private:
+    void drawInterface();
+    void drawMenuBar();
+    void drawToolbar();
+    void drawStatusBar();
+    void drawDockspace();
+    void buildDefaultLayout(unsigned int dockspaceId);
+    void drawModals();
+    void drawToasts();
+    void handleShortcuts();
+
+    std::unique_ptr<Editor> editor_;
+    std::unique_ptr<ImGuiSystem> imgui_;
+    std::unique_ptr<SceneRenderer> sceneRenderer_;
+    std::unique_ptr<ViewportPanel> viewport_;
+    HierarchyPanel hierarchy_;
+    InspectorPanel inspector_;
+    EnvironmentPanel environment_;
+    ConsolePanel console_;
+
+    std::vector<std::string> meshNames_;
+    bool showHierarchy_ = true;
+    bool showInspector_ = true;
+    bool showEnvironment_ = true;
+    bool showConsole_ = true;
+    bool resetLayout_ = false;
+    bool openShortcuts_ = false;
+    bool openAbout_ = false;
+    bool showImGuiDemo_ = false;
+};
+
+} // namespace izi::editor

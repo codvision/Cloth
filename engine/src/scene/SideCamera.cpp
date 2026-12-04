@@ -1,10 +1,10 @@
-#include "cloth/scene/SideCamera.h"
+#include "izi/scene/SideCamera.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
 
-namespace cloth {
+namespace izi {
 
 namespace {
 // Suavização exponencial independente de framerate.
@@ -13,7 +13,8 @@ float damp(float sharpness, float dt) {
 }
 } // namespace
 
-SideCamera::SideCamera(SideCameraSettings settings) : settings_(settings) {}
+SideCamera::SideCamera(SideCameraSettings settings, float planeZ)
+    : settings_(settings), planeZ_(planeZ) {}
 
 void SideCamera::snapTo(const glm::vec3& target) {
     focus_ = {target.x, target.y};
@@ -25,15 +26,16 @@ void SideCamera::update(const glm::vec3& target, const glm::vec3& velocity, floa
         facing_ = velocity.x > 0.0f ? 1.0f : -1.0f;
     }
     const float desiredLookAhead = facing_ * settings_.lookAhead;
-    lookAheadOffset_ += (desiredLookAhead - lookAheadOffset_) * damp(settings_.lookAheadSharpness, dt);
+    lookAheadOffset_ +=
+        (desiredLookAhead - lookAheadOffset_) * damp(settings_.lookAheadSharpness, dt);
 
     focus_.x += (target.x + lookAheadOffset_ - focus_.x) * damp(settings_.followSharpness, dt);
     focus_.y += (target.y - focus_.y) * damp(settings_.verticalSharpness, dt);
 }
 
 CameraData SideCamera::data() const {
-    const glm::vec3 eye{focus_.x, focus_.y + settings_.height, settings_.planeZ + settings_.distance};
-    const glm::vec3 center{focus_.x, focus_.y + settings_.lookAtHeight, settings_.planeZ};
+    const glm::vec3 eye{focus_.x, focus_.y + settings_.height, planeZ_ + settings_.distance};
+    const glm::vec3 center{focus_.x, focus_.y + settings_.lookAtHeight, planeZ_};
 
     CameraData camera;
     camera.view = glm::lookAt(eye, center, glm::vec3{0.0f, 1.0f, 0.0f});
@@ -44,4 +46,4 @@ CameraData SideCamera::data() const {
     return camera;
 }
 
-} // namespace cloth
+} // namespace izi

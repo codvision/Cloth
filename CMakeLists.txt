@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(Cloth
-    VERSION 0.1.0
-    DESCRIPTION "Engine 3D realista para jogos de câmera lateral (codinome Cloth)"
+project(IziEngine
+    VERSION 0.2.0
+    DESCRIPTION "IziEngine: engine 3D realista para jogos de câmera lateral"
     LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -14,16 +14,29 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
 endif()
 
-# Todos os executáveis ficam na mesma pasta, junto com os shaders compilados.
+# Executáveis, shaders e recursos ficam juntos em build/<preset>/bin.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-option(CLOTH_BUILD_SANDBOX "Compila o jogo de teste (sandbox)" ON)
+option(IZI_BUILD_EDITOR "Compila o editor (iziengine-editor)" ON)
+option(IZI_BUILD_PLAYER "Compila o player de jogos (iziengine-player)" ON)
+option(IZI_BUILD_TESTS "Compila os testes automatizados" ON)
+option(IZI_WARNINGS_AS_ERRORS "Trata avisos do compilador como erros" OFF)
 
+include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 include(cmake/Shaders.cmake)
 
 add_subdirectory(engine)
 
-if(CLOTH_BUILD_SANDBOX)
-    add_subdirectory(sandbox)
+if(IZI_BUILD_PLAYER)
+    add_subdirectory(player)
+endif()
+
+if(IZI_BUILD_EDITOR)
+    add_subdirectory(editor)
+endif()
+
+if(IZI_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif()

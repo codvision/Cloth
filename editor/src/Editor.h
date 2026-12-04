@@ -1,0 +1,193 @@
+#pragma once
+
+#include "UndoStack.h"
+
+#include <izi/core/Log.h>
+#include <izi/scene/Scene.h>
+
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace izi {
+class Application;
+}
+
+namespace izi::editor {
+
+enum class Mode { Edit, Play, Paused };
+enum class GizmoTool { Select, Translate, Rotate, Scale };
+
+enum class EntityPreset {
+    Empty,
+    Cube,
+    Sphere,
+    Platform,
+    Character,
+    Camera,
+    Backdrop,
+    ForegroundSilhouette,
+};
+inline constexpr EntityPreset kAllPresets[] = {
+    EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
+    EntityPreset::Platform,  EntityPreset::Character, EntityPreset::Camera,
+    EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
+};
+const char* presetLabel(EntityPreset preset);
+
+struct ToolSettings {
+    GizmoTool gizmo = GizmoTool::Translate;
+    bool snap = false;
+    bool lockToGameplayPlane = true; // objetos do plano de jogo só se movem em X/Y
+    bool gameCameraInPlay = true;    // no modo de jogo, mostra a câmera do jogo
+};
+
+struct Toast {
+    std::string text;
+    double createdAt = 0.0;
+    bool error = false;
+};
+
+// Estado e comandos do editor. Não desenha nada: os painéis leem e chamam o Editor.
+class Editor {
+public:
+    explicit Editor(Application& app);
+    ~Editor();
+
+    Editor(const Editor&) = delete;
+    Editor& operator=(const Editor&) = delete;
+
+    Application& app() { return app_; }
+    Scene& scene() { return scene_; }
+    ToolSettings& tools() { return tools_; }
+
+    void beginFrame(); // no início de cada quadro de interface
+
+    // Muda sempre que a cena inteira é trocada (nova, aberta): a vista reenquadra.
+    std::uint64_t sceneGeneration() const { return sceneGeneration_; }
+
+    // ---- Seleção ---------------------------------------------------------
+    Entity selected();
+    void select(Entity entity);
+    void clearSelection() { selection_ = UUID::null(); }
+    void requestFocusOnSelection() { focusRequested_ = true; }
+    bool consumeFocusRequest() { return std::exchange(focusRequested_, false); }
+
+    // ---- Edição com desfazer --------------------------------------------
+    // Chame logo após um widget ImGui que altera a cena.
+    void trackItem(const char* undoLabel, bool changed);
+    // Para edições contínuas fora de widgets (ex.: arrastar o gizmo).
+    void beginContinuousEdit();
+    void endContinuousEdit(const char* undoLabel);
+    // Executa uma alteração estrutural (criar, excluir, renomear...) com desfazer.
+    template <class F>
+    void execute(const std::string& undoLabel, F&& action) {
+        std::string before = isEditing() ? currentState() : std::string();
+        action();
+        if (isEditing()) {
+            pushUndo(undoLabel, std::move(before));
+        }
+        markDirty();
+    }
+    void markDirty();
+
+    bool canUndo() const { return isEditing() && undo_.canUndo(); }
+    bool canRedo() const { return isEditing() && undo_.canRedo(); }
+    const std::string& undoLabel() const { return undo_.undoLabel(); }
+    const std::string& redoLabel() const { return undo_.redoLabel(); }
+    void undo();
+    void redo();
+
+    // ---- Entidades ------------------------------------------------------
+    Entity createEntity(EntityPreset preset);
+    void duplicateSelected();
+    void deleteSelected();
+    void setSpawnPoint(const glm::vec3& point) { spawnPoint_ = point; }
+
+    // ---- Arquivos -------------------------------------------------------
+    enum class PendingAction { None, NewScene, NewDemo, Open, Quit };
+    enum class PendingChoice { Save, Discard, Cancel };
+
+    void newScene(bool demo);
+    void openScene();
+    bool saveScene();
+    void saveSceneAs();
+    void requestQuit();
+    bool isDirty() const { return dirty_; }
+    std::string displayName() const;
+
+    PendingAction pendingAction() const { return pending_; }
+    void resolvePending(PendingChoice choice);
+
+    // Caixa de caminho do próprio editor, usada se o diálogo do sistema não estiver disponível.
+    struct PathPrompt {
+        bool open = false;
+        bool save = false;
+        std::string path;
+    };
+    PathPrompt& pathPrompt() { return pathPrompt_; }
+    void submitPathPrompt();
+
+    // ---- Execução -------------------------------------------------------
+    Mode mode() const { return mode_; }
+    bool isEditing() const { return mode_ == Mode::Edit; }
+    void play();
+    void togglePause();
+    void stop();
+    void stepFrame();
+    bool consumeStep() { return std::exchange(stepRequested_, false); }
+
+    // ---- Avisos ---------------------------------------------------------
+    void notify(std::string text, bool error = false);
+    const std::deque<Toast>& toasts() const { return toasts_; }
+    log::MemorySink& logSink() { return *logSink_; }
+
+    struct DialogMailbox; // detalhe de implementação (respostas dos diálogos de arquivo)
+
+private:
+    std::string currentState() const;
+    void pushUndo(const std::string& label, std::string before);
+    void restore(const std::string& state, UUID selection);
+    void perform(PendingAction action);
+    void resetScene(bool demo);
+    bool saveTo(std::filesystem::path path);
+    bool loadFrom(const std::filesystem::path& path);
+    void showFileDialog(bool save);
+    void processDialogResults();
+    void updateWindowTitle();
+    Entity buildPreset(EntityPreset preset);
+
+    Application& app_;
+    Scene scene_;
+    std::uint64_t sceneGeneration_ = 1;
+    ToolSettings tools_;
+    UUID selection_ = UUID::null();
+    bool focusRequested_ = false;
+
+    UndoStack undo_;
+    std::uint64_t version_ = 1;          // muda a cada alteração da cena
+    std::uint64_t snapshotVersion_ = 0;
+    std::string frameSnapshot_;          // cena no início do quadro (estado "antes")
+    std::string pendingBefore_;
+    bool editPending_ = false;
+
+    std::filesystem::path scenePath_;
+    bool dirty_ = false;
+    PendingAction pending_ = PendingAction::None;
+    PathPrompt pathPrompt_;
+    std::shared_ptr<DialogMailbox> mailbox_;
+    std::string windowTitle_;
+
+    Mode mode_ = Mode::Edit;
+    std::string playSnapshot_;
+    bool stepRequested_ = false;
+
+    glm::vec3 spawnPoint_{0.0f, 2.0f, 0.0f};
+    std::deque<Toast> toasts_;
+    std::shared_ptr<log::MemorySink> logSink_;
+};
+
+} // namespace izi::editor

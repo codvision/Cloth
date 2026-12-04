@@ -1,0 +1,138 @@
+#pragma once
+
+// Componentes da IziEngine.
+//
+// Como adicionar um componente novo (veja docs/ARCHITECTURE.md):
+//   1. Declare o struct aqui, com kKey (nome no arquivo) e kLabel (nome na interface).
+//   2. Inclua-o em SerializableComponents (fim deste arquivo).
+//   3. Escreva write()/read() em src/scene/SceneSerializer.cpp.
+//   4. Escreva drawComponent() no inspetor do editor (editor/src/panels/InspectorPanel.cpp).
+// Sistemas que usam o componente ficam em src/scene/systems/.
+
+#include "izi/core/UUID.h"
+#include "izi/scene/SideCamera.h"
+#include "izi/world/DepthLayer.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+#include <string>
+
+namespace izi {
+
+// ---------------------------------------------------------------------------
+// Identidade (toda entidade tem; gerenciados pela Scene)
+// ---------------------------------------------------------------------------
+struct IdComponent {
+    UUID id;
+};
+
+struct NameComponent {
+    std::string name;
+};
+
+// ---------------------------------------------------------------------------
+// Componentes serializáveis (editáveis no editor e salvos no arquivo de cena)
+// ---------------------------------------------------------------------------
+struct TransformComponent {
+    static constexpr const char* kKey = "transform";
+    static constexpr const char* kLabel = "Transformação";
+
+    glm::vec3 position{0.0f};
+    glm::vec3 rotation{0.0f}; // graus (X, Y, Z), aplicados nessa ordem
+    glm::vec3 scale{1.0f};
+
+    glm::mat4 matrix() const {
+        return glm::translate(glm::mat4(1.0f), position) *
+               glm::mat4_cast(glm::quat(glm::radians(rotation))) *
+               glm::scale(glm::mat4(1.0f), scale);
+    }
+};
+
+struct LayerComponent {
+    static constexpr const char* kKey = "layer";
+    static constexpr const char* kLabel = "Camada";
+
+    DepthLayer layer = DepthLayer::Gameplay;
+};
+
+struct MeshRendererComponent {
+    static constexpr const char* kKey = "meshRenderer";
+    static constexpr const char* kLabel = "Malha";
+
+    std::string mesh = "cube";
+    glm::vec4 color{0.8f, 0.8f, 0.8f, 1.0f};
+};
+
+// Caixa de colisão no plano de jogo (XY). Tamanho em unidades locais, multiplicado pela escala.
+// A rotação é ignorada por enquanto (colisão AABB).
+struct BoxCollider2DComponent {
+    static constexpr const char* kKey = "boxCollider2D";
+    static constexpr const char* kLabel = "Colisor 2D";
+
+    glm::vec2 size{1.0f};
+    glm::vec2 offset{0.0f};
+};
+
+struct CharacterControllerComponent {
+    static constexpr const char* kKey = "characterController";
+    static constexpr const char* kLabel = "Personagem";
+
+    bool playerControlled = true;
+    float runSpeed = 6.5f;            // m/s
+    float groundAcceleration = 60.0f; // m/s²
+    float airAcceleration = 25.0f;
+    float gravity = 32.0f;
+    float jumpSpeed = 12.5f;
+    float maxFallSpeed = 30.0f;
+    float jumpCutMultiplier = 2.2f;   // gravidade extra ao soltar o pulo (pulo variável)
+    float coyoteTime = 0.10f;         // ainda pode pular logo após sair da borda
+    float jumpBufferTime = 0.12f;     // pulo apertado um pouco antes de tocar o chão vale
+    float killY = -20.0f;             // abaixo disso, volta ao ponto inicial
+};
+
+struct SideCameraComponent {
+    static constexpr const char* kKey = "sideCamera";
+    static constexpr const char* kLabel = "Câmera lateral";
+
+    SideCameraSettings settings;
+    UUID target = UUID::null();
+    bool primary = true;
+};
+
+// ---------------------------------------------------------------------------
+// Estado de execução (criado no beginPlay; nunca salvo)
+// ---------------------------------------------------------------------------
+struct InterpolationComponent {
+    glm::vec3 previous{0.0f}; // posição no passo fixo anterior
+    glm::vec3 render{0.0f};   // posição interpolada usada para desenhar
+};
+
+struct CharacterStateComponent {
+    glm::vec3 velocity{0.0f};
+    glm::vec3 spawn{0.0f};
+    float moveInput = 0.0f;
+    bool jumpHeld = false;
+    bool grounded = false;
+    float coyote = 0.0f;
+    float jumpBuffer = 0.0f;
+};
+
+struct SideCameraStateComponent {
+    SideCamera camera;
+};
+
+// ---------------------------------------------------------------------------
+template <class... T>
+struct TypeList {};
+
+// Ordem = ordem de exibição no inspetor e no arquivo.
+using SerializableComponents =
+    TypeList<TransformComponent, LayerComponent, MeshRendererComponent, BoxCollider2DComponent,
+             CharacterControllerComponent, SideCameraComponent>;
+
+} // namespace izi

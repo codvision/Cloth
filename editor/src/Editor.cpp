@@ -1,0 +1,544 @@
+#include "Editor.h"
+
+#include <izi/app/Application.h>
+#include <izi/platform/Window.h>
+#include <izi/scene/SceneSerializer.h>
+#include <izi/scene/SceneTemplates.h>
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <format>
+#include <mutex>
+#include <vector>
+
+namespace izi::editor {
+
+// Resultados dos diálogos de arquivo do sistema, que podem chegar de outra thread.
+struct Editor::DialogMailbox {
+    struct Result {
+        bool save = false;
+        bool failed = false;
+        std::string error;
+        std::optional<std::string> path;
+    };
+    std::mutex mutex;
+    std::vector<Result> results;
+};
+
+namespace {
+
+constexpr SDL_DialogFileFilter kSceneFilter{"Cena da IziEngine", "izscene"};
+
+// Callback dos diálogos do SDL. userdata é um shared_ptr alocado para a chamada:
+// se o editor fechar antes da resposta, a caixa de correio continua válida.
+template <bool Save>
+void SDLCALL onDialogResult(void* userdata, const char* const* files, int /*filter*/) {
+    using Mailbox = std::shared_ptr<Editor::DialogMailbox>;
+    const std::unique_ptr<Mailbox> mailbox(static_cast<Mailbox*>(userdata));
+
+    Editor::DialogMailbox::Result result;
+    result.save = Save;
+    result.failed = files == nullptr;
+    if (result.failed) {
+        result.error = SDL_GetError();
+    } else if (files[0]) {
+        result.path = files[0];
+    }
+    std::lock_guard lock((*mailbox)->mutex);
+    (*mailbox)->results.push_back(std::move(result));
+}
+
+} // namespace
+
+const char* presetLabel(EntityPreset preset) {
+    switch (preset) {
+    case EntityPreset::Empty:                return "Entidade vazia";
+    case EntityPreset::Cube:                 return "Cubo";
+    case EntityPreset::Sphere:               return "Esfera";
+    case EntityPreset::Platform:             return "Plataforma";
+    case EntityPreset::Character:            return "Personagem";
+    case EntityPreset::Camera:               return "Câmera lateral";
+    case EntityPreset::Backdrop:             return "Cenário de fundo";
+    case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
+    }
+    return "?";
+}
+
+Editor::Editor(Application& app)
+    : app_(app), mailbox_(std::make_shared<DialogMailbox>()),
+      logSink_(std::make_shared<log::MemorySink>()) {
+    log::addSink(logSink_);
+    buildDemoScene(scene_);
+}
+
+Editor::~Editor() {
+    log::removeSink(logSink_);
+}
+
+// ---------------------------------------------------------------------------
+// Quadro
+// ---------------------------------------------------------------------------
+void Editor::beginFrame() {
+    processDialogResults();
+
+    // O instantâneo "antes" só é refeito quando a cena mudou: custo zero quando nada muda.
+    if (isEditing() && snapshotVersion_ != version_) {
+        frameSnapshot_ = currentState();
+        snapshotVersion_ = version_;
+    }
+
+    const double now = ImGui::GetTime();
+    while (!toasts_.empty() && now - toasts_.front().createdAt > 3.5) {
+        toasts_.pop_front();
+    }
+    updateWindowTitle();
+}
+
+void Editor::updateWindowTitle() {
+    std::string title = "IziEngine — " + displayName() + (dirty_ ? " •" : "");
+    if (mode_ != Mode::Edit) {
+        title += mode_ == Mode::Play ? "  [executando]" : "  [pausado]";
+    }
+    if (title != windowTitle_) {
+        windowTitle_ = title;
+        app_.window().setTitle(title);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Seleção
+// ---------------------------------------------------------------------------
+Entity Editor::selected() {
+    return selection_.isNull() ? Entity{} : scene_.findById(selection_);
+}
+
+void Editor::select(Entity entity) {
+    selection_ = entity.valid() ? entity.id() : UUID::null();
+}
+
+// ---------------------------------------------------------------------------
+// Desfazer
+// ---------------------------------------------------------------------------
+std::string Editor::currentState() const {
+    return SceneSerializer::toString(scene_);
+}
+
+void Editor::pushUndo(const std::string& label, std::string before) {
+    undo_.push({label, std::move(before), selection_});
+}
+
+void Editor::markDirty() {
+    ++version_;
+    if (isEditing()) {
+        dirty_ = true;
+    }
+}
+
+void Editor::trackItem(const char* undoLabel, bool changed) {
+    if (ImGui::IsItemActivated()) {
+        beginContinuousEdit();
+    }
+    if (changed) {
+        markDirty();
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive())) {
+        endContinuousEdit(undoLabel);
+    } else if (ImGui::IsItemDeactivated()) {
+        editPending_ = false;
+    }
+}
+
+void Editor::beginContinuousEdit() {
+    if (!editPending_) {
+        editPending_ = true;
+        pendingBefore_ = frameSnapshot_;
+    }
+}
+
+void Editor::endContinuousEdit(const char* undoLabel) {
+    if (isEditing()) {
+        pushUndo(undoLabel, editPending_ ? std::move(pendingBefore_) : frameSnapshot_);
+    }
+    editPending_ = false;
+}
+
+void Editor::restore(const std::string& state, UUID selection) {
+    std::string error;
+    if (!SceneSerializer::fromString(scene_, state, &error)) {
+        log::error("Falha ao restaurar a cena: {}", error);
+        return;
+    }
+    selection_ = scene_.findById(selection) ? selection : UUID::null();
+    markDirty();
+}
+
+void Editor::undo() {
+    if (!canUndo()) {
+        return;
+    }
+    const std::string label = undo_.undoLabel();
+    UndoStack::Entry entry = undo_.undo({{}, currentState(), selection_});
+    restore(entry.state, entry.selection);
+    notify("Desfeito: " + label);
+}
+
+void Editor::redo() {
+    if (!canRedo()) {
+        return;
+    }
+    const std::string label = undo_.redoLabel();
+    UndoStack::Entry entry = undo_.redo({{}, currentState(), selection_});
+    restore(entry.state, entry.selection);
+    notify("Refeito: " + label);
+}
+
+// ---------------------------------------------------------------------------
+// Entidades
+// ---------------------------------------------------------------------------
+Entity Editor::buildPreset(EntityPreset preset) {
+    const float planeZ = scene_.gameplayPlane().z;
+    const glm::vec3 onPlane{spawnPoint_.x, spawnPoint_.y, planeZ};
+
+    Entity e = scene_.createEntity(presetLabel(preset));
+    auto& transform = e.get<TransformComponent>();
+    transform.position = onPlane;
+
+    auto mesh = [&](const char* name, glm::vec4 color) {
+        e.add<MeshRendererComponent>(MeshRendererComponent{name, color});
+    };
+    auto layer = [&](DepthLayer l) { e.add<LayerComponent>(LayerComponent{l}); };
+
+    switch (preset) {
+    case EntityPreset::Empty:
+        break;
+    case EntityPreset::Cube:
+        layer(DepthLayer::Gameplay);
+        mesh("cube", {0.70f, 0.68f, 0.64f, 1.0f});
+        e.add<BoxCollider2DComponent>();
+        break;
+    case EntityPreset::Sphere:
+        layer(DepthLayer::Gameplay);
+        mesh("sphere", {0.70f, 0.68f, 0.64f, 1.0f});
+        break;
+    case EntityPreset::Platform:
+        layer(DepthLayer::Gameplay);
+        transform.scale = {4.0f, 0.5f, 2.5f};
+        mesh("cube", {0.45f, 0.43f, 0.40f, 1.0f});
+        e.add<BoxCollider2DComponent>();
+        break;
+    case EntityPreset::Character:
+        layer(DepthLayer::Gameplay);
+        transform.scale = {0.7f, 1.7f, 0.7f};
+        mesh("cube", {0.75f, 0.12f, 0.08f, 1.0f});
+        e.add<BoxCollider2DComponent>();
+        e.add<CharacterControllerComponent>();
+        break;
+    case EntityPreset::Camera: {
+        SideCameraComponent camera;
+        for (auto [handle, controller] :
+             scene_.registry().view<CharacterControllerComponent>().each()) {
+            camera.target = scene_.registry().get<IdComponent>(handle).id;
+            break;
+        }
+        e.add<SideCameraComponent>(camera);
+        transform.position = onPlane + glm::vec3(0.0f, 2.0f, camera.settings.distance);
+        break;
+    }
+    case EntityPreset::Backdrop:
+        layer(DepthLayer::Background);
+        transform.position.z = planeZ - 15.0f;
+        transform.scale = {4.0f, 10.0f, 4.0f};
+        transform.position.y = 2.0f;
+        mesh("cube", {0.42f, 0.43f, 0.46f, 1.0f});
+        break;
+    case EntityPreset::ForegroundSilhouette:
+        layer(DepthLayer::Foreground);
+        transform.position.z = planeZ + 5.0f;
+        transform.scale = {0.9f, 12.0f, 0.9f};
+        transform.position.y = 4.0f;
+        mesh("cube", {0.05f, 0.05f, 0.06f, 1.0f});
+        break;
+    }
+    return e;
+}
+
+Entity Editor::createEntity(EntityPreset preset) {
+    Entity created;
+    execute(std::format("Criar {}", presetLabel(preset)), [&] { created = buildPreset(preset); });
+    select(created);
+    return created;
+}
+
+void Editor::duplicateSelected() {
+    Entity source = selected();
+    if (!source) {
+        return;
+    }
+    Entity copy;
+    execute("Duplicar", [&] {
+        copy = scene_.duplicateEntity(source);
+        copy.get<TransformComponent>().position.x += 1.0f; // desloca para a cópia aparecer
+    });
+    select(copy);
+}
+
+void Editor::deleteSelected() {
+    Entity target = selected();
+    if (!target) {
+        return;
+    }
+    const std::string name = target.name();
+    execute("Excluir " + name, [&] { scene_.destroyEntity(target); });
+    clearSelection();
+}
+
+// ---------------------------------------------------------------------------
+// Arquivos
+// ---------------------------------------------------------------------------
+std::string Editor::displayName() const {
+    return scenePath_.empty() ? scene_.name() + " (não salva)" : scenePath_.filename().string();
+}
+
+void Editor::resetScene(bool demo) {
+    if (!isEditing()) {
+        stop();
+    }
+    if (demo) {
+        buildDemoScene(scene_);
+    } else {
+        buildStarterScene(scene_);
+    }
+    scenePath_.clear();
+    undo_.clear();
+    selection_ = UUID::null();
+    ++version_;
+    ++sceneGeneration_;
+    dirty_ = false;
+    notify(demo ? "Cena de demonstração criada" : "Nova cena criada");
+}
+
+void Editor::newScene(bool demo) {
+    if (dirty_) {
+        pending_ = demo ? PendingAction::NewDemo : PendingAction::NewScene;
+        return;
+    }
+    resetScene(demo);
+}
+
+void Editor::openScene() {
+    if (dirty_) {
+        pending_ = PendingAction::Open;
+        return;
+    }
+    showFileDialog(false);
+}
+
+bool Editor::saveScene() {
+    if (!isEditing()) {
+        notify("Pare a execução (F5) antes de salvar", true);
+        return false;
+    }
+    if (scenePath_.empty()) {
+        saveSceneAs();
+        return false;
+    }
+    return saveTo(scenePath_);
+}
+
+void Editor::saveSceneAs() {
+    if (!isEditing()) {
+        notify("Pare a execução (F5) antes de salvar", true);
+        return;
+    }
+    showFileDialog(true);
+}
+
+void Editor::requestQuit() {
+    if (dirty_) {
+        pending_ = PendingAction::Quit;
+        return;
+    }
+    app_.quit();
+}
+
+void Editor::resolvePending(PendingChoice choice) {
+    const PendingAction action = std::exchange(pending_, PendingAction::None);
+    if (choice == PendingChoice::Cancel) {
+        return;
+    }
+    if (choice == PendingChoice::Save && !saveScene()) {
+        return; // sem caminho ainda: o diálogo "Salvar como" foi aberto
+    }
+    perform(action);
+}
+
+void Editor::perform(PendingAction action) {
+    switch (action) {
+    case PendingAction::None:     break;
+    case PendingAction::NewScene: resetScene(false); break;
+    case PendingAction::NewDemo:  resetScene(true); break;
+    case PendingAction::Open:     showFileDialog(false); break;
+    case PendingAction::Quit:     app_.quit(); break;
+    }
+}
+
+bool Editor::saveTo(std::filesystem::path path) {
+    if (path.extension() != SceneSerializer::kFileExtension) {
+        path += SceneSerializer::kFileExtension;
+    }
+    if (scene_.name() == "Nova cena" || scene_.name() == "Sem título") {
+        scene_.name() = path.stem().string();
+    }
+    std::string error;
+    if (!SceneSerializer::save(scene_, path, &error)) {
+        notify(error, true);
+        return false;
+    }
+    scenePath_ = path;
+    dirty_ = false;
+    notify("Cena salva: " + path.filename().string());
+    return true;
+}
+
+bool Editor::loadFrom(const std::filesystem::path& path) {
+    if (!isEditing()) {
+        stop();
+    }
+    std::string error;
+    if (!SceneSerializer::load(scene_, path, &error)) {
+        notify(error, true);
+        return false;
+    }
+    scenePath_ = path;
+    undo_.clear();
+    selection_ = UUID::null();
+    ++version_;
+    ++sceneGeneration_;
+    dirty_ = false;
+    notify("Cena aberta: " + path.filename().string());
+    return true;
+}
+
+void Editor::showFileDialog(bool save) {
+    std::filesystem::path location = std::filesystem::current_path();
+    if (std::filesystem::is_directory(location / "assets" / "scenes")) {
+        location /= "assets/scenes";
+    }
+    if (save) {
+        location /= (scene_.name().empty() ? std::string("cena") : scene_.name()) +
+                    SceneSerializer::kFileExtension;
+    }
+    auto* request = new std::shared_ptr<DialogMailbox>(mailbox_);
+    const std::string locationText = location.string();
+    if (save) {
+        SDL_ShowSaveFileDialog(onDialogResult<true>, request, app_.window().handle(), &kSceneFilter, 1,
+                               locationText.c_str());
+    } else {
+        SDL_ShowOpenFileDialog(onDialogResult<false>, request, app_.window().handle(), &kSceneFilter, 1,
+                               locationText.c_str(), false);
+    }
+}
+
+void Editor::processDialogResults() {
+    std::vector<DialogMailbox::Result> results;
+    {
+        std::lock_guard lock(mailbox_->mutex);
+        results.swap(mailbox_->results);
+    }
+    for (auto& result : results) {
+        if (result.failed) {
+            // Sem diálogo nativo (ex.: falta o xdg-desktop-portal): usa a caixa do editor.
+            log::warn("Diálogo de arquivos do sistema indisponível: {}", result.error);
+            pathPrompt_.open = true;
+            pathPrompt_.save = result.save;
+            pathPrompt_.path = scenePath_.empty()
+                                   ? (std::filesystem::current_path() / "cena.izscene").string()
+                                   : scenePath_.string();
+        } else if (result.path) {
+            if (result.save) {
+                saveTo(*result.path);
+            } else {
+                loadFrom(*result.path);
+            }
+        }
+    }
+}
+
+void Editor::submitPathPrompt() {
+    pathPrompt_.open = false;
+    if (pathPrompt_.path.empty()) {
+        return;
+    }
+    if (pathPrompt_.save) {
+        saveTo(pathPrompt_.path);
+    } else {
+        loadFrom(pathPrompt_.path);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Execução
+// ---------------------------------------------------------------------------
+void Editor::play() {
+    if (mode_ == Mode::Paused) {
+        mode_ = Mode::Play;
+        return;
+    }
+    if (mode_ == Mode::Play) {
+        return;
+    }
+    editPending_ = false;
+    playSnapshot_ = currentState();
+    scene_.beginPlay();
+    mode_ = Mode::Play;
+    notify("Executando — F5 para parar");
+}
+
+void Editor::togglePause() {
+    if (mode_ == Mode::Play) {
+        mode_ = Mode::Paused;
+    } else if (mode_ == Mode::Paused) {
+        mode_ = Mode::Play;
+    }
+}
+
+void Editor::stop() {
+    if (mode_ == Mode::Edit) {
+        return;
+    }
+    mode_ = Mode::Edit;
+    std::string error;
+    if (!SceneSerializer::fromString(scene_, playSnapshot_, &error)) {
+        log::error("Falha ao restaurar a cena após a execução: {}", error);
+    }
+    playSnapshot_.clear();
+    if (!scene_.findById(selection_)) {
+        selection_ = UUID::null();
+    }
+    ++version_;
+}
+
+void Editor::stepFrame() {
+    if (mode_ == Mode::Edit) {
+        play();
+    }
+    mode_ = Mode::Paused;
+    stepRequested_ = true;
+}
+
+// ---------------------------------------------------------------------------
+void Editor::notify(std::string text, bool error) {
+    if (error) {
+        log::error("{}", text);
+    } else {
+        log::info("{}", text);
+    }
+    toasts_.push_back({std::move(text), ImGui::GetTime(), error});
+    while (toasts_.size() > 4) {
+        toasts_.pop_front();
+    }
+}
+
+} // namespace izi::editor

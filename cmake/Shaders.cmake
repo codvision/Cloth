@@ -1,25 +1,25 @@
 # Compila shaders GLSL para SPIR-V durante o build.
-find_program(CLOTH_GLSLC glslc)
-find_program(CLOTH_GLSLANG glslangValidator)
+find_program(IZI_GLSLC glslc)
+find_program(IZI_GLSLANG glslangValidator)
 
-if(NOT CLOTH_GLSLC AND NOT CLOTH_GLSLANG)
+if(NOT IZI_GLSLC AND NOT IZI_GLSLANG)
     message(FATAL_ERROR
         "Nenhum compilador de shader encontrado. Instale 'glslang-tools' (glslangValidator) "
         "ou o Vulkan SDK (glslc).")
 endif()
 
-# cloth_compile_shaders(<target> <arquivos .vert/.frag>...)
+# izi_compile_shaders(<target> <arquivos .vert/.frag>...)
 # Gera <bin>/shaders/<nome>.spv e faz o target depender deles.
-function(cloth_compile_shaders target)
+function(izi_compile_shaders target)
     set(out_dir ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders)
     set(outputs)
     foreach(src ${ARGN})
         get_filename_component(name ${src} NAME)
         set(out ${out_dir}/${name}.spv)
-        if(CLOTH_GLSLC)
-            set(cmd ${CLOTH_GLSLC} ${src} -o ${out})
+        if(IZI_GLSLC)
+            set(cmd ${IZI_GLSLC} ${src} -o ${out})
         else()
-            set(cmd ${CLOTH_GLSLANG} -V ${src} -o ${out})
+            set(cmd ${IZI_GLSLANG} -V ${src} -o ${out})
         endif()
         add_custom_command(
             OUTPUT ${out}

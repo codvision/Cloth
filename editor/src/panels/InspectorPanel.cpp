@@ -1,0 +1,268 @@
+#include "panels/Panels.h"
+
+#include "Editor.h"
+#include "Theme.h"
+#include "Widgets.h"
+
+#include <imgui_stdlib.h>
+
+#include <type_traits>
+
+namespace izi::editor {
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// Um drawComponent por componente. Para um componente novo, adicione aqui.
+// ---------------------------------------------------------------------------
+struct DrawContext {
+    Editor& editor;
+    Entity entity;
+    const std::vector<std::string>& meshNames;
+};
+
+void drawComponent(DrawContext& ctx, TransformComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        ui::vec3Property(ed, "Posição", c.position, 0.05f, "Mover");
+        ui::vec3Property(ed, "Rotação", c.rotation, 0.5f, "Girar", "%.1f°");
+        ui::vec3Property(ed, "Escala", c.scale, 0.02f, "Escalar");
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, LayerComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Camada", "Só o plano de jogo colide com o personagem.");
+        if (ImGui::BeginCombo("##camada", depthLayerLabel(c.layer))) {
+            for (DepthLayer layer : kAllDepthLayers) {
+                if (ImGui::Selectable(depthLayerLabel(layer), layer == c.layer) && layer != c.layer) {
+                    ctx.editor.execute("Mudar camada", [&] { c.layer = layer; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, MeshRendererComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Malha");
+        if (ImGui::BeginCombo("##malha", c.mesh.c_str())) {
+            for (const std::string& name : ctx.meshNames) {
+                if (ImGui::Selectable(name.c_str(), name == c.mesh) && name != c.mesh) {
+                    ctx.editor.execute("Trocar malha", [&] { c.mesh = name; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::colorProperty(ctx.editor, "Cor", c.color, "Mudar cor");
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, BoxCollider2DComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::vec2Property(ctx.editor, "Tamanho", c.size, 0.01f, "Ajustar colisor");
+        ui::vec2Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("Em unidades locais (multiplicado pela escala).");
+}
+
+void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        ui::checkboxProperty(ed, "Jogador", c.playerControlled, "Ajustar personagem",
+                             "Recebe os comandos do teclado/controle.");
+        ui::endProperties();
+    }
+    ImGui::SeparatorText("Movimento");
+    if (ui::beginProperties("movimento")) {
+        ui::floatProperty(ed, "Velocidade", c.runSpeed, 0.05f, 0.0f, 50.0f, "Ajustar personagem", "%.2f m/s");
+        ui::floatProperty(ed, "Acel. no chão", c.groundAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
+        ui::floatProperty(ed, "Acel. no ar", c.airAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
+        ui::endProperties();
+    }
+    ImGui::SeparatorText("Pulo");
+    if (ui::beginProperties("pulo")) {
+        ui::floatProperty(ed, "Força", c.jumpSpeed, 0.05f, 0.0f, 100.0f, "Ajustar personagem", "%.2f m/s");
+        ui::floatProperty(ed, "Gravidade", c.gravity, 0.1f, 0.0f, 200.0f, "Ajustar personagem", "%.1f m/s²");
+        ui::floatProperty(ed, "Queda máxima", c.maxFallSpeed, 0.1f, 0.0f, 200.0f, "Ajustar personagem", "%.1f m/s");
+        ui::floatProperty(ed, "Corte do pulo", c.jumpCutMultiplier, 0.02f, 1.0f, 10.0f, "Ajustar personagem", "x%.2f",
+                          "Gravidade extra ao soltar o botão: pulos curtos com toques rápidos.");
+        ui::floatProperty(ed, "Coyote time", c.coyoteTime, 0.005f, 0.0f, 1.0f, "Ajustar personagem", "%.3f s",
+                          "Tempo em que ainda dá para pular depois de sair da borda.");
+        ui::floatProperty(ed, "Buffer de pulo", c.jumpBufferTime, 0.005f, 0.0f, 1.0f, "Ajustar personagem", "%.3f s",
+                          "Um pulo apertado pouco antes de tocar o chão ainda vale.");
+        ui::floatProperty(ed, "Altura de morte", c.killY, 0.1f, -1000.0f, 1000.0f, "Ajustar personagem", "%.1f m",
+                          "Abaixo desta altura o personagem volta ao ponto inicial.");
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, SideCameraComponent& c) {
+    Editor& ed = ctx.editor;
+    Scene& scene = ed.scene();
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Alvo", "Entidade que a câmera segue.");
+        Entity target = scene.findById(c.target);
+        if (ImGui::BeginCombo("##alvo", target ? target.name().c_str() : "(nenhum)")) {
+            if (ImGui::Selectable("(nenhum)", !target)) {
+                ed.execute("Mudar alvo da câmera", [&] { c.target = UUID::null(); });
+            }
+            for (entt::entity handle : scene.entities()) {
+                Entity candidate = scene.wrap(handle);
+                if (candidate == ctx.entity) {
+                    continue;
+                }
+                ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
+                if (ImGui::Selectable(candidate.name().c_str(), candidate == target)) {
+                    const UUID id = candidate.id();
+                    ed.execute("Mudar alvo da câmera", [&] { c.target = id; });
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ui::checkboxProperty(ed, "Principal", c.primary, "Ajustar câmera",
+                             "A primeira câmera principal da cena é usada no jogo.");
+        ui::endProperties();
+    }
+    SideCameraSettings& s = c.settings;
+    ImGui::SeparatorText("Enquadramento");
+    if (ui::beginProperties("enquadramento")) {
+        ui::floatProperty(ed, "Distância", s.distance, 0.05f, 1.0f, 200.0f, "Ajustar câmera", "%.2f m");
+        ui::floatProperty(ed, "Altura", s.height, 0.05f, -50.0f, 50.0f, "Ajustar câmera", "%.2f m");
+        ui::floatProperty(ed, "Mirar acima", s.lookAtHeight, 0.05f, -50.0f, 50.0f, "Ajustar câmera", "%.2f m");
+        ui::sliderProperty(ed, "Campo de visão", s.fovYDegrees, 10.0f, 100.0f, "Ajustar câmera", "%.0f°");
+        ui::endProperties();
+    }
+    ImGui::SeparatorText("Seguimento");
+    if (ui::beginProperties("seguimento")) {
+        ui::floatProperty(ed, "Antecipação", s.lookAhead, 0.05f, 0.0f, 20.0f, "Ajustar câmera", "%.2f m",
+                          "Quanto a câmera se adianta na direção em que o personagem anda.");
+        ui::floatProperty(ed, "Resposta horiz.", s.followSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f",
+                          "Maior = segue mais rígido.");
+        ui::floatProperty(ed, "Resposta vert.", s.verticalSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f",
+                          "Menor = menos tremida nos pulos.");
+        ui::floatProperty(ed, "Resp. antecip.", s.lookAheadSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f");
+        ui::endProperties();
+    }
+}
+
+// ---------------------------------------------------------------------------
+template <class T>
+void componentSection(DrawContext& ctx) {
+    Entity entity = ctx.entity;
+    if (!entity.has<T>()) {
+        return;
+    }
+    constexpr bool removable = !std::is_same_v<T, TransformComponent>;
+
+    ImGui::PushID(T::kKey);
+    ImGui::Spacing();
+    const bool open = ImGui::CollapsingHeader(T::kLabel, ImGuiTreeNodeFlags_DefaultOpen |
+                                                             ImGuiTreeNodeFlags_AllowOverlap);
+    bool remove = false;
+    if constexpr (removable) {
+        const float size = ImGui::GetFrameHeight();
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - size * 0.9f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0, 0, 0, 0});
+        if (ImGui::Button("...", {size * 0.9f, 0})) {
+            ImGui::OpenPopup("opcoes");
+        }
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("Opções do componente");
+        if (ImGui::BeginPopup("opcoes")) {
+            remove = ImGui::MenuItem("Remover componente");
+            ImGui::EndPopup();
+        }
+    }
+    if (open) {
+        ImGui::Indent(ImGui::GetStyle().IndentSpacing * 0.3f);
+        drawComponent(ctx, entity.get<T>());
+        ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.3f);
+    }
+    ImGui::PopID();
+
+    if (remove) {
+        ctx.editor.execute(std::string("Remover ") + T::kLabel, [&] { entity.remove<T>(); });
+    }
+}
+
+template <class... T>
+void drawAllComponents(DrawContext& ctx, TypeList<T...>) {
+    (componentSection<T>(ctx), ...);
+}
+
+template <class... T>
+void addComponentMenu(Editor& editor, Entity entity, TypeList<T...>) {
+    bool any = false;
+    (
+        [&] {
+            if (!entity.has<T>()) {
+                any = true;
+                if (ImGui::MenuItem(T::kLabel)) {
+                    editor.execute(std::string("Adicionar ") + T::kLabel, [&] { entity.add<T>(); });
+                }
+            }
+        }(),
+        ...);
+    if (!any) {
+        ImGui::TextDisabled("Todos os componentes já foram adicionados");
+    }
+}
+
+} // namespace
+
+void InspectorPanel::draw(Editor& editor, bool* open, const std::vector<std::string>& meshNames) {
+    if (!ImGui::Begin(window::kInspector, open)) {
+        ImGui::End();
+        return;
+    }
+
+    Entity entity = editor.selected();
+    if (!entity) {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const char* line1 = "Nenhuma entidade selecionada";
+        const char* line2 = "Clique em algo na cena ou na hierarquia.";
+        ImGui::SetCursorPos({(avail.x - ImGui::CalcTextSize(line1).x) * 0.5f, avail.y * 0.4f});
+        ImGui::TextDisabled("%s", line1);
+        ImGui::SetCursorPosX((avail.x - ImGui::CalcTextSize(line2).x) * 0.5f);
+        ImGui::TextDisabled("%s", line2);
+        ImGui::End();
+        return;
+    }
+
+    // ---- Cabeçalho: nome + id
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool renamed = ImGui::InputText("##nome", &entity.name());
+    editor.trackItem("Renomear", renamed);
+    ImGui::TextDisabled("ID %s", entity.id().toString().c_str());
+    if (editor.mode() != Mode::Edit) {
+        ImGui::SameLine();
+        ImGui::TextColored(theme::kWarning, "  alterações serão descartadas ao parar");
+    }
+
+    DrawContext ctx{editor, entity, meshNames};
+    drawAllComponents(ctx, SerializableComponents{});
+
+    // ---- Adicionar componente
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    const float width = ui::em(12.0f);
+    ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - width) * 0.5f + ImGui::GetCursorPosX());
+    if (ImGui::Button("Adicionar componente", {width, 0})) {
+        ImGui::OpenPopup("adicionar");
+    }
+    if (ImGui::BeginPopup("adicionar")) {
+        addComponentMenu(editor, entity, SerializableComponents{});
+        ImGui::EndPopup();
+    }
+    ImGui::End();
+}
+
+} // namespace izi::editor

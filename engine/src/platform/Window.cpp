@@ -1,14 +1,17 @@
-#include "cloth/platform/Window.h"
+#include "izi/platform/Window.h"
 
 #include <SDL3/SDL.h>
 
 #include <stdexcept>
 
-namespace cloth {
+namespace izi {
 
-Window::Window(const std::string& title, int width, int height) {
-    handle_ = SDL_CreateWindow(title.c_str(), width, height,
-                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+Window::Window(const Config& config) {
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (config.maximized) {
+        flags |= SDL_WINDOW_MAXIMIZED;
+    }
+    handle_ = SDL_CreateWindow(config.title.c_str(), config.width, config.height, flags);
     if (!handle_) {
         throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
     }
@@ -24,4 +27,13 @@ glm::ivec2 Window::sizeInPixels() const {
     return size;
 }
 
-} // namespace cloth
+float Window::contentScale() const {
+    const float scale = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(handle_));
+    return scale > 0.0f ? scale : 1.0f;
+}
+
+void Window::setTitle(const std::string& title) {
+    SDL_SetWindowTitle(handle_, title.c_str());
+}
+
+} // namespace izi

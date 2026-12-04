@@ -1,0 +1,102 @@
+#pragma once
+
+#include "EditorCamera.h"
+
+#include <izi/render/RenderTarget.h>
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <imgui.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct ImFont;
+struct SDL_GPUCommandBuffer;
+
+namespace izi {
+class RenderDevice;
+class SceneRenderer;
+} // namespace izi
+
+namespace izi::editor {
+
+class Editor;
+
+// Nomes das janelas (também usados para montar o layout padrão).
+namespace window {
+inline constexpr const char* kViewport = "Cena";
+inline constexpr const char* kHierarchy = "Hierarquia";
+inline constexpr const char* kInspector = "Inspetor";
+inline constexpr const char* kEnvironment = "Ambiente";
+inline constexpr const char* kConsole = "Console";
+} // namespace window
+
+// Lista de entidades agrupadas por camada de profundidade.
+class HierarchyPanel {
+public:
+    void draw(Editor& editor, bool* open);
+
+private:
+    std::string filter_;
+};
+
+// Propriedades e componentes da entidade selecionada.
+class InspectorPanel {
+public:
+    void draw(Editor& editor, bool* open, const std::vector<std::string>& meshNames);
+};
+
+// Iluminação, névoa e configurações da cena.
+class EnvironmentPanel {
+public:
+    void draw(Editor& editor, bool* open);
+};
+
+// Mensagens do log, com filtros.
+class ConsolePanel {
+public:
+    void draw(Editor& editor, bool* open, ImFont* monospace);
+
+private:
+    bool showTrace_ = false;
+    bool showInfo_ = true;
+    bool showWarn_ = true;
+    bool showError_ = true;
+    bool autoScroll_ = true;
+    std::string filter_;
+};
+
+// Vista 3D da cena: câmera livre, seleção por clique, gizmos e modo de jogo.
+class ViewportPanel {
+public:
+    ViewportPanel(RenderDevice& device, SceneRenderer& renderer);
+
+    void prepare(); // antes da interface: aplica redimensionamento pendente
+    void draw(Editor& editor);
+    void render(SDL_GPUCommandBuffer* commandBuffer, Editor& editor);
+
+    bool isFocused() const { return focused_; }
+    void requestWindowFocus() { focusWindow_ = true; }
+    EditorCamera& camera() { return camera_; }
+
+private:
+    void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered);
+    bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);
+    void drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    void focusOnSelection(Editor& editor);
+
+    SceneRenderer& renderer_;
+    RenderTarget target_;
+    EditorCamera camera_;
+    glm::uvec2 desiredSize_{1280, 720};
+    bool focused_ = false;
+    bool focusWindow_ = false;
+    bool gizmoWasUsing_ = false;
+    std::uint64_t framedGeneration_ = 0;
+    enum class Drag { None, Orbit, Pan } drag_ = Drag::None;
+};
+
+} // namespace izi::editor

@@ -1,0 +1,91 @@
+#pragma once
+
+#include "izi/core/UUID.h"
+#include "izi/scene/CameraData.h"
+#include "izi/scene/Entity.h"
+#include "izi/scene/Environment.h"
+#include "izi/scene/PlayerInput.h"
+#include "izi/world/GameplayPlane.h"
+
+#include <entt/entity/registry.hpp>
+#include <glm/mat4x4.hpp>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace izi {
+
+// Uma cena: entidades (ECS), ambiente e simulação.
+//
+// Ciclo de simulação, por quadro:
+//   update(dt, input)       -> intenções (passo variável)
+//   fixedUpdate(dt) x N     -> física e jogo (passo fixo)
+//   lateUpdate(dt, alpha)   -> interpolação e câmeras
+class Scene {
+public:
+    Scene();
+    ~Scene();
+
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
+
+    // ---- Entidades -------------------------------------------------------
+    Entity createEntity(std::string name = "Entidade", UUID id = UUID());
+    void destroyEntity(Entity entity);
+    Entity duplicateEntity(Entity source);
+
+    Entity findById(UUID id);
+    Entity findByName(std::string_view name);
+    entt::entity handleOf(UUID id) const;
+    Entity wrap(entt::entity handle) { return {handle, &registry_}; }
+
+    // Entidades na ordem da hierarquia (determinística, usada ao salvar).
+    const std::vector<entt::entity>& entities() const { return order_; }
+    std::size_t entityCount() const { return order_.size(); }
+
+    void clear();
+
+    // ---- Configuração ----------------------------------------------------
+    std::string& name() { return name_; }
+    const std::string& name() const { return name_; }
+    Environment& environment() { return environment_; }
+    const Environment& environment() const { return environment_; }
+    GameplayPlane& gameplayPlane() { return plane_; }
+    const GameplayPlane& gameplayPlane() const { return plane_; }
+
+    // ---- Simulação -------------------------------------------------------
+    bool isPlaying() const { return playing_; }
+    void beginPlay();
+    void endPlay();
+    void update(float dt, const PlayerInput& input);
+    void fixedUpdate(float dt);
+    void lateUpdate(float dt, float alpha);
+
+    // Câmera principal da cena. Fora do modo de jogo, mostra uma prévia
+    // do enquadramento inicial.
+    std::optional<CameraData> activeCamera() const;
+
+    // Matriz/posição para desenhar (já interpoladas durante o jogo).
+    glm::mat4 worldMatrix(entt::entity handle) const;
+    glm::vec3 worldPosition(entt::entity handle) const;
+
+    entt::registry& registry() { return registry_; }
+    const entt::registry& registry() const { return registry_; }
+
+    // Troca todo o conteúdo com outra cena (permite carregar de forma atômica).
+    void swap(Scene& other) noexcept;
+
+private:
+    entt::registry registry_;
+    std::vector<entt::entity> order_;
+    std::unordered_map<UUID, entt::entity> index_;
+    std::string name_ = "Sem título";
+    Environment environment_;
+    GameplayPlane plane_;
+    bool playing_ = false;
+};
+
+} // namespace izi
