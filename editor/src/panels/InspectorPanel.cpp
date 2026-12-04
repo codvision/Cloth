@@ -57,7 +57,51 @@ void drawComponent(DrawContext& ctx, MeshRendererComponent& c) {
             }
             ImGui::EndCombo();
         }
-        ui::colorProperty(ctx.editor, "Cor", c.color, "Mudar cor");
+        ui::endProperties();
+    }
+
+    ImGui::SeparatorText("Material");
+    if (ui::beginProperties("material")) {
+        Editor& ed = ctx.editor;
+        ui::propertyRow("Predefinição", "Aplica valores prontos. Depois é só ajustar.");
+        struct Preset {
+            const char* label;
+            glm::vec3 color;
+            float metallic, roughness;
+        };
+        static constexpr Preset kPresets[] = {
+            {"Pedra", {0.45f, 0.43f, 0.40f}, 0.0f, 0.85f},
+            {"Concreto", {0.52f, 0.52f, 0.50f}, 0.0f, 0.95f},
+            {"Madeira", {0.42f, 0.27f, 0.15f}, 0.0f, 0.7f},
+            {"Plástico", {0.70f, 0.70f, 0.72f}, 0.0f, 0.35f},
+            {"Metal polido", {0.91f, 0.92f, 0.92f}, 1.0f, 0.15f},
+            {"Metal escovado", {0.80f, 0.80f, 0.80f}, 1.0f, 0.45f},
+            {"Ouro", {1.0f, 0.76f, 0.33f}, 1.0f, 0.25f},
+            {"Cobre", {0.95f, 0.64f, 0.54f}, 1.0f, 0.3f},
+            {"Ferrugem", {0.42f, 0.2f, 0.1f}, 0.3f, 0.9f},
+        };
+        if (ImGui::BeginCombo("##preset", "Escolher...")) {
+            for (const Preset& preset : kPresets) {
+                if (ImGui::Selectable(preset.label)) {
+                    ed.execute("Aplicar material", [&] {
+                        c.color = glm::vec4(preset.color, c.color.a);
+                        c.metallic = preset.metallic;
+                        c.roughness = preset.roughness;
+                    });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::colorProperty(ed, "Cor base", c.color, "Mudar cor");
+        ui::sliderProperty(ed, "Metálico", c.metallic, 0.0f, 1.0f, "Ajustar material", "%.2f",
+                           "0 = não metal (pedra, madeira, plástico); 1 = metal.");
+        ui::sliderProperty(ed, "Rugosidade", c.roughness, 0.0f, 1.0f, "Ajustar material", "%.2f",
+                           "0 = espelhado; 1 = fosco.");
+        ui::colorProperty(ed, "Emissão", c.emissive, "Ajustar material");
+        ui::floatProperty(ed, "Intens. emissão", c.emissiveIntensity, 0.05f, 0.0f, 100.0f,
+                          "Ajustar material", "%.2f",
+                          "Luz própria do objeto (lâmpadas, telas). Valores altos geram brilho.");
+        ui::checkboxProperty(ed, "Projeta sombra", c.castShadows, "Ajustar material");
         ui::endProperties();
     }
 }

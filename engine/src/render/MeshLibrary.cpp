@@ -29,13 +29,14 @@ void MeshLibrary::release(GpuMesh& mesh) {
 
 void MeshLibrary::add(const std::string& name, const MeshData& data) {
     const auto vertexBytes = static_cast<Uint32>(data.vertices.size() * sizeof(Vertex));
-    const auto indexBytes = static_cast<Uint32>(data.indices.size() * sizeof(std::uint16_t));
+    const auto indexBytes = static_cast<Uint32>(data.indices.size() * sizeof(std::uint32_t));
     if (vertexBytes == 0 || indexBytes == 0) {
         throw std::invalid_argument("Malha vazia: " + name);
     }
 
     GpuMesh mesh;
     mesh.indexCount = static_cast<std::uint32_t>(data.indices.size());
+    mesh.bounds = data.bounds();
 
     SDL_GPUBufferCreateInfo bufferInfo{};
     bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;

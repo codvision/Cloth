@@ -57,6 +57,8 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Empty:                return "Entidade vazia";
     case EntityPreset::Cube:                 return "Cubo";
     case EntityPreset::Sphere:               return "Esfera";
+    case EntityPreset::Cylinder:             return "Cilindro";
+    case EntityPreset::Lamp:                 return "Lâmpada";
     case EntityPreset::Platform:             return "Plataforma";
     case EntityPreset::Character:            return "Personagem";
     case EntityPreset::Camera:               return "Câmera lateral";
@@ -205,8 +207,11 @@ Entity Editor::buildPreset(EntityPreset preset) {
     auto& transform = e.get<TransformComponent>();
     transform.position = onPlane;
 
-    auto mesh = [&](const char* name, glm::vec4 color) {
-        e.add<MeshRendererComponent>(MeshRendererComponent{name, color});
+    auto mesh = [&](const char* name, glm::vec4 color) -> MeshRendererComponent& {
+        MeshRendererComponent renderer;
+        renderer.mesh = name;
+        renderer.color = color;
+        return e.add<MeshRendererComponent>(renderer);
     };
     auto layer = [&](DepthLayer l) { e.add<LayerComponent>(LayerComponent{l}); };
 
@@ -222,6 +227,20 @@ Entity Editor::buildPreset(EntityPreset preset) {
         layer(DepthLayer::Gameplay);
         mesh("sphere", {0.70f, 0.68f, 0.64f, 1.0f});
         break;
+    case EntityPreset::Cylinder:
+        layer(DepthLayer::Gameplay);
+        mesh("cylinder", {0.70f, 0.68f, 0.64f, 1.0f});
+        break;
+    case EntityPreset::Lamp: {
+        layer(DepthLayer::Background);
+        transform.position.z = planeZ - 1.5f;
+        transform.scale = glm::vec3(0.45f);
+        auto& renderer = mesh("sphere", {1.0f, 0.85f, 0.6f, 1.0f});
+        renderer.emissive = {1.0f, 0.72f, 0.4f};
+        renderer.emissiveIntensity = 8.0f;
+        renderer.castShadows = false;
+        break;
+    }
     case EntityPreset::Platform:
         layer(DepthLayer::Gameplay);
         transform.scale = {4.0f, 0.5f, 2.5f};

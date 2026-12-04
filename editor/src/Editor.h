@@ -25,16 +25,19 @@ enum class EntityPreset {
     Empty,
     Cube,
     Sphere,
+    Cylinder,
     Platform,
     Character,
     Camera,
     Backdrop,
     ForegroundSilhouette,
+    Lamp,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
-    EntityPreset::Platform,  EntityPreset::Character, EntityPreset::Camera,
-    EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
+    EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
+    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Backdrop,
+    EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
 

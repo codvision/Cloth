@@ -6,6 +6,7 @@
 add_library(izi_core STATIC
     src/core/Log.cpp
     src/core/UUID.cpp
+    src/core/Text.cpp
     src/world/DepthLayer.cpp
     src/geometry/Primitives.cpp
     src/scene/Scene.cpp
@@ -41,5 +42,13 @@ target_link_libraries(izi_engine PUBLIC izi::core SDL3::SDL3)
 izi_set_warnings(izi_engine STRICT)
 
 izi_compile_shaders(izi_engine
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.vert
-    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.frag)
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lit.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fxaa.frag)

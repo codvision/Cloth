@@ -62,10 +62,16 @@ struct LayerComponent {
 
 struct MeshRendererComponent {
     static constexpr const char* kKey = "meshRenderer";
-    static constexpr const char* kLabel = "Malha";
+    static constexpr const char* kLabel = "Malha e material";
 
     std::string mesh = "cube";
-    glm::vec4 color{0.8f, 0.8f, 0.8f, 1.0f};
+    // Material PBR (metallic/roughness). Cores em espaço linear.
+    glm::vec4 color{0.8f, 0.8f, 0.8f, 1.0f}; // cor base (albedo); alfa 0 esconde
+    float metallic = 0.0f;
+    float roughness = 0.7f;
+    glm::vec3 emissive{1.0f, 1.0f, 1.0f};
+    float emissiveIntensity = 0.0f; // 0 = não emite luz
+    bool castShadows = true;
 };
 
 // Caixa de colisão no plano de jogo (XY). Tamanho em unidades locais, multiplicado pela escala.

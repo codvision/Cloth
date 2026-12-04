@@ -8,6 +8,27 @@
 
 namespace izi::primitives {
 
+namespace {
+
+std::uint32_t index(std::size_t i) {
+    return static_cast<std::uint32_t>(i);
+}
+
+// Adiciona um quadrilátero (c ± u ± v), anti-horário visto do lado de `normal`.
+void addQuad(MeshData& mesh, glm::vec3 c, glm::vec3 u, glm::vec3 v, glm::vec3 normal,
+             glm::vec2 uvScale = {1.0f, 1.0f}) {
+    const std::uint32_t base = index(mesh.vertices.size());
+    mesh.vertices.push_back({c - u - v, normal, {0.0f, uvScale.y}});
+    mesh.vertices.push_back({c + u - v, normal, {uvScale.x, uvScale.y}});
+    mesh.vertices.push_back({c + u + v, normal, {uvScale.x, 0.0f}});
+    mesh.vertices.push_back({c - u + v, normal, {0.0f, 0.0f}});
+    for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+        mesh.indices.push_back(base + i);
+    }
+}
+
+} // namespace
+
 MeshData cube() {
     struct Face {
         glm::vec3 normal, u, v; // u x v == normal
@@ -22,18 +43,14 @@ MeshData cube() {
     mesh.vertices.reserve(24);
     mesh.indices.reserve(36);
     for (const Face& f : faces) {
-        const auto base = static_cast<std::uint16_t>(mesh.vertices.size());
-        const glm::vec3 c = f.normal * 0.5f;
-        const glm::vec3 u = f.u * 0.5f;
-        const glm::vec3 v = f.v * 0.5f;
-        mesh.vertices.push_back({c - u - v, f.normal});
-        mesh.vertices.push_back({c + u - v, f.normal});
-        mesh.vertices.push_back({c + u + v, f.normal});
-        mesh.vertices.push_back({c - u + v, f.normal});
-        for (int i : {0, 1, 2, 0, 2, 3}) {
-            mesh.indices.push_back(static_cast<std::uint16_t>(base + i));
-        }
+        addQuad(mesh, f.normal * 0.5f, f.u * 0.5f, f.v * 0.5f, f.normal);
     }
+    return mesh;
+}
+
+MeshData plane() {
+    MeshData mesh;
+    addQuad(mesh, {0, 0, 0}, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 1, 0});
     return mesh;
 }
 
@@ -43,13 +60,14 @@ MeshData sphere(int segments, int rings) {
 
     MeshData mesh;
     for (int r = 0; r <= rings; ++r) {
-        const float phi = glm::pi<float>() * static_cast<float>(r) / static_cast<float>(rings);
+        const float fv = static_cast<float>(r) / static_cast<float>(rings);
+        const float phi = glm::pi<float>() * fv;
         for (int s = 0; s <= segments; ++s) {
-            const float theta =
-                glm::two_pi<float>() * static_cast<float>(s) / static_cast<float>(segments);
+            const float fu = static_cast<float>(s) / static_cast<float>(segments);
+            const float theta = glm::two_pi<float>() * fu;
             const glm::vec3 n{std::sin(phi) * std::cos(theta), std::cos(phi),
                               std::sin(phi) * std::sin(theta)};
-            mesh.vertices.push_back({n * 0.5f, n});
+            mesh.vertices.push_back({n * 0.5f, n, {fu, fv}});
         }
     }
 
@@ -65,7 +83,7 @@ MeshData sphere(int segments, int rings) {
             std::swap(b, c); // garante a ordem anti-horária vista de fora
         }
         for (int i : {a, b, c}) {
-            mesh.indices.push_back(static_cast<std::uint16_t>(i));
+            mesh.indices.push_back(static_cast<std::uint32_t>(i));
         }
     };
 
@@ -76,6 +94,50 @@ MeshData sphere(int segments, int rings) {
             const int b = a + stride;
             addTriangle(a, b, b + 1);
             addTriangle(a, b + 1, a + 1);
+        }
+    }
+    return mesh;
+}
+
+MeshData cylinder(int segments) {
+    segments = std::clamp(segments, 3, 128);
+    MeshData mesh;
+
+    // Lateral: anel duplicado na costura para a UV fechar.
+    for (int s = 0; s <= segments; ++s) {
+        const float fu = static_cast<float>(s) / static_cast<float>(segments);
+        const float theta = glm::two_pi<float>() * fu;
+        const glm::vec3 n{std::cos(theta), 0.0f, -std::sin(theta)};
+        mesh.vertices.push_back({n * 0.5f + glm::vec3(0, -0.5f, 0), n, {fu, 1.0f}});
+        mesh.vertices.push_back({n * 0.5f + glm::vec3(0, 0.5f, 0), n, {fu, 0.0f}});
+    }
+    for (int s = 0; s < segments; ++s) {
+        const auto b = static_cast<std::uint32_t>(s * 2);
+        // n gira de +X para -Z: com (b, b+2, b+3) a face aponta para fora.
+        for (std::uint32_t i : {b, b + 2, b + 3, b, b + 3, b + 1}) {
+            mesh.indices.push_back(i);
+        }
+    }
+
+    // Tampas.
+    for (float side : {1.0f, -1.0f}) {
+        const glm::vec3 n{0.0f, side, 0.0f};
+        const std::uint32_t center = index(mesh.vertices.size());
+        mesh.vertices.push_back({n * 0.5f, n, {0.5f, 0.5f}});
+        for (int s = 0; s <= segments; ++s) {
+            const float theta =
+                glm::two_pi<float>() * static_cast<float>(s) / static_cast<float>(segments);
+            const glm::vec2 d{std::cos(theta), -std::sin(theta)};
+            mesh.vertices.push_back({glm::vec3(d.x * 0.5f, side * 0.5f, d.y * 0.5f), n,
+                                     {0.5f + d.x * 0.5f, 0.5f + d.y * 0.5f}});
+        }
+        for (int s = 0; s < segments; ++s) {
+            const std::uint32_t a = center + 1 + static_cast<std::uint32_t>(s);
+            if (side > 0.0f) {
+                mesh.indices.insert(mesh.indices.end(), {center, a, a + 1});
+            } else {
+                mesh.indices.insert(mesh.indices.end(), {center, a + 1, a});
+            }
         }
     }
     return mesh;

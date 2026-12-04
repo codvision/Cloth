@@ -17,7 +17,8 @@ namespace izi {
 struct GpuMesh {
     SDL_GPUBuffer* vertexBuffer = nullptr;
     SDL_GPUBuffer* indexBuffer = nullptr;
-    std::uint32_t indexCount = 0;
+    std::uint32_t indexCount = 0; // índices de 32 bits
+    Aabb bounds;                  // em espaço local
 };
 
 // Malhas na GPU, acessadas por nome ("cube", "sphere"...).

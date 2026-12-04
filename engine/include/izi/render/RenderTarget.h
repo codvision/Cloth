@@ -8,9 +8,10 @@ namespace izi {
 
 class RenderDevice;
 
-// Onde uma cena é desenhada: cor + profundidade.
-//  - Offscreen: cria a própria textura de cor (ex.: viewport do editor, que a exibe na interface).
+// Imagem final onde uma cena é desenhada (já com tonemapping, no formato da tela).
+//  - Offscreen: cria a própria textura (ex.: viewport do editor, que a exibe na interface).
 //  - Swapchain: usa a imagem da janela a cada quadro (ex.: o jogo em tela cheia).
+// Profundidade, HDR e bloom são buffers internos do SceneRenderer.
 class RenderTarget {
 public:
     enum class Kind { Offscreen, Swapchain };
@@ -25,18 +26,15 @@ public:
     void useSwapchain(SDL_GPUTexture* texture, glm::uvec2 size); // só Swapchain
 
     SDL_GPUTexture* color() const { return color_; }
-    SDL_GPUTexture* depth() const { return depth_; }
     glm::uvec2 size() const { return size_; }
     float aspect() const;
 
 private:
-    void createDepth();
     void release();
 
     RenderDevice& device_;
     Kind kind_;
     SDL_GPUTexture* color_ = nullptr;
-    SDL_GPUTexture* depth_ = nullptr;
     glm::uvec2 size_{0};
 };
 

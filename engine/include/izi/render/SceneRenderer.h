@@ -1,25 +1,45 @@
 #pragma once
 
+#include "izi/geometry/Aabb.h"
 #include "izi/scene/CameraData.h"
 
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+
 #include <cstdint>
+#include <vector>
 
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUGraphicsPipeline;
+struct SDL_GPURenderPass;
+struct SDL_GPUSampler;
+struct SDL_GPUTexture;
 
 namespace izi {
 
 class RenderDevice;
 class RenderTarget;
 class Scene;
+struct Environment;
+struct GpuMesh;
 
 struct RenderStats {
-    std::uint32_t drawCalls = 0;
+    std::uint32_t drawCalls = 0;       // objetos desenhados na câmera
+    std::uint32_t shadowDrawCalls = 0; // objetos desenhados no mapa de sombra
+    std::uint32_t culled = 0;          // objetos fora da câmera (não desenhados)
 };
 
-// Desenha uma cena num RenderTarget (forward shading, luz do sol + ambiente + névoa).
+// Desenha uma cena num RenderTarget. Etapas de cada quadro:
+//   1. Sombra do sol (mapa de profundidade ajustado à área visível da câmera lateral)
+//   2. Cena em HDR: materiais PBR, ambiente, névoa e céu
+//   3. Bloom (cadeia de reduções e ampliações)
+//   4. Composição: exposição, tonemapping ACES, vinheta, gama
+//   5. FXAA (opcional)
 class SceneRenderer {
 public:
+    static constexpr std::uint32_t kShadowMapSize = 2048;
+
     explicit SceneRenderer(RenderDevice& device);
     ~SceneRenderer();
 
@@ -32,8 +52,62 @@ public:
     const RenderStats& stats() const { return stats_; }
 
 private:
+    struct DrawItem {
+        const GpuMesh* mesh;
+        glm::mat4 model;
+        Aabb worldBounds;
+        glm::vec4 baseColor;
+        glm::vec4 emissive;
+        glm::vec4 params; // x: metálico, y: rugosidade
+        bool castShadows;
+    };
+
+    struct FrameTextures {
+        glm::uvec2 size{0};
+        SDL_GPUTexture* hdr = nullptr;
+        SDL_GPUTexture* depth = nullptr;
+        SDL_GPUTexture* ldr = nullptr; // entrada do FXAA
+        std::vector<SDL_GPUTexture*> bloom;
+        std::vector<glm::uvec2> bloomSizes;
+    };
+
+    void createPipelines();
+    void createShadowResources();
+    void ensureFrameTextures(glm::uvec2 size);
+    void releaseFrameTextures();
+
+    void collectDrawItems(const Scene& scene);
+    glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
+                                         float aspect) const;
+    void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
+    void renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
+                     const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
+                     bool shadowsEnabled);
+    void renderBloom(SDL_GPUCommandBuffer* cmd);
+    void renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target, const Environment& env);
+    void drawFullscreen(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* output,
+                        SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* const* inputs,
+                        std::uint32_t inputCount, const void* uniforms,
+                        std::uint32_t uniformSize, bool clear);
+
     RenderDevice& device_;
+
+    SDL_GPUGraphicsPipeline* shadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* litPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* bloomDownPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* bloomUpPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* compositePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* fxaaPipeline_ = nullptr;
+
+    SDL_GPUSampler* linearSampler_ = nullptr;
+    SDL_GPUSampler* shadowSampler_ = nullptr;
+    SDL_GPUTexture* shadowMap_ = nullptr;
+
+    std::uint32_t hdrFormat_ = 0;
+    std::uint32_t shadowFormat_ = 0;
+    FrameTextures frame_;
+    std::vector<DrawItem> items_;
     RenderStats stats_;
 };
 

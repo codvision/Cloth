@@ -93,10 +93,20 @@ void read(const json& j, LayerComponent& c) {
 void write(json& j, const MeshRendererComponent& c) {
     j["mesh"] = c.mesh;
     j["color"] = vec(c.color);
+    j["metallic"] = number(c.metallic);
+    j["roughness"] = number(c.roughness);
+    j["emissive"] = vec(c.emissive);
+    j["emissiveIntensity"] = number(c.emissiveIntensity);
+    j["castShadows"] = c.castShadows;
 }
 void read(const json& j, MeshRendererComponent& c) {
     read(j, "mesh", c.mesh);
     read(j, "color", c.color);
+    read(j, "metallic", c.metallic);
+    read(j, "roughness", c.roughness);
+    read(j, "emissive", c.emissive);
+    read(j, "emissiveIntensity", c.emissiveIntensity);
+    read(j, "castShadows", c.castShadows);
 }
 
 void write(json& j, const BoxCollider2DComponent& c) {
@@ -181,10 +191,18 @@ json writeEnvironment(const Environment& e) {
         {"skyIntensity", number(e.skyIntensity)},
         {"groundColor", vec(e.groundColor)},
         {"groundIntensity", number(e.groundIntensity)},
+        {"skyZenithColor", vec(e.skyZenithColor)},
         {"fogColor", vec(e.fogColor)},
         {"fogDensity", number(e.fogDensity)},
         {"fogStart", number(e.fogStart)},
+        {"fogSunScatter", number(e.fogSunScatter)},
+        {"shadows", e.shadows},
+        {"shadowDistance", number(e.shadowDistance)},
+        {"shadowSoftness", number(e.shadowSoftness)},
         {"exposure", number(e.exposure)},
+        {"bloomIntensity", number(e.bloomIntensity)},
+        {"vignette", number(e.vignette)},
+        {"antialiasing", e.antialiasing},
     };
 }
 
@@ -197,10 +215,18 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "skyIntensity", e.skyIntensity);
     read(j, "groundColor", e.groundColor);
     read(j, "groundIntensity", e.groundIntensity);
+    read(j, "skyZenithColor", e.skyZenithColor);
     read(j, "fogColor", e.fogColor);
     read(j, "fogDensity", e.fogDensity);
     read(j, "fogStart", e.fogStart);
+    read(j, "fogSunScatter", e.fogSunScatter);
+    read(j, "shadows", e.shadows);
+    read(j, "shadowDistance", e.shadowDistance);
+    read(j, "shadowSoftness", e.shadowSoftness);
     read(j, "exposure", e.exposure);
+    read(j, "bloomIntensity", e.bloomIntensity);
+    read(j, "vignette", e.vignette);
+    read(j, "antialiasing", e.antialiasing);
 }
 
 template <class... T>

@@ -1,6 +1,7 @@
 #include "panels/Panels.h"
 
 #include "Editor.h"
+#include "izi/core/Text.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -21,18 +22,6 @@ ImVec4 layerColor(DepthLayer layer) {
     case DepthLayer::Far:        return {0.50f, 0.58f, 0.75f, 1.0f};
     }
     return theme::kTextMuted;
-}
-
-bool containsIgnoreCase(const std::string& text, const std::string& query) {
-    if (query.empty()) {
-        return true;
-    }
-    auto lower = [](std::string s) {
-        std::transform(s.begin(), s.end(), s.begin(),
-                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        return s;
-    };
-    return lower(text).find(lower(query)) != std::string::npos;
 }
 
 void createMenuItems(Editor& editor) {
@@ -102,7 +91,7 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
             const auto* layerComponent = scene.registry().try_get<LayerComponent>(handle);
             const DepthLayer entityLayer = layerComponent ? layerComponent->layer : DepthLayer::Gameplay;
             if (entityLayer == layer &&
-                containsIgnoreCase(scene.registry().get<NameComponent>(handle).name, filter_)) {
+                text::containsFolded(scene.registry().get<NameComponent>(handle).name, filter_)) {
                 members.push_back(handle);
             }
         }

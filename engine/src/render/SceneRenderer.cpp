@@ -1,5 +1,7 @@
 #include "izi/render/SceneRenderer.h"
 
+#include "izi/core/Log.h"
+#include "izi/geometry/Frustum.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
 #include "izi/scene/Components.h"
@@ -7,10 +9,13 @@
 
 #include <SDL3/SDL.h>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -18,12 +23,11 @@ namespace izi {
 
 namespace {
 
-// Precisam bater com o layout std140 de engine/shaders/lit.*
+// Precisam bater com o layout std140 dos shaders em engine/shaders/.
 struct DrawUniforms {
     glm::mat4 viewProjection;
     glm::mat4 model;
     glm::mat4 normalMatrix;
-    glm::vec4 color;
 };
 
 struct FrameUniforms {
@@ -33,118 +37,308 @@ struct FrameUniforms {
     glm::vec4 groundAmbient;
     glm::vec4 fogColor;
     glm::vec4 cameraPosition;
-    glm::vec4 params; // x: densidade da névoa, y: início da névoa, z: exposição
+    glm::vec4 fogParams;
+    glm::vec4 shadowParams;
+    glm::vec4 skyZenith;
+    glm::vec4 groundRadiance;
+    glm::mat4 lightViewProjection;
 };
 
-// Mesmo tonemap (ACES aproximado) + gama do shader, para o fundo combinar com a névoa.
-float toDisplay(float linear, float exposure) {
-    const float x = linear * exposure;
-    const float mapped =
-        std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
-    return std::pow(mapped, 1.0f / 2.2f);
+struct MaterialUniforms {
+    glm::vec4 baseColor;
+    glm::vec4 emissive;
+    glm::vec4 params;
+};
+
+struct SkyUniforms {
+    glm::mat4 inverseViewProjection;
+    glm::vec4 cameraPosition;
+    glm::vec4 zenithColor;
+    glm::vec4 horizonColor;
+    glm::vec4 sunDirection;
+    glm::vec4 sunColor;
+};
+
+struct PostUniforms {
+    glm::vec4 params;
+    glm::vec4 extra;
+};
+
+constexpr std::uint32_t kMaxBloomLevels = 6;
+
+[[noreturn]] void fail(const std::string& what) {
+    throw std::runtime_error(what + ": " + SDL_GetError());
+}
+
+SDL_GPUTextureFormat format(std::uint32_t value) {
+    return static_cast<SDL_GPUTextureFormat>(value);
+}
+
+SDL_GPUTexture* createTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat textureFormat,
+                              SDL_GPUTextureUsageFlags usage, glm::uvec2 size,
+                              const char* what) {
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = textureFormat;
+    info.usage = usage;
+    info.width = size.x;
+    info.height = size.y;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &info);
+    if (!texture) {
+        fail(std::string("Falha ao criar textura (") + what + ")");
+    }
+    return texture;
+}
+
+void releaseTexture(SDL_GPUDevice* device, SDL_GPUTexture*& texture) {
+    if (texture) {
+        SDL_ReleaseGPUTexture(device, texture);
+        texture = nullptr;
+    }
 }
 
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Criação de recursos
+// ---------------------------------------------------------------------------
+
 SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
-    // Convenção do SDL GPU (SPIR-V): uniforms de vértice no set 1, de fragmento no set 3.
-    SDL_GPUShader* vs = device_.loadShader("lit.vert.spv", SDL_GPU_SHADERSTAGE_VERTEX, 1);
-    SDL_GPUShader* fs = device_.loadShader("lit.frag.spv", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    SDL_GPUDevice* gpu = device_.handle();
 
-    SDL_GPUColorTargetDescription colorTarget{};
-    colorTarget.format = device_.colorFormat();
+    const auto hdrUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    hdrFormat_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    if (!SDL_GPUTextureSupportsFormat(gpu, format(hdrFormat_), SDL_GPU_TEXTURETYPE_2D,
+                                      hdrUsage)) {
+        hdrFormat_ = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+        log::warn("GPU sem RGBA16F renderizável; usando R11G11B10 para HDR");
+    }
 
+    const auto shadowUsage =
+        SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    shadowFormat_ = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    if (!SDL_GPUTextureSupportsFormat(gpu, format(shadowFormat_), SDL_GPU_TEXTURETYPE_2D,
+                                      shadowUsage)) {
+        shadowFormat_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    }
+
+    createShadowResources();
+    createPipelines();
+}
+
+SceneRenderer::~SceneRenderer() {
+    SDL_GPUDevice* gpu = device_.handle();
+    device_.waitIdle();
+    releaseFrameTextures();
+    releaseTexture(gpu, shadowMap_);
+    for (SDL_GPUGraphicsPipeline* pipeline :
+         {shadowPipeline_, litPipeline_, skyPipeline_, bloomDownPipeline_, bloomUpPipeline_,
+          compositePipeline_, fxaaPipeline_}) {
+        if (pipeline) {
+            SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);
+        }
+    }
+    for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_}) {
+        if (sampler) {
+            SDL_ReleaseGPUSampler(gpu, sampler);
+        }
+    }
+}
+
+void SceneRenderer::createShadowResources() {
+    SDL_GPUDevice* gpu = device_.handle();
+    shadowMap_ = createTexture(
+        gpu, format(shadowFormat_),
+        SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        {kShadowMapSize, kShadowMapSize}, "mapa de sombra");
+
+    SDL_GPUSamplerCreateInfo linear{};
+    linear.min_filter = SDL_GPU_FILTER_LINEAR;
+    linear.mag_filter = SDL_GPU_FILTER_LINEAR;
+    linear.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    linear.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linear.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linear.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearSampler_ = SDL_CreateGPUSampler(gpu, &linear);
+
+    SDL_GPUSamplerCreateInfo shadow = linear;
+    shadow.enable_compare = true;
+    shadow.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    shadowSampler_ = SDL_CreateGPUSampler(gpu, &shadow);
+
+    if (!linearSampler_ || !shadowSampler_) {
+        fail("Falha ao criar samplers");
+    }
+}
+
+void SceneRenderer::createPipelines() {
+    SDL_GPUDevice* gpu = device_.handle();
+
+    struct Shaders {
+        SDL_GPUShader* vertex;
+        SDL_GPUShader* fragment;
+    };
+    auto load = [&](const char* vs, std::uint32_t vsUniforms, const char* fs,
+                    std::uint32_t fsUniforms, std::uint32_t fsSamplers) {
+        return Shaders{device_.loadShader(vs, SDL_GPU_SHADERSTAGE_VERTEX, vsUniforms),
+                       device_.loadShader(fs, SDL_GPU_SHADERSTAGE_FRAGMENT, fsUniforms,
+                                          fsSamplers)};
+    };
+    auto build = [&](SDL_GPUGraphicsPipelineCreateInfo& info, Shaders shaders,
+                     const char* name) {
+        info.vertex_shader = shaders.vertex;
+        info.fragment_shader = shaders.fragment;
+        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+        SDL_ReleaseGPUShader(gpu, shaders.vertex);
+        SDL_ReleaseGPUShader(gpu, shaders.fragment);
+        if (!pipeline) {
+            fail(std::string("Falha ao criar o pipeline ") + name);
+        }
+        return pipeline;
+    };
+
+    // Formato de vértice das malhas.
     SDL_GPUVertexBufferDescription vertexBuffer{};
     vertexBuffer.slot = 0;
     vertexBuffer.pitch = sizeof(Vertex);
     vertexBuffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    SDL_GPUVertexAttribute attributes[2]{};
-    attributes[0].location = 0;
-    attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset = offsetof(Vertex, position);
-    attributes[1].location = 1;
-    attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[1].offset = offsetof(Vertex, normal);
+    std::array<SDL_GPUVertexAttribute, 3> attributes{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)};
 
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vs;
-    info.fragment_shader = fs;
-    info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 2;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
-    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.depth_stencil_state.enable_depth_test = true;
-    info.depth_stencil_state.enable_depth_write = true;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-    info.target_info.color_target_descriptions = &colorTarget;
-    info.target_info.num_color_targets = 1;
-    info.target_info.depth_stencil_format = device_.depthFormat();
-    info.target_info.has_depth_stencil_target = true;
-
-    litPipeline_ = SDL_CreateGPUGraphicsPipeline(device_.handle(), &info);
-    SDL_ReleaseGPUShader(device_.handle(), vs);
-    SDL_ReleaseGPUShader(device_.handle(), fs);
-    if (!litPipeline_) {
-        throw std::runtime_error(std::string("Falha ao criar o pipeline: ") + SDL_GetError());
+    // 1. Sombra: só profundidade, sem cull (planos finos também projetam sombra).
+    {
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
+        info.vertex_input_state.num_vertex_buffers = 1;
+        info.vertex_input_state.vertex_attributes = attributes.data();
+        info.vertex_input_state.num_vertex_attributes = 1;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.enable_depth_bias = true;
+        info.rasterizer_state.depth_bias_constant_factor = 1.0f;
+        info.rasterizer_state.depth_bias_slope_factor = 1.75f;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        info.target_info.depth_stencil_format = format(shadowFormat_);
+        info.target_info.has_depth_stencil_target = true;
+        shadowPipeline_ =
+            build(info, load("shadow.vert.spv", 1, "shadow.frag.spv", 0, 0), "de sombra");
     }
+
+    SDL_GPUColorTargetDescription hdrTarget{};
+    hdrTarget.format = format(hdrFormat_);
+
+    // 2. Materiais PBR em HDR.
+    {
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
+        info.vertex_input_state.num_vertex_buffers = 1;
+        info.vertex_input_state.vertex_attributes = attributes.data();
+        info.vertex_input_state.num_vertex_attributes = 3;
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = true;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        info.target_info.color_target_descriptions = &hdrTarget;
+        info.target_info.num_color_targets = 1;
+        info.target_info.depth_stencil_format = device_.depthFormat();
+        info.target_info.has_depth_stencil_target = true;
+        litPipeline_ = build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 1), "PBR");
+    }
+
+    // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
+    {
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.depth_stencil_state.enable_depth_test = true;
+        info.depth_stencil_state.enable_depth_write = false;
+        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+        info.target_info.color_target_descriptions = &hdrTarget;
+        info.target_info.num_color_targets = 1;
+        info.target_info.depth_stencil_format = device_.depthFormat();
+        info.target_info.has_depth_stencil_target = true;
+        skyPipeline_ = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 0), "do céu");
+    }
+
+    // 4. Pós-processamento: triângulos de tela cheia.
+    auto fullscreen = [&](const char* fragment, std::uint32_t samplers,
+                          SDL_GPUTextureFormat targetFormat, bool additive, const char* name) {
+        SDL_GPUColorTargetDescription target{};
+        target.format = targetFormat;
+        if (additive) {
+            target.blend_state.enable_blend = true;
+            target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.target_info.color_target_descriptions = &target;
+        info.target_info.num_color_targets = 1;
+        return build(info, load("fullscreen.vert.spv", 0, fragment, 1, samplers), name);
+    };
+    bloomDownPipeline_ =
+        fullscreen("bloom_down.frag.spv", 1, format(hdrFormat_), false, "de bloom (redução)");
+    bloomUpPipeline_ =
+        fullscreen("bloom_up.frag.spv", 1, format(hdrFormat_), true, "de bloom (ampliação)");
+    compositePipeline_ =
+        fullscreen("composite.frag.spv", 2, device_.colorFormat(), false, "de composição");
+    fxaaPipeline_ = fullscreen("fxaa.frag.spv", 1, device_.colorFormat(), false, "FXAA");
 }
 
-SceneRenderer::~SceneRenderer() {
-    if (litPipeline_) {
-        SDL_ReleaseGPUGraphicsPipeline(device_.handle(), litPipeline_);
+void SceneRenderer::releaseFrameTextures() {
+    SDL_GPUDevice* gpu = device_.handle();
+    releaseTexture(gpu, frame_.hdr);
+    releaseTexture(gpu, frame_.depth);
+    releaseTexture(gpu, frame_.ldr);
+    for (SDL_GPUTexture*& texture : frame_.bloom) {
+        releaseTexture(gpu, texture);
     }
+    frame_ = {};
 }
 
-void SceneRenderer::render(SDL_GPUCommandBuffer* commandBuffer, RenderTarget& target,
-                           const Scene& scene, const CameraData& camera) {
-    stats_ = {};
-    if (!target.color() || !target.depth()) {
+void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
+    if (frame_.hdr && frame_.size == size) {
         return;
     }
+    SDL_GPUDevice* gpu = device_.handle();
+    releaseFrameTextures();
+    frame_.size = size;
 
-    const Environment& env = scene.environment();
-    const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
+    const auto sampled = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    frame_.hdr = createTexture(gpu, format(hdrFormat_), sampled, size, "HDR");
+    frame_.depth = createTexture(gpu, device_.depthFormat(),
+                                 SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, size, "profundidade");
+    frame_.ldr = createTexture(gpu, device_.colorFormat(), sampled, size, "LDR");
 
-    SDL_GPUColorTargetInfo color{};
-    color.texture = target.color();
-    color.clear_color = {toDisplay(env.fogColor.r, env.exposure),
-                         toDisplay(env.fogColor.g, env.exposure),
-                         toDisplay(env.fogColor.b, env.exposure), 1.0f};
-    color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = SDL_GPU_STOREOP_STORE;
+    glm::uvec2 level = size / 2u;
+    while (frame_.bloom.size() < kMaxBloomLevels && level.x >= 8 && level.y >= 8) {
+        frame_.bloom.push_back(createTexture(gpu, format(hdrFormat_), sampled, level, "bloom"));
+        frame_.bloomSizes.push_back(level);
+        level /= 2u;
+    }
+}
 
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = target.depth();
-    depth.clear_depth = 1.0f;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.cycle = true;
+// ---------------------------------------------------------------------------
+// Quadro
+// ---------------------------------------------------------------------------
 
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commandBuffer, &color, 1, &depth);
-    SDL_BindGPUGraphicsPipeline(pass, litPipeline_);
-
-    const FrameUniforms frame{
-        glm::vec4(env.sunDirection(), 0.0f),
-        glm::vec4(env.sunColor * env.sunIntensity, 0.0f),
-        glm::vec4(env.skyColor * env.skyIntensity, 0.0f),
-        glm::vec4(env.groundColor * env.groundIntensity, 0.0f),
-        glm::vec4(env.fogColor, 0.0f),
-        glm::vec4(camera.position, 1.0f),
-        glm::vec4(env.fogDensity, env.fogStart, env.exposure, 0.0f),
-    };
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0, &frame, sizeof(frame));
-
+void SceneRenderer::collectDrawItems(const Scene& scene) {
+    items_.clear();
     const MeshLibrary& meshes = device_.meshes();
     const GpuMesh* fallback = meshes.find("cube");
-    const auto& registry = scene.registry();
-    for (auto [e, renderer] : registry.view<const MeshRendererComponent>().each()) {
+    for (auto [e, renderer] : scene.registry().view<const MeshRendererComponent>().each()) {
         const GpuMesh* mesh = meshes.find(renderer.mesh);
         if (!mesh) {
             mesh = fallback;
@@ -152,21 +346,283 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* commandBuffer, RenderTarget& ta
         if (!mesh || renderer.color.a <= 0.0f) {
             continue;
         }
-
         const glm::mat4 model = scene.worldMatrix(e);
-        const DrawUniforms uniforms{viewProjection, model, glm::inverseTranspose(model),
-                                    renderer.color};
-        SDL_PushGPUVertexUniformData(commandBuffer, 0, &uniforms, sizeof(uniforms));
+        items_.push_back(DrawItem{
+            mesh,
+            model,
+            mesh->bounds.transformed(model),
+            renderer.color,
+            glm::vec4(renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f), 0.0f),
+            glm::vec4(renderer.metallic, renderer.roughness, 0.0f, 0.0f),
+            renderer.castShadows,
+        });
+    }
+}
 
-        const SDL_GPUBufferBinding vertexBinding{mesh->vertexBuffer, 0};
-        const SDL_GPUBufferBinding indexBinding{mesh->indexBuffer, 0};
+glm::mat4 SceneRenderer::computeLightViewProjection(const Environment& env,
+                                                    const CameraData& camera,
+                                                    float aspect) const {
+    // Fatia do frustum da câmera que recebe sombra, envolvida por uma esfera: o tamanho
+    // do mapa não muda quando a câmera se move, e a sombra não "treme".
+    const float shadowFar = std::clamp(env.shadowDistance, camera.nearZ + 1.0f, camera.farZ);
+    const glm::mat4 slice =
+        glm::perspective(camera.fovYRadians, aspect, camera.nearZ, shadowFar) * camera.view;
+    const glm::mat4 inverseSlice = glm::inverse(slice);
+
+    std::array<glm::vec3, 8> corners{};
+    glm::vec3 center{0.0f};
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec4 ndc{(i & 1) ? 1.0f : -1.0f, (i & 2) ? 1.0f : -1.0f, (i & 4) ? 1.0f : 0.0f,
+                            1.0f};
+        const glm::vec4 world = inverseSlice * ndc;
+        corners[static_cast<std::size_t>(i)] = glm::vec3(world) / world.w;
+        center += corners[static_cast<std::size_t>(i)];
+    }
+    center /= 8.0f;
+    float radius = 0.0f;
+    for (const glm::vec3& corner : corners) {
+        radius = std::max(radius, glm::length(corner - center));
+    }
+    radius = std::ceil(radius * 4.0f) / 4.0f;
+
+    const glm::vec3 dir = glm::normalize(env.sunDirection());
+    const glm::vec3 up = std::abs(dir.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    const glm::mat4 lightView = glm::lookAt(center - dir * radius, center, up);
+
+    // Profundidade: tudo que projeta sombra dentro da área, mesmo atrás do "olho" da luz.
+    float nearZ = 0.0f;
+    float farZ = radius * 2.0f;
+    for (const DrawItem& item : items_) {
+        if (!item.castShadows) {
+            continue;
+        }
+        const Aabb box = item.worldBounds.transformed(lightView);
+        if (box.max.x < -radius || box.min.x > radius || box.max.y < -radius ||
+            box.min.y > radius) {
+            continue;
+        }
+        nearZ = std::min(nearZ, -box.max.z);
+        farZ = std::max(farZ, -box.min.z);
+    }
+
+    glm::mat4 projection = glm::ortho(-radius, radius, -radius, radius, nearZ - 1.0f, farZ + 1.0f);
+
+    // Alinha a origem à grade de texels.
+    const glm::mat4 lightViewProjection = projection * lightView;
+    const float half = static_cast<float>(kShadowMapSize) * 0.5f;
+    const glm::vec4 origin = lightViewProjection * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f) * half;
+    const glm::vec2 offset = (glm::round(glm::vec2(origin)) - glm::vec2(origin)) / half;
+    projection[3][0] += offset.x;
+    projection[3][1] += offset.y;
+    return projection * lightView;
+}
+
+void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, const Scene& scene,
+                           const CameraData& camera) {
+    stats_ = {};
+    if (!target.color() || target.size().x == 0 || target.size().y == 0) {
+        return;
+    }
+    ensureFrameTextures(target.size());
+
+    const Environment& env = scene.environment();
+    const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
+
+    collectDrawItems(scene);
+
+    const bool shadows = env.shadows && env.sunIntensity > 0.0f;
+    glm::mat4 lightViewProjection{1.0f};
+    if (shadows) {
+        lightViewProjection = computeLightViewProjection(env, camera, target.aspect());
+        renderShadows(cmd, lightViewProjection);
+    }
+    renderScene(cmd, env, camera, viewProjection, lightViewProjection, shadows);
+    renderBloom(cmd);
+    renderComposite(cmd, target, env);
+}
+
+void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
+                                  const glm::mat4& lightViewProjection) {
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = shadowMap_;
+    depth.clear_depth = 1.0f;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_STORE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.cycle = true;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &depth);
+    SDL_BindGPUGraphicsPipeline(pass, shadowPipeline_);
+
+    const Frustum frustum = Frustum::fromMatrix(lightViewProjection);
+    for (const DrawItem& item : items_) {
+        if (!item.castShadows || !frustum.intersects(item.worldBounds)) {
+            continue;
+        }
+        const glm::mat4 mvp = lightViewProjection * item.model;
+        SDL_PushGPUVertexUniformData(cmd, 0, &mvp, sizeof(mvp));
+        const SDL_GPUBufferBinding vertexBinding{item.mesh->vertexBuffer, 0};
+        const SDL_GPUBufferBinding indexBinding{item.mesh->indexBuffer, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
-        SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, mesh->indexCount, 1, 0, 0, 0);
+        SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_DrawGPUIndexedPrimitives(pass, item.mesh->indexCount, 1, 0, 0, 0);
+        ++stats_.shadowDrawCalls;
+    }
+    SDL_EndGPURenderPass(pass);
+}
+
+void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env,
+                                const CameraData& camera, const glm::mat4& viewProjection,
+                                const glm::mat4& lightViewProjection, bool shadowsEnabled) {
+    SDL_GPUColorTargetInfo color{};
+    color.texture = frame_.hdr;
+    color.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    color.cycle = true;
+
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = frame_.depth;
+    depth.clear_depth = 1.0f;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.cycle = true;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+
+    const glm::vec3 sunColor = env.sunColor * std::max(env.sunIntensity, 0.0f);
+    const float radius = std::max(env.shadowDistance, 1.0f);
+    const float texelWorld = 2.0f * radius / static_cast<float>(kShadowMapSize);
+    // Chão genérico (albedo ~0.25) iluminado pelo sol e pelo céu: o que metais refletem embaixo.
+    const float sunHeight = std::max(-env.sunDirection().y, 0.0f);
+    const glm::vec3 groundRadiance =
+        env.groundColor * 0.25f * (sunColor * sunHeight + env.skyColor * env.skyIntensity);
+    const FrameUniforms frame{
+        glm::vec4(env.sunDirection(), 0.0f),
+        glm::vec4(sunColor, 0.0f),
+        glm::vec4(env.skyColor * env.skyIntensity, 0.0f),
+        glm::vec4(env.groundColor * env.groundIntensity, 0.0f),
+        glm::vec4(env.fogColor, env.fogSunScatter),
+        glm::vec4(camera.position, 1.0f),
+        glm::vec4(env.fogDensity, env.fogStart, 0.0f, 0.0f),
+        glm::vec4(shadowsEnabled ? 1.0f : 0.0f, 1.0f / static_cast<float>(kShadowMapSize),
+                  texelWorld * 1.5f, std::max(env.shadowSoftness, 0.0f)),
+        glm::vec4(env.skyZenithColor, 0.0f),
+        glm::vec4(groundRadiance, 0.0f),
+        lightViewProjection,
+    };
+
+    SDL_BindGPUGraphicsPipeline(pass, litPipeline_);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
+    const SDL_GPUTextureSamplerBinding shadowBinding{shadowMap_, shadowSampler_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &shadowBinding, 1);
+
+    const Frustum frustum = Frustum::fromMatrix(viewProjection);
+    for (const DrawItem& item : items_) {
+        if (!frustum.intersects(item.worldBounds)) {
+            ++stats_.culled;
+            continue;
+        }
+        const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model)};
+        const MaterialUniforms material{item.baseColor, item.emissive, item.params};
+        SDL_PushGPUVertexUniformData(cmd, 0, &draw, sizeof(draw));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &material, sizeof(material));
+
+        const SDL_GPUBufferBinding vertexBinding{item.mesh->vertexBuffer, 0};
+        const SDL_GPUBufferBinding indexBinding{item.mesh->indexBuffer, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
+        SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_DrawGPUIndexedPrimitives(pass, item.mesh->indexCount, 1, 0, 0, 0);
         ++stats_.drawCalls;
     }
 
+    // Céu por último: só aparece onde a profundidade ficou no plano distante.
+    const SkyUniforms sky{
+        glm::inverse(viewProjection),
+        glm::vec4(camera.position, 1.0f),
+        glm::vec4(env.skyZenithColor, 0.0f),
+        glm::vec4(env.fogColor, env.fogSunScatter),
+        glm::vec4(env.sunDirection(), 0.0f),
+        glm::vec4(sunColor, 0.0f),
+    };
+    SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
     SDL_EndGPURenderPass(pass);
+}
+
+void SceneRenderer::drawFullscreen(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* output,
+                                   SDL_GPUGraphicsPipeline* pipeline,
+                                   SDL_GPUTexture* const* inputs, std::uint32_t inputCount,
+                                   const void* uniforms, std::uint32_t uniformSize, bool clear) {
+    SDL_GPUColorTargetInfo color{};
+    color.texture = output;
+    color.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
+    color.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    std::array<SDL_GPUTextureSamplerBinding, 4> bindings{};
+    for (std::uint32_t i = 0; i < inputCount; ++i) {
+        bindings[i] = {inputs[i], linearSampler_};
+    }
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), inputCount);
+    SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, uniformSize);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+}
+
+void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {
+    if (frame_.bloom.empty()) {
+        return;
+    }
+    // Reduções: HDR -> nível 0 -> nível 1 -> ...
+    glm::uvec2 sourceSize = frame_.size;
+    SDL_GPUTexture* source = frame_.hdr;
+    for (std::size_t i = 0; i < frame_.bloom.size(); ++i) {
+        const PostUniforms uniforms{
+            glm::vec4(1.0f / glm::vec2(sourceSize), i == 0 ? 1.0f : 0.0f, 0.0f), glm::vec4(0.0f)};
+        drawFullscreen(cmd, frame_.bloom[i], bloomDownPipeline_, &source, 1, &uniforms,
+                       sizeof(uniforms), true);
+        source = frame_.bloom[i];
+        sourceSize = frame_.bloomSizes[i];
+    }
+    // Ampliações: soma cada nível no nível maior seguinte.
+    for (std::size_t i = frame_.bloom.size() - 1; i > 0; --i) {
+        const PostUniforms uniforms{glm::vec4(1.0f / glm::vec2(frame_.bloomSizes[i]), 1.0f, 0.0f),
+                                    glm::vec4(0.0f)};
+        drawFullscreen(cmd, frame_.bloom[i - 1], bloomUpPipeline_, &frame_.bloom[i], 1, &uniforms,
+                       sizeof(uniforms), false);
+    }
+}
+
+void SceneRenderer::renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target,
+                                    const Environment& env) {
+    const bool fxaa = env.antialiasing;
+    SDL_GPUTexture* output = fxaa ? frame_.ldr : target.color();
+
+    const float bloomLevels = static_cast<float>(std::max<std::size_t>(frame_.bloom.size(), 1));
+    const PostUniforms composite{
+        glm::vec4(std::max(env.exposure, 0.0f),
+                  frame_.bloom.empty() ? 0.0f : std::clamp(env.bloomIntensity, 0.0f, 1.0f),
+                  std::clamp(env.vignette, 0.0f, 1.0f), target.aspect()),
+        glm::vec4(1.0f / bloomLevels, 0.0f, 0.0f, 0.0f),
+    };
+    SDL_GPUTexture* inputs[2] = {frame_.hdr, frame_.bloom.empty() ? frame_.hdr : frame_.bloom[0]};
+    drawFullscreen(cmd, output, compositePipeline_, inputs, 2, &composite, sizeof(composite),
+                   true);
+
+    if (fxaa) {
+        const PostUniforms uniforms{glm::vec4(1.0f / glm::vec2(frame_.size), 0.0f, 0.0f),
+                                    glm::vec4(0.0f)};
+        drawFullscreen(cmd, target.color(), fxaaPipeline_, &frame_.ldr, 1, &uniforms,
+                       sizeof(uniforms), true);
+    }
 }
 
 } // namespace izi

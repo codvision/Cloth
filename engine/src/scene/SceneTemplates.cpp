@@ -20,7 +20,10 @@ Entity addBox(Scene& scene, std::string name, glm::vec3 center, glm::vec3 size, 
     transform.position = center;
     transform.scale = size;
     entity.add<LayerComponent>(LayerComponent{layer});
-    entity.add<MeshRendererComponent>(MeshRendererComponent{"cube", color});
+    MeshRendererComponent renderer;
+    renderer.color = color;
+    renderer.roughness = layer == DepthLayer::Gameplay ? 0.8f : 0.9f;
+    entity.add<MeshRendererComponent>(renderer);
     if (collider) {
         entity.add<BoxCollider2DComponent>();
     }
@@ -82,13 +85,14 @@ void buildDemoScene(Scene& scene) {
     addBox(scene, "Terreno distante", {0.0f, -3.5f, -32.0f}, {260.0f, 1.0f, 60.0f}, kGround,
            DepthLayer::Background, false);
     for (int i = 0; i < 30; ++i) {
-        const float depth = -10.0f - 9.0f * static_cast<float>(i % 4) - 6.0f * hash01(i);
-        const float height = 6.0f + 18.0f * hash01(i + 100);
+        const float depth = -12.0f - 10.0f * static_cast<float>(i % 4) - 6.0f * hash01(i);
+        const float height = 5.0f + 13.0f * hash01(i + 100);
         const float width = 3.0f + 4.0f * hash01(i + 200);
         const float x = -60.0f + 6.5f * static_cast<float>(i) + 3.0f * hash01(i + 300);
-        const float shade = 0.35f + 0.15f * hash01(i + 400);
+        const float shade = 0.2f + 0.16f * hash01(i + 400);
+        const float warm = hash01(i + 700) * 0.06f;
         addBox(scene, std::format("Prédio {:02}", i + 1), {x, height * 0.5f - 3.0f, depth},
-               {width, height, width}, {shade, shade * 1.02f, shade * 1.08f, 1.0f},
+               {width, height, width}, {shade + warm, shade + warm * 0.5f, shade * 1.06f, 1.0f},
                DepthLayer::Background, false);
     }
 
@@ -101,11 +105,41 @@ void buildDemoScene(Scene& scene) {
                {0.4f, 0.42f, 0.46f, 1.0f}, DepthLayer::Far, false);
     }
 
+    // Detalhes atrás do plano de jogo: mostram os materiais (metal, brilho).
+    Entity sphere = addBox(scene, "Esfera metálica", {2.0f, 0.75f, -1.3f}, {1.5f, 1.5f, 1.5f},
+                           {1.0f, 0.76f, 0.33f, 1.0f}, DepthLayer::Background, false);
+    auto& sphereMaterial = sphere.get<MeshRendererComponent>();
+    sphereMaterial.mesh = "sphere";
+    sphereMaterial.metallic = 1.0f;
+    sphereMaterial.roughness = 0.25f;
+
+    int lamp = 1;
+    for (float x : {-18.0f, 6.0f, 21.0f}) {
+        Entity post = addBox(scene, std::format("Poste {}", lamp), {x, 1.6f, -1.6f},
+                             {0.15f, 3.2f, 0.15f}, {0.08f, 0.08f, 0.09f, 1.0f},
+                             DepthLayer::Background, false);
+        auto& postMaterial = post.get<MeshRendererComponent>();
+        postMaterial.mesh = "cylinder";
+        postMaterial.metallic = 0.8f;
+        postMaterial.roughness = 0.4f;
+
+        Entity light = addBox(scene, std::format("Lâmpada {}", lamp++), {x, 3.35f, -1.6f},
+                              {0.45f, 0.45f, 0.45f}, {1.0f, 0.85f, 0.6f, 1.0f},
+                              DepthLayer::Background, false);
+        auto& lightMaterial = light.get<MeshRendererComponent>();
+        lightMaterial.mesh = "sphere";
+        lightMaterial.emissive = {1.0f, 0.72f, 0.4f};
+        lightMaterial.emissiveIntensity = 8.0f;
+        lightMaterial.castShadows = false;
+    }
+
     // Primeiro plano
     int column = 1;
     for (float x : {-9.0f, 7.0f, 23.0f, 39.0f}) {
-        addBox(scene, std::format("Coluna {}", column++), {x, 4.0f, 5.0f}, {0.9f, 12.0f, 0.9f},
-               {0.05f, 0.05f, 0.06f, 1.0f}, DepthLayer::Foreground, false);
+        Entity c = addBox(scene, std::format("Coluna {}", column++), {x, 4.0f, 5.0f},
+                          {0.9f, 12.0f, 0.9f}, {0.05f, 0.05f, 0.06f, 1.0f},
+                          DepthLayer::Foreground, false);
+        c.get<MeshRendererComponent>().mesh = "cylinder";
     }
 
     addPlayerAndCamera(scene, {-14.0f, 2.0f, 0.0f});

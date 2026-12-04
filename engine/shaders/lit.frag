@@ -1,39 +1,143 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// Iluminação física (PBR metallic/roughness, GGX + Smith + Schlick), sol com sombra,
+// ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vNormal;
-layout(location = 2) in vec4 vColor;
+layout(location = 2) in vec2 vUv;
 
 layout(location = 0) out vec4 outColor;
 
-// SDL GPU (SPIR-V): uniform buffers do fragment shader ficam no set 3.
+layout(set = 2, binding = 0) uniform sampler2DShadow shadowMap;
+
 layout(std140, set = 3, binding = 0) uniform FrameUniforms {
-    vec4 sunDirection;
-    vec4 sunColor;
+    vec4 sunDirection;   // xyz: direção em que a luz viaja
+    vec4 sunColor;       // rgb * intensidade
     vec4 skyAmbient;
     vec4 groundAmbient;
-    vec4 fogColor;
+    vec4 fogColor;       // rgb: horizonte, w: brilho da névoa na direção do sol
     vec4 cameraPosition;
-    vec4 params; // x: densidade da névoa, y: início da névoa, z: exposição
+    vec4 fogParams;      // x: densidade, y: início
+    vec4 shadowParams;   // x: ligada, y: 1/resolução, z: bias na normal (m), w: suavidade
+    vec4 skyZenith;      // rgb: cor do céu no alto (o que superfícies lisas refletem)
+    vec4 groundRadiance; // rgb: brilho aproximado do chão iluminado (reflexos para baixo)
+    mat4 lightViewProj;
 } f;
 
-vec3 tonemapACES(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
+    vec4 baseColor;
+    vec4 emissive;       // rgb * intensidade
+    vec4 params;         // x: metálico, y: rugosidade
+} m;
+
+float distributionGGX(float NdotH, float a) {
+    float a2 = a * a;
+    float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+float visibilitySmith(float NdotV, float NdotL, float a) {
+    float k = a * 0.5;
+    float gv = NdotV / (NdotV * (1.0 - k) + k);
+    float gl = NdotL / (NdotL * (1.0 - k) + k);
+    return gv * gl / max(4.0 * NdotV * NdotL, 1e-4);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 f0) {
+    return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
+}
+
+// Aproximação analítica da BRDF integrada (Karis, "Physically Based Shading on Mobile").
+vec3 environmentBRDF(vec3 f0, float roughness, float NdotV) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+vec3 hemisphere(vec3 dir) {
+    return mix(f.groundAmbient.rgb, f.skyAmbient.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+}
+
+// O que uma superfície lisa reflete numa direção: o céu (horizonte -> zênite) ou o chão.
+vec3 environmentRadiance(vec3 dir) {
+    vec3 horizon = f.fogColor.rgb;
+    if (dir.y >= 0.0) {
+        return mix(horizon, f.skyZenith.rgb, pow(dir.y, 0.55));
+    }
+    return mix(horizon, f.groundRadiance.rgb, min(-dir.y * 3.0, 1.0));
+}
+
+float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
+    if (f.shadowParams.x < 0.5) {
+        return 1.0;
+    }
+    // Desloca o ponto na direção da normal: evita "acne" sem descolar a sombra do objeto.
+    float bias = f.shadowParams.z * (1.0 + 2.0 * (1.0 - NdotL));
+    vec4 clip = f.lightViewProj * vec4(worldPos + n * bias, 1.0);
+    vec3 p = clip.xyz / clip.w;
+    vec2 uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || p.z > 1.0) {
+        return 1.0;
+    }
+    // PCF 4x4 com filtragem bilinear do hardware.
+    float texel = f.shadowParams.y * f.shadowParams.w;
+    float sum = 0.0;
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            vec2 offset = (vec2(x, y) - 1.5) * texel;
+            sum += texture(shadowMap, vec3(uv + offset, p.z));
+        }
+    }
+    return sum / 16.0;
 }
 
 void main() {
     vec3 n = normalize(vNormal);
-    vec3 toLight = normalize(-f.sunDirection.xyz);
+    if (!gl_FrontFacing) {
+        n = -n;
+    }
+    vec3 toCamera = f.cameraPosition.xyz - vWorldPos;
+    float dist = length(toCamera);
+    vec3 v = toCamera / max(dist, 1e-4);
+    vec3 l = normalize(-f.sunDirection.xyz);
+    vec3 h = normalize(v + l);
 
-    float diffuse = max(dot(n, toLight), 0.0);
-    vec3 ambient = mix(f.groundAmbient.rgb, f.skyAmbient.rgb, n.y * 0.5 + 0.5);
-    vec3 color = vColor.rgb * (ambient + f.sunColor.rgb * diffuse);
+    vec3 albedo = m.baseColor.rgb;
+    float metallic = clamp(m.params.x, 0.0, 1.0);
+    float roughness = clamp(m.params.y, 0.04, 1.0);
+    float a = roughness * roughness;
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
 
-    // Perspectiva atmosférica: quanto mais fundo na cena, mais a cor some na névoa.
-    float dist = length(vWorldPos - f.cameraPosition.xyz);
-    float fog = 1.0 - exp(-f.params.x * max(dist - f.params.y, 0.0));
-    color = mix(color, f.fogColor.rgb, clamp(fog, 0.0, 1.0));
+    float NdotL = max(dot(n, l), 0.0);
+    float NdotV = max(dot(n, v), 1e-4);
+    float NdotH = max(dot(n, h), 0.0);
+    float VdotH = max(dot(v, h), 0.0);
 
-    color = tonemapACES(color * f.params.z);
-    outColor = vec4(pow(color, vec3(1.0 / 2.2)), 1.0);
+    // Sol. As intensidades da engine já incluem o fator PI (intensidade 1 = Lambert puro).
+    vec3 F = fresnelSchlick(VdotH, f0);
+    vec3 kd = (1.0 - F) * (1.0 - metallic);
+    vec3 specular = F * distributionGGX(NdotH, a) * visibilitySmith(NdotV, NdotL, a) * PI;
+    float shadow = NdotL > 0.0 ? sunShadow(vWorldPos, n, NdotL) : 0.0;
+    vec3 color = (kd * albedo + specular) * f.sunColor.rgb * NdotL * shadow;
+
+    // Ambiente: céu/chão na normal (difuso) e na reflexão (especular).
+    vec3 r = reflect(-v, n);
+    vec3 ambientSpecular = mix(environmentRadiance(r), hemisphere(r), roughness);
+    vec3 envBRDF = environmentBRDF(f0, roughness, NdotV);
+    color += hemisphere(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF;
+
+    color += m.emissive.rgb;
+
+    // Perspectiva atmosférica: quanto mais longe, mais a cor some na névoa.
+    float fog = 1.0 - exp(-f.fogParams.x * max(dist - f.fogParams.y, 0.0));
+    vec3 fogColor = atmosphereColor(-v, f.fogColor.rgb, l, f.sunColor.rgb, f.fogColor.w);
+    color = mix(color, fogColor, clamp(fog, 0.0, 1.0));
+
+    outColor = vec4(color, 1.0);
 }

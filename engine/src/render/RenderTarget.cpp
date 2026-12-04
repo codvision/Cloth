@@ -24,27 +24,7 @@ void RenderTarget::release() {
     if (kind_ == Kind::Offscreen && color_) {
         SDL_ReleaseGPUTexture(device_.handle(), color_);
     }
-    if (depth_) {
-        SDL_ReleaseGPUTexture(device_.handle(), depth_);
-    }
     color_ = nullptr;
-    depth_ = nullptr;
-}
-
-void RenderTarget::createDepth() {
-    SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = device_.depthFormat();
-    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    info.width = size_.x;
-    info.height = size_.y;
-    info.layer_count_or_depth = 1;
-    info.num_levels = 1;
-    depth_ = SDL_CreateGPUTexture(device_.handle(), &info);
-    if (!depth_) {
-        throw std::runtime_error(std::string("Falha ao criar textura de profundidade: ") +
-                                 SDL_GetError());
-    }
 }
 
 void RenderTarget::resize(glm::uvec2 size) {
@@ -68,20 +48,12 @@ void RenderTarget::resize(glm::uvec2 size) {
     if (!color_) {
         throw std::runtime_error(std::string("Falha ao criar textura de cor: ") + SDL_GetError());
     }
-    createDepth();
 }
 
 void RenderTarget::useSwapchain(SDL_GPUTexture* texture, glm::uvec2 size) {
     IZI_ASSERT(kind_ == Kind::Swapchain, "useSwapchain() é só para alvos de swapchain");
     color_ = texture;
-    if (!depth_ || size != size_) {
-        if (depth_) {
-            SDL_ReleaseGPUTexture(device_.handle(), depth_);
-            depth_ = nullptr;
-        }
-        size_ = glm::max(size, glm::uvec2(1));
-        createDepth();
-    }
+    size_ = glm::max(size, glm::uvec2(1));
 }
 
 } // namespace izi

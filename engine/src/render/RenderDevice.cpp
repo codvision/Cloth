@@ -42,6 +42,8 @@ RenderDevice::RenderDevice(Window& window, bool vsync) : window_(window) {
     meshes_ = std::make_unique<MeshLibrary>(device_);
     meshes_->add("cube", primitives::cube());
     meshes_->add("sphere", primitives::sphere());
+    meshes_->add("plane", primitives::plane());
+    meshes_->add("cylinder", primitives::cylinder());
 
     log::info("GPU pronta: backend {}", backendName());
 }

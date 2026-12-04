@@ -10,11 +10,14 @@ endif()
 
 # izi_compile_shaders(<target> <arquivos .vert/.frag>...)
 # Gera <bin>/shaders/<nome>.spv e faz o target depender deles.
+# Arquivos .glsl da mesma pasta podem ser incluídos (#include) e também são dependências.
 function(izi_compile_shaders target)
     set(out_dir ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders)
     set(outputs)
     foreach(src ${ARGN})
         get_filename_component(name ${src} NAME)
+        get_filename_component(dir ${src} DIRECTORY)
+        file(GLOB includes CONFIGURE_DEPENDS ${dir}/*.glsl)
         set(out ${out_dir}/${name}.spv)
         if(IZI_GLSLC)
             set(cmd ${IZI_GLSLC} ${src} -o ${out})
@@ -25,7 +28,7 @@ function(izi_compile_shaders target)
             OUTPUT ${out}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
             COMMAND ${cmd}
-            DEPENDS ${src}
+            DEPENDS ${src} ${includes}
             COMMENT "Shader ${name}"
             VERBATIM)
         list(APPEND outputs ${out})

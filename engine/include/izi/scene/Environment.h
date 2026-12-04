@@ -9,21 +9,30 @@ namespace izi {
 
 // Iluminação e atmosfera de uma cena. Cores em espaço linear.
 struct Environment {
-    float sunAzimuthDegrees = 48.0f;   // 0 = luz vindo da câmera (+Z), 90 = vindo da direita (+X)
-    float sunElevationDegrees = 53.0f; // altura do sol acima do horizonte
+    float sunAzimuthDegrees = 40.0f;   // 0 = luz vindo da câmera (+Z), 90 = vindo da direita (+X)
+    float sunElevationDegrees = 38.0f; // altura do sol acima do horizonte
     glm::vec3 sunColor{1.0f, 0.9f, 0.76f};
-    float sunIntensity = 2.1f;
+    float sunIntensity = 2.6f;
 
-    glm::vec3 skyColor{0.67f, 0.79f, 1.0f}; // luz ambiente vinda de cima
-    float skyIntensity = 0.24f;
+    glm::vec3 skyColor{0.62f, 0.76f, 1.0f}; // luz ambiente vinda de cima
+    float skyIntensity = 0.3f;
     glm::vec3 groundColor{1.0f, 0.9f, 0.8f}; // luz refletida pelo chão
     float groundIntensity = 0.05f;
 
-    glm::vec3 fogColor{0.30f, 0.34f, 0.40f};
-    float fogDensity = 0.03f; // névoa por distância: separa visualmente as camadas
-    float fogStart = 10.0f;   // distância da câmera onde a névoa começa
+    glm::vec3 skyZenithColor{0.22f, 0.38f, 0.70f}; // cor do céu visível, no alto
+    glm::vec3 fogColor{0.34f, 0.40f, 0.50f};       // névoa e horizonte do céu
+    float fogDensity = 0.02f;   // névoa por distância: separa visualmente as camadas
+    float fogStart = 14.0f;     // distância da câmera onde a névoa começa
+    float fogSunScatter = 0.6f; // brilho da névoa na direção do sol
 
-    float exposure = 1.0f;
+    bool shadows = true;
+    float shadowDistance = 40.0f; // até onde, a partir da câmera, há sombras
+    float shadowSoftness = 1.0f;  // raio do filtro de sombra, em texels
+
+    float exposure = 0.8f;
+    float bloomIntensity = 0.04f;
+    float vignette = 0.25f;
+    bool antialiasing = true; // FXAA
 
     // Direção em que a luz do sol viaja (normalizada).
     glm::vec3 sunDirection() const {
