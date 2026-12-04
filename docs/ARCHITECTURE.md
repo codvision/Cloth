@@ -25,7 +25,8 @@ A IziEngine é construída em cima delas:
           └───────────────┬──────────────────┘             │
                           ▼                                ▼
           ┌──────────── izi::core ───────────────────────────┐
-          │  core/  world/  geometry/  scene/  scene/systems │  GLM, EnTT, JSON
+          │  core/ world/ geometry/ asset/ scene/ systems/   │  GLM, EnTT, JSON,
+          │                                                  │  cgltf, stb_image
           └──────────────────────────────────────────────────┘
 ```
 
@@ -35,14 +36,15 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 
 | Pasta | Responsabilidade |
 |---|---|
-| `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT` |
+| `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT`, `Text` (busca sem acentos) |
 | `world/` | Convenções do mundo lateral: `DepthLayer`, `GameplayPlane` |
-| `geometry/` | Dados de malha na CPU (`MeshData`) e primitivas |
+| `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
+| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas), `Project` (raiz e caminhos relativos) |
 | `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera |
 | `app/` | `Application`, `Layer`, `Input` |
 | `platform/` | `Window` (SDL3) |
-| `render/` | `RenderDevice`, `RenderTarget`, `MeshLibrary`, `SceneRenderer` |
+| `render/` | `RenderDevice`, `RenderTarget`, `ModelLibrary` (modelos na GPU), `AssetManager`, `SceneRenderer` |
 
 O editor também é dividido em partes com papéis separados:
 
@@ -51,7 +53,7 @@ O editor também é dividido em partes com papéis separados:
 | `Editor` | Estado e comandos (seleção, criar, excluir, salvar, jogar). Não desenha nada. |
 | `UndoStack` | Histórico de desfazer/refazer |
 | `EditorLayer` | Menus, barra de ferramentas, atalhos, docking, modais |
-| `panels/*` | Um arquivo por painel: Cena, Hierarquia, Inspetor, Ambiente, Console |
+| `panels/*` | Um arquivo por painel: Cena, Hierarquia, Inspetor, Ambiente, Console, Assets |
 | `Widgets` | Controles reutilizáveis (propriedades, vetores com cor por eixo, ícones) |
 | `Theme` | Paleta e estilo. Para mudar o visual do editor inteiro, mexa só aqui. |
 
@@ -96,7 +98,8 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `IdComponent`, `NameComponent` | sim | Identidade estável (UUID de 64 bits) e nome |
 | `TransformComponent` | sim | Posição, rotação (graus), escala |
 | `LayerComponent` | sim | Camada de profundidade |
-| `MeshRendererComponent` | sim | Malha (`cube`, `sphere`) e cor |
+| `ParentComponent` | sim (campo `parent` da entidade) | UUID do pai. Sem ele, a entidade é raiz |
+| `MeshRendererComponent` | sim | Malha (primitiva `cube`/`sphere`/`plane`/`cylinder` ou caminho de modelo do projeto) e material: cor, metálico, rugosidade, emissão, projeta sombra |
 | `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY |
 | `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
@@ -104,6 +107,19 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
+
+### Hierarquia
+
+- O `TransformComponent` de uma entidade com pai é **local ao pai**. `Scene::worldMatrix`
+  sobe a cadeia de pais, com um limite de 256 níveis que serve de proteção contra ciclos.
+- `Scene::setParent(filho, pai)` mantém a posição no mundo por padrão: recalcula o
+  transform local. Ele recusa ciclos e personagens com pai, porque a física do personagem
+  trabalha no espaço do mundo.
+- Na ordem da cena, os filhos vêm logo depois do pai. Assim o arquivo e a hierarquia ficam
+  estáveis.
+- Excluir ou duplicar uma entidade leva junto a subárvore inteira. Na cópia, as
+  referências internas (pai, alvo da câmera) apontam para as entidades novas.
+- Colisores com pai usam a caixa no espaço do mundo.
 
 ### Adicionar um componente novo
 
@@ -147,6 +163,35 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
 - O salvamento grava em `.tmp` e depois renomeia, então uma queda no meio não corrompe o
   arquivo.
 
+## Prefabs (`.izprefab`) e área de transferência
+
+Um prefab é um pedaço de cena: as entidades escolhidas e todos os filhos delas, no mesmo
+JSON da cena, com `"format": "izi-prefab"`.
+
+- `SceneSerializer::entitiesToString(cena, raízes)` gera o texto.
+- `SceneSerializer::instantiate(cena, texto)` cria cópias com UUIDs novos e refaz as
+  referências internas.
+- Copiar e colar no editor usam o mesmo formato pela área de transferência do sistema.
+  Por isso dá para colar entidades de uma cena em outra, ou até em outra janela do editor.
+- Por enquanto as instâncias **não ficam ligadas** ao arquivo: o prefab funciona como
+  modelo para criar. Ligar as instâncias com sobrescritas por campo é o próximo passo
+  (veja o roadmap).
+
+## Projetos e assets
+
+- Um projeto é uma pasta com `projeto.izproject`. `project::findRoot` acha a raiz a partir
+  de qualquer arquivo dentro dela.
+- Os assets são referenciados por caminho relativo à raiz, com `/`. Por exemplo,
+  `MeshRendererComponent::mesh = "modelos/caixote.glb"`.
+- O `AssetManager` carrega na primeira vez que o asset é pedido e guarda o resultado na
+  `ModelLibrary`.
+  - Uma falha também fica guardada, para não tentar de novo a cada quadro. Ela só é
+    refeita quando a data do arquivo muda.
+  - `checkForChanges()` compara as datas e recarrega o que mudou. É a recarga automática.
+- A importação de glTF fica em `izi::core` (`ModelLoader`). Ela achata a hierarquia de
+  nós em partes com transform já aplicado e decodifica as imagens. Por isso dá para
+  testá-la sem GPU.
+
 ## Editor
 
 - **Desfazer por instantâneo.** Cada ação guarda a cena serializada inteira.
@@ -167,15 +212,36 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
   - Usa os diálogos nativos do SDL3 (portal do desktop).
   - Se não estiverem disponíveis, aparece um campo para digitar o caminho.
 
-## Renderização (estado atual)
+## Renderização
 
-- Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux).
-- Sol direcional com ambiente hemisférico (céu e chão).
-- Neblina exponencial por distância, que dá perspectiva atmosférica entre as camadas.
-- Tonemapping ACES e correção de gama.
-- Shaders GLSL compilados para SPIR-V durante o build (`cmake/Shaders.cmake`).
-  Seguindo a convenção do SDL GPU, uniforms de vértice ficam no `set = 1` e de
-  fragmento no `set = 3`.
+Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
+
+1. **Sombras do sol.** Mapa D32F de 2048².
+   - A projeção ortográfica envolve, numa esfera, o pedaço do frustum da câmera até
+     `shadowDistance`, com o texel travado para a sombra não tremer ao mover a câmera.
+   - Bias por inclinação e offset pela normal.
+   - PCF 4×4 com comparação em hardware.
+2. **Cena em HDR (RGBA16F).**
+   - PBR metal/rugosidade: GGX, Smith, Schlick. Mapas de cor, metal/rugosidade, normal
+     (tangentes do arquivo ou calculadas na importação), oclusão e emissão.
+   - Luz ambiente hemisférica. O reflexo especular usa o gradiente do céu e do chão, com a
+     aproximação de BRDF do ambiente de Karis.
+   - Névoa atmosférica que ganha a cor do sol na direção dele.
+   - Frustum culling por AABB.
+   - Materiais de dupla face num pipeline separado.
+3. **Céu** em tela cheia no plano distante, com disco do sol.
+4. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
+   primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
+5. **Composição.** Exposição, bloom, ACES, vinheta e gama.
+6. **FXAA.**
+
+Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
+compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
+
+| Estágio | Texturas | Uniforms |
+|---|---|---|
+| Vértice | `set = 0` | `set = 1` |
+| Fragmento | `set = 2` | `set = 3` |
 
 ## Qualidade
 
@@ -202,19 +268,23 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
 - [x] Desfazer/refazer, jogar dentro do editor, salvar e abrir
 - [x] Player independente e testes do núcleo
 
-### Fase 3: Conteúdo real
-- [ ] Modelos glTF 2.0 (fastgltf) e navegador de assets no editor
-- [ ] Texturas e materiais PBR (albedo, normal, metallic/roughness, AO)
-- [ ] Gerenciador de assets com handles e hot-reload (modelos, texturas, shaders)
-- [ ] Prefabs (entidades reutilizáveis)
-- [ ] Hierarquia pai/filho de entidades
+### Fase 3: Conteúdo real ✅
+- [x] Modelos glTF 2.0 (cgltf) e navegador de assets no editor
+- [x] Texturas e materiais PBR (cor, normal, metal/rugosidade, AO, emissão)
+- [x] Gerenciador de assets com recarga automática de modelos
+- [x] Prefabs e copiar/colar entre cenas
+- [x] Hierarquia pai/filho de entidades
+- [ ] Prefabs ligados (instâncias com sobrescritas que acompanham o arquivo)
+- [ ] Recarga automática de shaders
 
 ### Fase 4: Visual realista
-- [ ] Sombras do sol ajustadas à câmera lateral e sombras de luzes locais
+- [x] Sombras do sol ajustadas à câmera lateral
+- [ ] Sombras de luzes locais
 - [ ] Luzes pontuais e spot, com image-based lighting
 - [ ] Neblina volumétrica e feixes de luz
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
-- [ ] Pós-processamento: TAA, bloom, profundidade de campo por camada, color grading
+- [x] HDR, bloom, ACES, vinheta, FXAA
+- [ ] TAA, profundidade de campo por camada, color grading
 
 ### Fase 5: Física, animação e jogo
 - [ ] Jolt Physics travado no plano (rampas, objetos empurráveis)

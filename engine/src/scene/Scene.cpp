@@ -49,24 +49,152 @@ void Scene::destroyEntity(Entity entity) {
     if (!entity.valid()) {
         return;
     }
-    const entt::entity handle = entity.handle();
-    index_.erase(registry_.get<IdComponent>(handle).id);
-    std::erase(order_, handle);
-    registry_.destroy(handle);
+    std::vector<entt::entity> subtree;
+    collectSubtree(entity.handle(), subtree);
+    for (entt::entity handle : subtree) {
+        index_.erase(registry_.get<IdComponent>(handle).id);
+        std::erase(order_, handle);
+        registry_.destroy(handle);
+    }
 }
 
 Entity Scene::duplicateEntity(Entity source) {
     if (!source.valid()) {
         return {};
     }
-    Entity copy = createEntity(source.name() + " (cópia)");
-    copyComponents(registry_, source.handle(), copy.handle(), SerializableComponents{});
+    std::vector<entt::entity> subtree;
+    collectSubtree(source.handle(), subtree);
 
-    // Coloca a cópia logo depois da original na hierarquia.
-    order_.pop_back();
-    const auto it = std::find(order_.begin(), order_.end(), source.handle());
-    order_.insert(it == order_.end() ? order_.end() : it + 1, copy.handle());
-    return copy;
+    // Cria as cópias e mapeia UUIDs antigos -> novos (para refazer pais e referências internas).
+    std::unordered_map<UUID, UUID> remap;
+    std::vector<entt::entity> copies;
+    for (entt::entity original : subtree) {
+        std::string name = registry_.get<NameComponent>(original).name;
+        if (original == source.handle()) {
+            name += " (cópia)";
+        }
+        Entity copy = createEntity(std::move(name));
+        copyComponents(registry_, original, copy.handle(), SerializableComponents{});
+        remap[registry_.get<IdComponent>(original).id] = copy.id();
+        copies.push_back(copy.handle());
+    }
+    for (std::size_t i = 0; i < subtree.size(); ++i) {
+        if (const auto* parent = registry_.try_get<ParentComponent>(subtree[i])) {
+            const auto it = remap.find(parent->parent);
+            // A raiz da cópia fica com o mesmo pai da original.
+            registry_.emplace_or_replace<ParentComponent>(
+                copies[i], ParentComponent{it != remap.end() ? it->second : parent->parent});
+        }
+        if (auto* camera = registry_.try_get<SideCameraComponent>(copies[i])) {
+            if (const auto it = remap.find(camera->target); it != remap.end()) {
+                camera->target = it->second;
+            }
+        }
+    }
+
+    // Coloca as cópias logo depois da subárvore original.
+    order_.resize(order_.size() - copies.size());
+    auto last = std::find(order_.begin(), order_.end(), subtree.back());
+    for (entt::entity handle : subtree) {
+        last = std::max(last, std::find(order_.begin(), order_.end(), handle));
+    }
+    order_.insert(last == order_.end() ? order_.end() : last + 1, copies.begin(), copies.end());
+    return wrap(copies.front());
+}
+
+void Scene::collectSubtree(entt::entity handle, std::vector<entt::entity>& out) const {
+    out.push_back(handle);
+    for (entt::entity child : childrenOf(handle)) {
+        collectSubtree(child, out);
+    }
+}
+
+entt::entity Scene::parentOf(entt::entity handle) const {
+    const auto* parent = registry_.try_get<ParentComponent>(handle);
+    return parent ? handleOf(parent->parent) : entt::null;
+}
+
+std::vector<entt::entity> Scene::childrenOf(entt::entity handle) const {
+    std::vector<entt::entity> children;
+    const UUID id = registry_.get<IdComponent>(handle).id;
+    for (entt::entity candidate : order_) {
+        const auto* parent = registry_.try_get<ParentComponent>(candidate);
+        if (parent && parent->parent == id && candidate != handle) {
+            children.push_back(candidate);
+        }
+    }
+    return children;
+}
+
+bool Scene::isAncestor(entt::entity ancestor, entt::entity handle) const {
+    int guard = 0;
+    for (entt::entity p = parentOf(handle); p != entt::null && guard < 256; p = parentOf(p), ++guard) {
+        if (p == ancestor) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Scene::setParent(Entity child, Entity parent, bool keepWorldTransform) {
+    if (!child.valid()) {
+        return false;
+    }
+    const entt::entity c = child.handle();
+    const entt::entity p = parent.valid() ? parent.handle() : entt::null;
+    if (p == c || (p != entt::null && isAncestor(c, p))) {
+        return false; // ciclo
+    }
+    if (p != entt::null && registry_.all_of<CharacterControllerComponent>(c)) {
+        return false; // a física do personagem trabalha no espaço do mundo
+    }
+    if (parentOf(c) == p) {
+        return true;
+    }
+
+    const glm::mat4 world = worldMatrix(c);
+    if (p == entt::null) {
+        registry_.remove<ParentComponent>(c);
+    } else {
+        registry_.emplace_or_replace<ParentComponent>(c, ParentComponent{registry_.get<IdComponent>(p).id});
+    }
+    if (keepWorldTransform) {
+        const glm::mat4 parentWorld = p == entt::null ? glm::mat4(1.0f) : worldMatrix(p);
+        registry_.get<TransformComponent>(c).setFromMatrix(glm::inverse(parentWorld) * world);
+    }
+    // Filhos aparecem depois do pai na ordem da cena (salvar/carregar fica estável).
+    if (p != entt::null) {
+        std::vector<entt::entity> siblings = childrenOf(p);
+        std::erase(siblings, c);
+        moveInOrder(c, siblings.empty() ? p : siblings.back(), true);
+    }
+    return true;
+}
+
+void Scene::moveInOrder(entt::entity handle, entt::entity anchor, bool after) {
+    if (handle == anchor || isAncestor(handle, anchor)) {
+        return;
+    }
+    std::vector<entt::entity> moving;
+    collectSubtree(handle, moving);
+    for (entt::entity e : moving) {
+        std::erase(order_, e);
+    }
+    auto it = std::find(order_.begin(), order_.end(), anchor);
+    if (it == order_.end()) {
+        order_.insert(order_.end(), moving.begin(), moving.end());
+        return;
+    }
+    if (after) {
+        // Depois da subárvore inteira da âncora.
+        std::vector<entt::entity> anchorTree;
+        collectSubtree(anchor, anchorTree);
+        for (entt::entity e : anchorTree) {
+            it = std::max(it, std::find(order_.begin(), order_.end(), e));
+        }
+        ++it;
+    }
+    order_.insert(it, moving.begin(), moving.end());
 }
 
 entt::entity Scene::handleOf(UUID id) const {
@@ -177,7 +305,7 @@ std::optional<CameraData> Scene::activeCamera() const {
     return preview.data();
 }
 
-glm::mat4 Scene::worldMatrix(entt::entity handle) const {
+glm::mat4 Scene::localMatrix(entt::entity handle) const {
     TransformComponent transform = registry_.get<TransformComponent>(handle);
     if (const auto* interpolation = registry_.try_get<InterpolationComponent>(handle)) {
         transform.position = interpolation->render;
@@ -185,11 +313,17 @@ glm::mat4 Scene::worldMatrix(entt::entity handle) const {
     return transform.matrix();
 }
 
-glm::vec3 Scene::worldPosition(entt::entity handle) const {
-    if (const auto* interpolation = registry_.try_get<InterpolationComponent>(handle)) {
-        return interpolation->render;
+glm::mat4 Scene::worldMatrix(entt::entity handle) const {
+    glm::mat4 world = localMatrix(handle);
+    int guard = 0; // protege contra arquivos com ciclo de pais
+    for (entt::entity p = parentOf(handle); p != entt::null && guard < 256; p = parentOf(p), ++guard) {
+        world = localMatrix(p) * world;
     }
-    return registry_.get<TransformComponent>(handle).position;
+    return world;
+}
+
+glm::vec3 Scene::worldPosition(entt::entity handle) const {
+    return glm::vec3(worldMatrix(handle)[3]);
 }
 
 void Scene::swap(Scene& other) noexcept {

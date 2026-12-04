@@ -17,6 +17,8 @@ namespace izi::editor::ui {
 
 // Tipo do payload de arrastar-e-soltar de assets (texto: caminho relativo ao projeto).
 inline constexpr const char* kAssetPayload = "IZI_ASSET";
+// Payload de entidade arrastada na hierarquia (UUID de 64 bits).
+inline constexpr const char* kEntityPayload = "IZI_ENTITY";
 
 enum class Icon { Play, Pause, Stop, Step, Select, Move, Rotate, Scale, Snap, Plane, Camera, Plus };
 

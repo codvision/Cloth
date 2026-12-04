@@ -1,0 +1,122 @@
+{
+  "entities": [
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            0.0,
+            0.0,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "03027501e0d64b41",
+      "name": "Poste"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.08,
+            0.08,
+            0.09,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cylinder",
+          "metallic": 0.8,
+          "roughness": 0.4
+        },
+        "transform": {
+          "position": [
+            0.0,
+            1.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.15,
+            3.2,
+            0.15
+          ]
+        }
+      },
+      "id": "6d9a9441a2de25e4",
+      "name": "Haste",
+      "parent": "03027501e0d64b41"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "meshRenderer": {
+          "castShadows": false,
+          "color": [
+            1.0,
+            0.85,
+            0.6,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.72,
+            0.4
+          ],
+          "emissiveIntensity": 8.0,
+          "mesh": "sphere",
+          "metallic": 0.0,
+          "roughness": 0.9
+        },
+        "transform": {
+          "position": [
+            0.0,
+            3.35,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.45,
+            0.45,
+            0.45
+          ]
+        }
+      },
+      "id": "f2a8dc1c265c5ee6",
+      "name": "Lâmpada",
+      "parent": "03027501e0d64b41"
+    }
+  ],
+  "format": "izi-prefab",
+  "version": 1
+}

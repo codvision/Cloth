@@ -113,24 +113,29 @@ void buildDemoScene(Scene& scene) {
     sphereMaterial.metallic = 1.0f;
     sphereMaterial.roughness = 0.25f;
 
+    // Postes: um grupo vazio com a haste e a lâmpada como filhas (mover o poste move tudo).
     int lamp = 1;
     for (float x : {-18.0f, 6.0f, 21.0f}) {
-        Entity post = addBox(scene, std::format("Poste {}", lamp), {x, 1.6f, -1.6f},
-                             {0.15f, 3.2f, 0.15f}, {0.08f, 0.08f, 0.09f, 1.0f},
-                             DepthLayer::Background, false);
-        auto& postMaterial = post.get<MeshRendererComponent>();
-        postMaterial.mesh = "cylinder";
-        postMaterial.metallic = 0.8f;
-        postMaterial.roughness = 0.4f;
+        Entity group = scene.createEntity(std::format("Poste {}", lamp++));
+        group.get<TransformComponent>().position = {x, 0.0f, -1.6f};
+        group.add<LayerComponent>(LayerComponent{DepthLayer::Background});
 
-        Entity light = addBox(scene, std::format("Lâmpada {}", lamp++), {x, 3.35f, -1.6f},
-                              {0.45f, 0.45f, 0.45f}, {1.0f, 0.85f, 0.6f, 1.0f},
-                              DepthLayer::Background, false);
+        Entity pole = addBox(scene, "Haste", {x, 1.6f, -1.6f}, {0.15f, 3.2f, 0.15f},
+                             {0.08f, 0.08f, 0.09f, 1.0f}, DepthLayer::Background, false);
+        auto& poleMaterial = pole.get<MeshRendererComponent>();
+        poleMaterial.mesh = "cylinder";
+        poleMaterial.metallic = 0.8f;
+        poleMaterial.roughness = 0.4f;
+        scene.setParent(pole, group);
+
+        Entity light = addBox(scene, "Lâmpada", {x, 3.35f, -1.6f}, {0.45f, 0.45f, 0.45f},
+                              {1.0f, 0.85f, 0.6f, 1.0f}, DepthLayer::Background, false);
         auto& lightMaterial = light.get<MeshRendererComponent>();
         lightMaterial.mesh = "sphere";
         lightMaterial.emissive = {1.0f, 0.72f, 0.4f};
         lightMaterial.emissiveIntensity = 8.0f;
         lightMaterial.castShadows = false;
+        scene.setParent(light, group);
     }
 
     // Primeiro plano

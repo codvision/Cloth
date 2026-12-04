@@ -2143,6 +2143,32 @@
         "layer": {
           "layer": "background"
         },
+        "transform": {
+          "position": [
+            -18.0,
+            0.0,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "df8bccb3193220bf",
+      "name": "Poste 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
         "meshRenderer": {
           "castShadows": true,
           "color": [
@@ -2163,9 +2189,9 @@
         },
         "transform": {
           "position": [
-            -18.0,
+            0.0,
             1.6,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2180,7 +2206,8 @@
         }
       },
       "id": "6d9a9441a2de25e4",
-      "name": "Poste 1"
+      "name": "Haste",
+      "parent": "df8bccb3193220bf"
     },
     {
       "components": {
@@ -2207,9 +2234,9 @@
         },
         "transform": {
           "position": [
-            -18.0,
+            0.0,
             3.35,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2224,7 +2251,34 @@
         }
       },
       "id": "f2a8dc1c265c5ee6",
-      "name": "Lâmpada 1"
+      "name": "Lâmpada",
+      "parent": "df8bccb3193220bf"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            6.0,
+            0.0,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "9a136e8ba53ab89e",
+      "name": "Poste 2"
     },
     {
       "components": {
@@ -2251,9 +2305,9 @@
         },
         "transform": {
           "position": [
-            6.0,
+            0.0,
             1.6,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2268,7 +2322,8 @@
         }
       },
       "id": "84b3d7ca1dfb58a0",
-      "name": "Poste 2"
+      "name": "Haste",
+      "parent": "9a136e8ba53ab89e"
     },
     {
       "components": {
@@ -2295,9 +2350,9 @@
         },
         "transform": {
           "position": [
-            6.0,
+            0.0,
             3.35,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2312,7 +2367,34 @@
         }
       },
       "id": "26515017c5ef10e6",
-      "name": "Lâmpada 2"
+      "name": "Lâmpada",
+      "parent": "9a136e8ba53ab89e"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            21.0,
+            0.0,
+            -1.6
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "id": "8e2c177a9e307de0",
+      "name": "Poste 3"
     },
     {
       "components": {
@@ -2339,9 +2421,9 @@
         },
         "transform": {
           "position": [
-            21.0,
+            0.0,
             1.6,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2356,7 +2438,8 @@
         }
       },
       "id": "2058e89f94aa2270",
-      "name": "Poste 3"
+      "name": "Haste",
+      "parent": "8e2c177a9e307de0"
     },
     {
       "components": {
@@ -2383,9 +2466,9 @@
         },
         "transform": {
           "position": [
-            21.0,
+            0.0,
             3.35,
-            -1.6
+            0.0
           ],
           "rotation": [
             0.0,
@@ -2400,7 +2483,8 @@
         }
       },
       "id": "ad38fe585127ea1d",
-      "name": "Lâmpada 3"
+      "name": "Lâmpada",
+      "parent": "8e2c177a9e307de0"
     },
     {
       "components": {

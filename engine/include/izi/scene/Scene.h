@@ -34,13 +34,23 @@ public:
 
     // ---- Entidades -------------------------------------------------------
     Entity createEntity(std::string name = "Entidade", UUID id = UUID());
-    void destroyEntity(Entity entity);
-    Entity duplicateEntity(Entity source);
+    void destroyEntity(Entity entity);      // destrói também os filhos
+    Entity duplicateEntity(Entity source); // duplica com os filhos (novos UUIDs)
 
     Entity findById(UUID id);
     Entity findByName(std::string_view name);
     entt::entity handleOf(UUID id) const;
     Entity wrap(entt::entity handle) { return {handle, &registry_}; }
+
+    // ---- Hierarquia (pai/filho) -----------------------------------------
+    // Muda o pai (`parent` vazio = vira raiz). Com keepWorldTransform, o objeto não se mexe
+    // na tela. Falha (false) se criar um ciclo ou se o filho for um personagem.
+    bool setParent(Entity child, Entity parent, bool keepWorldTransform = true);
+    entt::entity parentOf(entt::entity handle) const; // entt::null se for raiz
+    std::vector<entt::entity> childrenOf(entt::entity handle) const; // na ordem da cena
+    bool isAncestor(entt::entity ancestor, entt::entity handle) const;
+    // Coloca `handle` (e seus filhos) logo antes/depois de `anchor` na ordem da cena.
+    void moveInOrder(entt::entity handle, entt::entity anchor, bool after);
 
     // Entidades na ordem da hierarquia (determinística, usada ao salvar).
     const std::vector<entt::entity>& entities() const { return order_; }
@@ -68,7 +78,8 @@ public:
     // do enquadramento inicial.
     std::optional<CameraData> activeCamera() const;
 
-    // Matriz/posição para desenhar (já interpoladas durante o jogo).
+    // Matriz/posição para desenhar (já interpoladas durante o jogo e com os pais aplicados).
+    glm::mat4 localMatrix(entt::entity handle) const;
     glm::mat4 worldMatrix(entt::entity handle) const;
     glm::vec3 worldPosition(entt::entity handle) const;
 
@@ -79,6 +90,8 @@ public:
     void swap(Scene& other) noexcept;
 
 private:
+    void collectSubtree(entt::entity handle, std::vector<entt::entity>& out) const;
+
     entt::registry registry_;
     std::vector<entt::entity> order_;
     std::unordered_map<UUID, entt::entity> index_;

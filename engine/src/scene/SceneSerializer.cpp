@@ -5,18 +5,18 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <format>
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <unordered_map>
 
 namespace izi {
 
 using json = nlohmann::json;
 
 namespace {
-
-constexpr const char* kFormatName = "izi-scene";
 
 // Floats saem com a menor representação (0.1 e não 0.10000000149011612).
 double number(float value) {
@@ -256,6 +256,32 @@ void readComponents(const json& in, Entity entity, TypeList<T...>) {
         ...);
 }
 
+json writeEntity(const entt::registry& registry, entt::entity handle) {
+    json components = json::object();
+    writeComponents(components, registry, handle, SerializableComponents{});
+    json entity = {
+        {"id", registry.get<IdComponent>(handle).id.toString()},
+        {"name", registry.get<NameComponent>(handle).name},
+        {"components", std::move(components)},
+    };
+    if (const auto* parent = registry.try_get<ParentComponent>(handle)) {
+        entity["parent"] = parent->parent.toString();
+    }
+    return entity;
+}
+
+// Cria uma entidade a partir do JSON. Devolve o UUID do pai lido (nulo se raiz).
+Entity readEntity(Scene& scene, const json& item, UUID id, UUID* parent) {
+    std::string name = "Entidade";
+    read(item, "name", name);
+    Entity entity = scene.createEntity(std::move(name), id);
+    if (const auto c = item.find("components"); c != item.end() && c->is_object()) {
+        readComponents(*c, entity, SerializableComponents{});
+    }
+    *parent = readUuid(item, "parent");
+    return entity;
+}
+
 bool fail(std::string* error, std::string message) {
     if (error) {
         *error = std::move(message);
@@ -270,13 +296,7 @@ std::string SceneSerializer::toString(const Scene& scene) {
 
     json entities = json::array();
     for (entt::entity handle : scene.entities()) {
-        json components = json::object();
-        writeComponents(components, registry, handle, SerializableComponents{});
-        entities.push_back({
-            {"id", registry.get<IdComponent>(handle).id.toString()},
-            {"name", registry.get<NameComponent>(handle).name},
-            {"components", std::move(components)},
-        });
+        entities.push_back(writeEntity(registry, handle));
     }
 
     const json root = {
@@ -318,12 +338,18 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
                 if (!item.is_object()) {
                     continue;
                 }
-                std::string name = "Entidade";
-                read(item, "name", name);
-                Entity entity = loaded.createEntity(std::move(name), readUuid(item, "id"));
-                if (const auto c = item.find("components"); c != item.end() && c->is_object()) {
-                    readComponents(*c, entity, SerializableComponents{});
+                UUID parent;
+                Entity entity = readEntity(loaded, item, readUuid(item, "id"), &parent);
+                if (!parent.isNull()) {
+                    entity.add<ParentComponent>(ParentComponent{parent});
                 }
+            }
+        }
+        // Pais que não existem (arquivo editado à mão): a entidade vira raiz.
+        for (entt::entity handle : loaded.entities()) {
+            if (loaded.registry().all_of<ParentComponent>(handle) &&
+                loaded.parentOf(handle) == entt::null) {
+                loaded.registry().remove<ParentComponent>(handle);
             }
         }
         scene.swap(loaded);
@@ -333,9 +359,86 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
     return true;
 }
 
-bool SceneSerializer::save(const Scene& scene, const std::filesystem::path& path,
-                           std::string* error) {
-    // Grava num arquivo temporário e renomeia: uma queda no meio não corrompe a cena.
+std::string SceneSerializer::entitiesToString(const Scene& scene,
+                                              std::span<const entt::entity> roots) {
+    const auto& registry = scene.registry();
+    // Raízes + descendentes, na ordem da cena, sem repetir (uma raiz pode estar dentro de outra).
+    std::vector<entt::entity> selected;
+    for (entt::entity handle : scene.entities()) {
+        for (entt::entity root : roots) {
+            if (handle == root || scene.isAncestor(root, handle)) {
+                selected.push_back(handle);
+                break;
+            }
+        }
+    }
+    json entities = json::array();
+    for (entt::entity handle : selected) {
+        json entity = writeEntity(registry, handle);
+        // Quem é raiz do prefab não leva o pai de fora junto.
+        if (std::find(roots.begin(), roots.end(), handle) != roots.end()) {
+            entity.erase("parent");
+        }
+        entities.push_back(std::move(entity));
+    }
+    const json root = {
+        {"format", kPrefabFormatName},
+        {"version", kFormatVersion},
+        {"entities", std::move(entities)},
+    };
+    return root.dump(2) + "\n";
+}
+
+std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view text,
+                                                 std::string* error) {
+    std::vector<Entity> roots;
+    const json root = json::parse(text, nullptr, false);
+    if (root.is_discarded() || !root.is_object() ||
+        root.value("format", std::string()) != kPrefabFormatName) {
+        fail(error, "O conteúdo não é um prefab da IziEngine");
+        return roots;
+    }
+    const auto items = root.find("entities");
+    if (items == root.end() || !items->is_array()) {
+        fail(error, "O prefab não tem entidades");
+        return roots;
+    }
+    try {
+        // Valida tudo antes de mexer na cena.
+        for (const json& item : *items) {
+            if (!item.is_object()) {
+                fail(error, "Entidade inválida no prefab");
+                return roots;
+            }
+        }
+        std::unordered_map<UUID, UUID> remap;
+        std::vector<std::pair<Entity, UUID>> created;
+        for (const json& item : *items) {
+            UUID parent;
+            Entity entity = readEntity(scene, item, UUID(), &parent); // UUID novo
+            remap[readUuid(item, "id")] = entity.id();
+            created.emplace_back(entity, parent);
+        }
+        for (auto& [entity, parent] : created) {
+            if (const auto it = remap.find(parent); !parent.isNull() && it != remap.end()) {
+                entity.add<ParentComponent>(ParentComponent{it->second});
+            } else {
+                roots.push_back(entity);
+            }
+            if (auto* camera = entity.tryGet<SideCameraComponent>()) {
+                if (const auto it = remap.find(camera->target); it != remap.end()) {
+                    camera->target = it->second;
+                }
+            }
+        }
+    } catch (const json::exception& e) {
+        fail(error, std::string("Erro ao ler o prefab: ") + e.what());
+    }
+    return roots;
+}
+
+bool SceneSerializer::saveText(const std::string& text, const std::filesystem::path& path,
+                               std::string* error) {
     std::filesystem::path temporary = path;
     temporary += ".tmp";
     {
@@ -343,7 +446,7 @@ bool SceneSerializer::save(const Scene& scene, const std::filesystem::path& path
         if (!file) {
             return fail(error, "Não foi possível criar " + temporary.string());
         }
-        file << toString(scene);
+        file << text;
         if (!file.good()) {
             return fail(error, "Falha ao gravar " + temporary.string());
         }
@@ -357,14 +460,27 @@ bool SceneSerializer::save(const Scene& scene, const std::filesystem::path& path
     return true;
 }
 
-bool SceneSerializer::load(Scene& scene, const std::filesystem::path& path, std::string* error) {
+std::optional<std::string> SceneSerializer::loadText(const std::filesystem::path& path,
+                                                     std::string* error) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        return fail(error, "Não foi possível abrir " + path.string());
+        fail(error, "Não foi possível abrir " + path.string());
+        return std::nullopt;
     }
     std::ostringstream buffer;
     buffer << file.rdbuf();
-    return fromString(scene, buffer.str(), error);
+    return buffer.str();
+}
+
+bool SceneSerializer::save(const Scene& scene, const std::filesystem::path& path,
+                           std::string* error) {
+    // Grava num arquivo temporário e renomeia: uma queda no meio não corrompe a cena.
+    return saveText(toString(scene), path, error);
+}
+
+bool SceneSerializer::load(Scene& scene, const std::filesystem::path& path, std::string* error) {
+    const auto text = loadText(path, error);
+    return text && fromString(scene, *text, error);
 }
 
 } // namespace izi

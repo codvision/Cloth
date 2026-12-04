@@ -2,9 +2,11 @@
 
 #include "EditorCamera.h"
 
+#include <izi/core/UUID.h>
 #include <izi/geometry/Aabb.h>
 #include <izi/render/RenderTarget.h>
 
+#include <entt/entity/entity.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <imgui.h>
@@ -42,7 +44,12 @@ public:
     void draw(Editor& editor, bool* open);
 
 private:
+    struct Frame; // estado de um desenho (filhos por pai, ações adiadas)
+    void drawNode(Frame& frame, entt::entity handle);
+    void drawRow(Frame& frame, entt::entity handle, bool hasChildren, bool& expanded);
+
     std::string filter_;
+    UUID revealed_ = UUID::null(); // última seleção cujos ancestrais foram abertos
 };
 
 // Propriedades e componentes da entidade selecionada.

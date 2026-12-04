@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -114,6 +115,31 @@ public:
 
     // Cria uma entidade que usa um modelo do projeto (caminho relativo), com desfazer.
     Entity createModelEntity(const std::string& modelPath, const glm::vec3& position);
+
+    // ---- Hierarquia -----------------------------------------------------
+    enum class Placement { Inside, Before, After };
+    // Move `entity` para dentro, antes ou depois de `target` (com desfazer). Recusa ciclos e
+    // personagens com pai, avisando o motivo.
+    bool moveEntity(Entity entity, Entity target, Placement placement);
+    // Torna `entity` raiz na camada indicada (soltar no cabeçalho da camada).
+    void moveToLayer(Entity entity, DepthLayer layer);
+
+    // ---- Área de transferência e prefabs --------------------------------
+    void copySelected();
+    void cutSelected();
+    void paste();
+    void savePrefab(Entity root); // grava em prefabs/<nome>.izprefab
+    // Instancia um prefab do projeto (caminho relativo). `place` recebe a posição da raiz
+    // no arquivo e devolve onde ela deve ficar (o resto do grupo acompanha). Sem `place`,
+    // o prefab aparece onde foi salvo.
+    using PlaceFn = std::function<glm::vec3(const glm::vec3& savedPosition)>;
+    Entity instantiatePrefab(const std::string& prefabPath, const PlaceFn& place = {});
+    // Atalho: X/Y no ponto indicado, mantendo a profundidade (Z) do prefab.
+    Entity instantiatePrefabAt(const std::string& prefabPath, const glm::vec3& point) {
+        return instantiatePrefab(prefabPath, [point](const glm::vec3& saved) {
+            return glm::vec3(point.x, point.y, saved.z);
+        });
+    }
 
     // ---- Projeto e assets -----------------------------------------------
     AssetManager& assets();

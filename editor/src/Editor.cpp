@@ -321,6 +321,157 @@ void Editor::deleteSelected() {
 }
 
 // ---------------------------------------------------------------------------
+// Hierarquia
+// ---------------------------------------------------------------------------
+bool Editor::moveEntity(Entity entity, Entity target, Placement placement) {
+    if (!entity || !target || entity == target) {
+        return false;
+    }
+    Entity newParent = placement == Placement::Inside
+                           ? target
+                           : scene_.wrap(scene_.parentOf(target.handle()));
+    if (newParent && (newParent == entity || scene_.isAncestor(entity.handle(), newParent.handle()))) {
+        notify("Uma entidade não pode ficar dentro dela mesma.", true);
+        return false;
+    }
+    if (newParent && entity.has<CharacterControllerComponent>()) {
+        notify("Personagens não podem ter pai: a física deles roda no espaço do mundo.", true);
+        return false;
+    }
+    const std::string label = newParent ? "Mudar pai de " + entity.name() : "Mover " + entity.name();
+    execute(label, [&] {
+        scene_.setParent(entity, newParent);
+        if (placement != Placement::Inside) {
+            scene_.moveInOrder(entity.handle(), target.handle(), placement == Placement::After);
+            if (!newParent) {
+                // Na raiz, a entidade passa a morar na camada de onde foi solta.
+                const auto* layer = target.tryGet<LayerComponent>();
+                entity.add<LayerComponent>(
+                    LayerComponent{layer ? layer->layer : DepthLayer::Gameplay});
+            }
+        }
+    });
+    return true;
+}
+
+void Editor::moveToLayer(Entity entity, DepthLayer layer) {
+    if (!entity) {
+        return;
+    }
+    execute("Mover " + entity.name(), [&] {
+        scene_.setParent(entity, {});
+        entity.add<LayerComponent>(LayerComponent{layer});
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Área de transferência e prefabs
+// ---------------------------------------------------------------------------
+void Editor::copySelected() {
+    Entity source = selected();
+    if (!source) {
+        return;
+    }
+    const entt::entity roots[] = {source.handle()};
+    const std::string text = SceneSerializer::entitiesToString(scene_, roots);
+    if (!SDL_SetClipboardText(text.c_str())) {
+        notify(std::string("Falha ao copiar: ") + SDL_GetError(), true);
+        return;
+    }
+    notify("Copiado: " + source.name());
+}
+
+void Editor::cutSelected() {
+    if (!selected()) {
+        return;
+    }
+    copySelected();
+    deleteSelected();
+}
+
+void Editor::paste() {
+    char* raw = SDL_GetClipboardText();
+    const std::string text = raw ? raw : "";
+    SDL_free(raw);
+    if (text.find(SceneSerializer::kPrefabFormatName) == std::string::npos) {
+        return; // a área de transferência não tem entidades
+    }
+    std::vector<Entity> created;
+    std::string error;
+    execute("Colar", [&] {
+        created = SceneSerializer::instantiate(scene_, text, &error);
+        for (Entity e : created) {
+            e.get<TransformComponent>().position.x += 1.0f;
+        }
+    });
+    if (created.empty()) {
+        notify("Não foi possível colar: " + error, true);
+        return;
+    }
+    select(created.front());
+}
+
+namespace {
+std::string safeFileName(std::string name) {
+    for (char& c : name) {
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' ||
+            c == '>' || c == '|') {
+            c = '_';
+        }
+    }
+    return name.empty() ? std::string("prefab") : name;
+}
+} // namespace
+
+void Editor::savePrefab(Entity root) {
+    if (!root) {
+        return;
+    }
+    namespace fs = std::filesystem;
+    const fs::path folder = projectRoot() / "prefabs";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const fs::path path =
+        folder / fs::path(reinterpret_cast<const char8_t*>(safeFileName(root.name()).c_str()))
+                     .concat(SceneSerializer::kPrefabExtension);
+    const entt::entity roots[] = {root.handle()};
+    std::string error;
+    if (!SceneSerializer::saveText(SceneSerializer::entitiesToString(scene_, roots), path, &error)) {
+        notify("Falha ao salvar o prefab: " + error, true);
+        return;
+    }
+    notify("Prefab salvo: " + project::relativeAssetPath(projectRoot(), path));
+}
+
+Entity Editor::instantiatePrefab(const std::string& prefabPath, const PlaceFn& place) {
+    std::string error;
+    const auto text = SceneSerializer::loadText(projectRoot() / std::filesystem::path(
+                                                                    reinterpret_cast<const char8_t*>(prefabPath.c_str())),
+                                                &error);
+    if (!text) {
+        notify("Falha ao abrir o prefab: " + error, true);
+        return {};
+    }
+    std::vector<Entity> created;
+    execute("Instanciar " + std::filesystem::path(prefabPath).stem().string(), [&] {
+        created = SceneSerializer::instantiate(scene_, *text, &error);
+        if (place && !created.empty()) {
+            const glm::vec3 saved = created.front().get<TransformComponent>().position;
+            const glm::vec3 offset = place(saved) - saved;
+            for (Entity e : created) {
+                e.get<TransformComponent>().position += offset;
+            }
+        }
+    });
+    if (created.empty()) {
+        notify("Prefab inválido: " + error, true);
+        return {};
+    }
+    select(created.front());
+    return created.front();
+}
+
+// ---------------------------------------------------------------------------
 // Arquivos
 // ---------------------------------------------------------------------------
 std::string Editor::displayName() const {

@@ -12,11 +12,11 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), componentes, sistemas de personagem e câmera, salvar e carregar cenas (`.izscene`, JSON). Não depende de janela nem de GPU e é testado sem tela. |
-| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada, renderizador Vulkan (SDL3 GPU) com sol, luz ambiente de céu/chão, neblina e tonemapping ACES. |
-| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia, inspetor, ambiente e console. Tem desfazer/refazer, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
-| **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, serialização, física do personagem, câmera. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática. |
+| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
+| **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
@@ -33,17 +33,19 @@ sudo apt install build-essential cmake ninja-build git glslang-tools \
 ```
 
 Você precisa de um driver Vulkan (Mesa, NVIDIA ou AMD). As outras dependências
-(SDL3, GLM, EnTT, nlohmann/json, Dear ImGui, ImGuizmo, doctest) são baixadas pelo CMake
-em versões fixas.
+(SDL3, GLM, EnTT, nlohmann/json, Dear ImGui, ImGuizmo, cgltf, stb, doctest) são baixadas
+pelo CMake em versões fixas.
 
 ```bash
 cmake --preset release
 cmake --build --preset release
 ctest --preset release            # testes do núcleo
 
-./build/release/bin/iziengine-editor
-./build/release/bin/iziengine-player minha_fase.izscene
+./build/release/bin/iziengine-editor exemplos/demo        # abre o projeto de exemplo
+./build/release/bin/iziengine-player exemplos/demo/cenas/demo.izscene
 ```
+
+O editor aceita uma pasta de projeto ou um arquivo `.izscene` como argumento.
 
 Opções do CMake: `IZI_BUILD_EDITOR`, `IZI_BUILD_PLAYER`, `IZI_BUILD_TESTS` (todas ligadas)
 e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
@@ -61,6 +63,10 @@ e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
 | Encaixe na grade | Segure **Ctrl** enquanto arrasta o gizmo |
 | Criar entidade | **+ Criar** na barra, ou botão direito na hierarquia |
 | Duplicar / excluir | **Ctrl+D** / **Del** |
+| Recortar / copiar / colar | **Ctrl+X** / **Ctrl+C** / **Ctrl+V** (funciona entre cenas) |
+| Mudar o pai | Arraste uma entidade sobre outra na hierarquia. Solte na borda de cima ou de baixo para reordenar e no cabeçalho de uma camada para tirar do pai. |
+| Prefab | Botão direito na entidade → **Salvar como prefab**. Ele vai para `prefabs/`. Arraste-o do painel Assets para a cena. |
+| Usar um modelo | Arraste um `.glb`/`.gltf` do painel Assets para a cena, ou use **Arquivo → Importar modelo...** |
 | Desfazer / refazer | **Ctrl+Z** / **Ctrl+Y** |
 | Nova / abrir / salvar | **Ctrl+N** / **Ctrl+O** / **Ctrl+S** (Ctrl+Shift+S: salvar como) |
 | Jogar / pausar / avançar quadro | **F5** / **F6** / **F7** |
@@ -71,6 +77,29 @@ mudar enquanto joga é descartado ao parar, como em outras engines.
 Com a trava de plano ligada (ícone laranja na barra da cena), objetos do plano de jogo
 só se movem em X/Y e só giram em Z, para nunca saírem da linha de jogo.
 
+## Projetos e assets
+
+Um projeto é uma pasta com um arquivo `projeto.izproject`. Crie um em
+**Arquivo → Novo projeto...**. A pasta já vem com esta estrutura:
+
+```
+meu_jogo/
+  projeto.izproject
+  cenas/      fases (.izscene)
+  modelos/    glTF 2.0 (.glb ou .gltf com seus arquivos)
+  prefabs/    grupos de entidades reutilizáveis (.izprefab)
+  texturas/
+```
+
+- **Caminhos.** Os assets são referenciados pelo caminho relativo à raiz do projeto, como
+  `modelos/caixote.glb`. Assim o projeto pode ser movido ou versionado no git sem quebrar.
+- **Recarga automática.** Se você salvar um modelo de novo no Blender, o editor e o
+  player recarregam o arquivo sozinhos.
+- **Projeto de exemplo.** Fica em `exemplos/demo`. Os modelos de exemplo são gerados por
+  `tools/gerar_modelos_exemplo.py`.
+- **Material.** No inspetor, cor, metálico e rugosidade multiplicam os valores do arquivo
+  do modelo. Os predefinidos (pedra, madeira, ouro...) ajudam a começar.
+
 O layout das janelas fica salvo em `~/.local/share/IziEngine/Editor/`. Para voltar ao
 layout padrão, use **Janela → Restaurar layout padrão**.
 
@@ -78,6 +107,8 @@ layout padrão, use **Janela → Restaurar layout padrão**.
 
 ```
 engine/   núcleo e runtime (include/izi/..., src/..., shaders/)
+exemplos/ projeto de exemplo (cenas, modelos, prefabs)
+tools/    scripts de apoio (gerar modelos de exemplo)
 editor/   iziengine-editor (interface, painéis, desfazer)
 player/   iziengine-player
 tests/    testes do núcleo (doctest)

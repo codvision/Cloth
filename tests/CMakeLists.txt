@@ -9,6 +9,7 @@ add_executable(izi_tests
     test_text.cpp
     test_geometry.cpp
     test_model.cpp
+    test_hierarchy.cpp
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)

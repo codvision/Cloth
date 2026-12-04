@@ -143,6 +143,9 @@ void EditorLayer::handleShortcuts() {
 
     if (ed.mode() == Mode::Edit && !ImGui::GetIO().WantTextInput) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global)) ed.duplicateSelected();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, global)) ed.copySelected();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, global)) ed.cutSelected();
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, global)) ed.paste();
         if (ImGui::Shortcut(ImGuiKey_Delete, global)) ed.deleteSelected();
         if (ImGui::Shortcut(ImGuiKey_Escape, global)) ed.clearSelection();
     }
@@ -184,8 +187,14 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem(redo.c_str(), "Ctrl+Y", false, ed.canRedo())) ed.redo();
         ImGui::Separator();
         const bool hasSelection = static_cast<bool>(ed.selected());
-        if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, hasSelection)) ed.duplicateSelected();
-        if (ImGui::MenuItem("Excluir", "Del", false, hasSelection)) ed.deleteSelected();
+        const bool editing = ed.isEditing();
+        if (ImGui::MenuItem("Recortar", "Ctrl+X", false, hasSelection && editing)) ed.cutSelected();
+        if (ImGui::MenuItem("Copiar", "Ctrl+C", false, hasSelection)) ed.copySelected();
+        if (ImGui::MenuItem("Colar", "Ctrl+V", false, editing)) ed.paste();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, hasSelection && editing)) ed.duplicateSelected();
+        if (ImGui::MenuItem("Excluir", "Del", false, hasSelection && editing)) ed.deleteSelected();
+        if (ImGui::MenuItem("Salvar como prefab", nullptr, false, hasSelection)) ed.savePrefab(ed.selected());
         if (ImGui::MenuItem("Focar na seleção", "F", false, hasSelection)) ed.requestFocusOnSelection();
         ImGui::EndMenu();
     }
@@ -454,6 +463,7 @@ void EditorLayer::drawModals() {
             {"Ctrl+S / Ctrl+Shift+S", "Salvar / salvar como"},
             {"Ctrl+Z / Ctrl+Y", "Desfazer / refazer"},
             {"Ctrl+D / Del", "Duplicar / excluir seleção"},
+            {"Ctrl+X / Ctrl+C / Ctrl+V", "Recortar / copiar / colar entidades"},
             {"F5 / F6 / F7", "Jogar e parar / pausar / avançar um passo"},
             {"Q W E R", "Selecionar / mover / girar / escalar (na cena)"},
             {"Ctrl (segurando)", "Encaixar na grade ao usar o gizmo"},

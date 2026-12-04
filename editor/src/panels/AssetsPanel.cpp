@@ -23,7 +23,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-enum class Kind { Folder, Model, Scene, Image, Other };
+enum class Kind { Folder, Model, Prefab, Scene, Image, Other };
 
 Kind kindOf(const fs::path& path, bool directory) {
     if (directory) {
@@ -35,6 +35,9 @@ Kind kindOf(const fs::path& path, bool directory) {
     if (path.extension() == SceneSerializer::kFileExtension) {
         return Kind::Scene;
     }
+    if (path.extension() == SceneSerializer::kPrefabExtension) {
+        return Kind::Prefab;
+    }
     if (isImageFile(path)) {
         return Kind::Image;
     }
@@ -45,6 +48,7 @@ ImVec4 kindColor(Kind kind) {
     switch (kind) {
     case Kind::Folder: return {0.90f, 0.72f, 0.36f, 1.0f};
     case Kind::Model:  return {0.45f, 0.70f, 0.95f, 1.0f};
+    case Kind::Prefab: return {0.72f, 0.56f, 0.98f, 1.0f};
     case Kind::Scene:  return theme::kAccent;
     case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
     case Kind::Other:  return theme::kTextMuted;
@@ -79,6 +83,20 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
         dl->AddQuadFilled(top, right, mid, left, col);
         dl->AddQuadFilled(left, mid, bottom, bl, ui::color(kindColor(kind), 0.7f));
         dl->AddQuadFilled(mid, right, br, bottom, ui::color(kindColor(kind), 0.5f));
+        break;
+    }
+    case Kind::Prefab: {
+        // Três peças empilhadas: um "grupo pronto" de entidades.
+        const float w = s * 0.34f;
+        const float h = s * 0.22f;
+        const ImVec2 base{c.x, c.y + s * 0.12f};
+        dl->AddRectFilled({base.x - w * 1.05f, base.y}, {base.x - w * 0.05f, base.y + h * 1.5f}, col, s * 0.04f);
+        dl->AddRectFilled({base.x + w * 0.05f, base.y}, {base.x + w * 1.05f, base.y + h * 1.5f},
+                          ui::color(kindColor(kind), 0.7f), s * 0.04f);
+        dl->AddRectFilled({base.x - w * 0.5f, base.y - h * 1.6f}, {base.x + w * 0.5f, base.y - h * 0.1f},
+                          ui::color(kindColor(kind), 0.85f), s * 0.04f);
+        dl->AddRect({c.x - s * 0.47f, c.y - s * 0.42f}, {c.x + s * 0.47f, c.y + s * 0.47f}, dim,
+                    s * 0.08f, 0, t);
         break;
     }
     case Kind::Scene: {
@@ -245,13 +263,14 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             case Kind::Folder: enter = folder_ / item.name; break;
             case Kind::Scene:  editor.openScenePath(item.path); break;
             case Kind::Model:  editor.createModelEntity(relative, editor.spawnPoint()); break;
+            case Kind::Prefab: editor.instantiatePrefabAt(relative, editor.spawnPoint()); break;
             default:           revealInFileManager(item.path); break;
             }
         }
         if (hovered) {
             ImGui::SetTooltip("%s", relative.c_str());
         }
-        if (kind == Kind::Model && ImGui::BeginDragDropSource()) {
+        if ((kind == Kind::Model || kind == Kind::Prefab) && ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(ui::kAssetPayload, relative.c_str(), relative.size() + 1);
             drawKindIcon(ImGui::GetWindowDrawList(), kind,
                          ImGui::GetCursorScreenPos() + ImVec2(iconSize * 0.5f, iconSize * 0.5f),
@@ -272,6 +291,9 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             if (kind == Kind::Model && ImGui::MenuItem("Criar na cena")) {
                 editor.createModelEntity(relative, editor.spawnPoint());
             }
+            if (kind == Kind::Prefab && ImGui::MenuItem("Instanciar na cena")) {
+                editor.instantiatePrefabAt(relative, editor.spawnPoint());
+            }
             if (ImGui::MenuItem("Mostrar no gerenciador de arquivos")) {
                 revealInFileManager(item.directory ? item.path : item.path.parent_path());
             }
@@ -280,7 +302,10 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
 
         drawKindIcon(dl, kind, {start.x + tile * 0.5f, start.y + tile * 0.42f}, iconSize);
         // Nome centralizado, cortado se for longo.
-        std::string label = item.name;
+        // Cenas e prefabs: o ícone já diz o tipo, então a extensão sai do nome.
+        std::string label = (kind == Kind::Scene || kind == Kind::Prefab)
+                                ? item.path.stem().string()
+                                : item.name;
         const float maxWidth = tile - ui::em(0.3f);
         if (ImGui::CalcTextSize(label.c_str()).x > maxWidth) {
             while (label.size() > 1 && ImGui::CalcTextSize((label + "…").c_str()).x > maxWidth) {

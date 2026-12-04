@@ -6,6 +6,7 @@
 #include "izi/scene/Systems.h"
 
 #include <glm/common.hpp>
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,13 @@ Box colliderBox(const TransformComponent& transform, const BoxCollider2DComponen
     const glm::vec2 scale{transform.scale};
     return {glm::vec2(transform.position) + collider.offset * scale,
             glm::abs(collider.size * scale) * 0.5f};
+}
+
+// Colisor de uma entidade filha: usa a matriz do mundo (posição e escala acumuladas).
+Box colliderBox(const glm::mat4& world, const BoxCollider2DComponent& collider) {
+    const glm::vec2 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1]))};
+    const glm::vec4 center = world * glm::vec4(collider.offset, 0.0f, 1.0f);
+    return {glm::vec2(center), glm::abs(collider.size * scale) * 0.5f};
 }
 
 // Margem para que caixas apenas encostadas (ex.: personagem rente a uma parede) não sejam
@@ -71,7 +79,9 @@ void stepCharacters(Scene& scene, float dt) {
                      entt::exclude<CharacterControllerComponent>)
              .each()) {
         if (layerOf(registry, e) == DepthLayer::Gameplay) {
-            solids.push_back(colliderBox(transform, collider));
+            solids.push_back(registry.all_of<ParentComponent>(e)
+                                 ? colliderBox(scene.worldMatrix(e), collider)
+                                 : colliderBox(transform, collider));
         }
     }
 

@@ -13,6 +13,7 @@
 #include "izi/scene/SideCamera.h"
 #include "izi/world/DepthLayer.h"
 
+#include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
@@ -20,6 +21,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <cmath>
 #include <string>
 
 namespace izi {
@@ -51,6 +53,33 @@ struct TransformComponent {
                glm::mat4_cast(glm::quat(glm::radians(rotation))) *
                glm::scale(glm::mat4(1.0f), scale);
     }
+
+    // Decompõe uma matriz (sem cisalhamento) em posição, rotação e escala.
+    void setFromMatrix(const glm::mat4& m) {
+        position = glm::vec3(m[3]);
+        glm::vec3 axes[3] = {glm::vec3(m[0]), glm::vec3(m[1]), glm::vec3(m[2])};
+        scale = {glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2])};
+        if (glm::dot(glm::cross(axes[0], axes[1]), axes[2]) < 0.0f) {
+            scale.x = -scale.x; // espelhado
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(scale[i]) > 1e-8f) {
+                axes[i] /= scale[i];
+            }
+        }
+        const glm::quat q = glm::quat_cast(glm::mat3(axes[0], axes[1], axes[2]));
+        rotation = glm::degrees(glm::eulerAngles(q));
+        // Tira o ruído de ponto flutuante (0.39999998 -> 0.4, -0 -> 0): o inspetor e o
+        // arquivo ficam limpos.
+        for (glm::vec3* v : {&position, &rotation, &scale}) {
+            for (int i = 0; i < 3; ++i) {
+                const float rounded = std::round((*v)[i] * 1e4f) / 1e4f;
+                if (std::abs((*v)[i] - rounded) < 2e-5f) {
+                    (*v)[i] = rounded + 0.0f;
+                }
+            }
+        }
+    }
 };
 
 struct LayerComponent {
@@ -72,6 +101,13 @@ struct MeshRendererComponent {
     glm::vec3 emissive{1.0f, 1.0f, 1.0f};
     float emissiveIntensity = 0.0f; // 0 = não emite luz
     bool castShadows = true;
+};
+
+// Pai na hierarquia de entidades. A transformação da entidade passa a ser relativa ao pai.
+// Não é um componente "de inspetor": é salvo como o campo "parent" da entidade.
+// Use Scene::setParent para mudar (verifica ciclos e preserva a posição no mundo).
+struct ParentComponent {
+    UUID parent;
 };
 
 // Caixa de colisão no plano de jogo (XY). Tamanho em unidades locais, multiplicado pela escala.

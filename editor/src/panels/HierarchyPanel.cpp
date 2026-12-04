@@ -7,8 +7,12 @@
 
 #include <imgui_stdlib.h>
 
+#include <izi/scene/SceneSerializer.h>
+
 #include <algorithm>
-#include <cctype>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace izi::editor {
 
@@ -45,6 +49,14 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
         const ImU32 c = ui::color({mesh->color.r, mesh->color.g, mesh->color.b, 1.0f});
         if (mesh->mesh == "sphere") {
             dl->AddCircleFilled(center, size * 0.32f, c);
+        } else if (mesh->mesh.find('.') != std::string::npos) {
+            // Modelo do projeto: losango.
+            const float r = size * 0.36f;
+            dl->AddQuadFilled({center.x, center.y - r}, {center.x + r, center.y},
+                              {center.x, center.y + r}, {center.x - r, center.y}, c);
+            dl->AddQuad({center.x, center.y - r}, {center.x + r, center.y}, {center.x, center.y + r},
+                        {center.x - r, center.y}, ui::color({1, 1, 1, 0.35f}));
+            return;
         } else {
             dl->AddRectFilled(center - ImVec2(size * 0.3f, size * 0.3f),
                               center + ImVec2(size * 0.3f, size * 0.3f), c, 2.0f);
@@ -56,7 +68,171 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
     }
 }
 
+DepthLayer layerOf(const entt::registry& registry, entt::entity handle) {
+    const auto* layer = registry.try_get<LayerComponent>(handle);
+    return layer ? layer->layer : DepthLayer::Gameplay;
+}
+
+bool isPrefabPath(std::string_view path) {
+    return path.ends_with(SceneSerializer::kPrefabExtension);
+}
+
 } // namespace
+
+struct HierarchyPanel::Frame {
+    Frame(Editor& e, Scene& s) : editor(e), scene(s), selected(e.selected()) {}
+
+    Editor& editor;
+    Scene& scene;
+    Entity selected;
+    std::unordered_map<entt::entity, std::vector<entt::entity>> children;
+    std::unordered_set<entt::entity> reveal; // ancestrais da seleção a abrir neste quadro
+    bool scrollToSelected = false;
+
+    // Ações adiadas para depois do desenho (não mexer na cena no meio da lista).
+    Entity toDelete;
+    Entity toDuplicate;
+    Entity toPrefab;
+    Entity toUnparent;
+    Entity emptyChildOf;
+    bool copy = false;
+    bool paste = false;
+    UUID moving = UUID::null();
+    Entity moveTarget;
+    Editor::Placement placement = Editor::Placement::Inside;
+};
+
+void HierarchyPanel::drawRow(Frame& frame, entt::entity handle, bool hasChildren, bool& expanded) {
+    Entity entity = frame.scene.wrap(handle);
+    const float glyph = ImGui::GetFontSize();
+
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
+    if (!hasChildren) {
+        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    } else {
+        flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    }
+    if (entity == frame.selected) {
+        flags |= ImGuiTreeNodeFlags_Selected;
+    }
+    if (frame.reveal.contains(handle)) {
+        ImGui::SetNextItemOpen(true);
+    }
+    expanded = ImGui::TreeNodeEx("##no", flags, "%s", "");
+    const ImVec2 rowMin = ImGui::GetItemRectMin();
+    const ImVec2 rowMax = ImGui::GetItemRectMax();
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+        frame.editor.select(entity);
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            frame.editor.requestFocusOnSelection();
+        }
+    }
+    if (frame.scrollToSelected && entity == frame.selected && !ImGui::IsItemVisible()) {
+        ImGui::SetScrollHereY(0.4f);
+    }
+
+    // Arrastar para reorganizar.
+    if (frame.editor.isEditing() && ImGui::BeginDragDropSource()) {
+        const std::uint64_t id = entity.id().value();
+        ImGui::SetDragDropPayload(ui::kEntityPayload, &id, sizeof(id));
+        ImGui::Text("%s", entity.name().c_str());
+        ImGui::TextDisabled("Solte numa entidade para virar filho");
+        ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        constexpr ImGuiDragDropFlags kPeek =
+            ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kEntityPayload, kPeek)) {
+            std::uint64_t raw = 0;
+            std::memcpy(&raw, payload->Data, sizeof(raw));
+            const float t = (ImGui::GetMousePos().y - rowMin.y) / std::max(rowMax.y - rowMin.y, 1.0f);
+            const Editor::Placement placement = t < 0.25f   ? Editor::Placement::Before
+                                                : t > 0.75f ? Editor::Placement::After
+                                                            : Editor::Placement::Inside;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 accent = ui::color(theme::kAccent);
+            if (placement == Editor::Placement::Inside) {
+                dl->AddRect(rowMin, rowMax, accent, 3.0f, 0, 2.0f);
+            } else {
+                const float y = placement == Editor::Placement::Before ? rowMin.y : rowMax.y;
+                const float x = rowMin.x + ImGui::GetTreeNodeToLabelSpacing() * 0.5f;
+                dl->AddLine({x, y}, {rowMax.x, y}, accent, 2.0f);
+                dl->AddCircleFilled({x, y}, 3.5f, accent);
+            }
+            if (payload->IsDelivery()) {
+                frame.moving = UUID(raw);
+                frame.moveTarget = entity;
+                frame.placement = placement;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    if (ImGui::BeginPopupContextItem("menu")) {
+        frame.editor.select(entity);
+        const bool editing = frame.editor.isEditing();
+        if (ImGui::MenuItem("Focar na cena", "F")) {
+            frame.editor.requestFocusOnSelection();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Copiar", "Ctrl+C")) {
+            frame.copy = true;
+        }
+        if (ImGui::MenuItem("Colar", "Ctrl+V", false, editing)) {
+            frame.paste = true;
+        }
+        if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, editing)) {
+            frame.toDuplicate = entity;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Criar filho vazio", nullptr, false,
+                            editing && !entity.has<CharacterControllerComponent>())) {
+            frame.emptyChildOf = entity;
+        }
+        if (ImGui::MenuItem("Tirar do pai", nullptr, false,
+                            editing && frame.scene.parentOf(handle) != entt::null)) {
+            frame.toUnparent = entity;
+        }
+        if (ImGui::MenuItem("Salvar como prefab")) {
+            frame.toPrefab = entity;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Excluir", "Del", false, editing)) {
+            frame.toDelete = entity;
+        }
+        ImGui::EndPopup();
+    }
+
+    // Ícone + nome desenhados por cima da linha (o nó da árvore continua recebendo o clique).
+    const float labelX = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
+    const float centerY = (rowMin.y + rowMax.y) * 0.5f;
+    entityGlyph(entity, {labelX + glyph * 0.45f, centerY}, glyph);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText({labelX + glyph * 1.2f, centerY - ImGui::GetTextLineHeight() * 0.5f},
+                ImGui::GetColorU32(ImGuiCol_Text), entity.name().c_str());
+    if (hasChildren && !expanded) {
+        const std::string count = std::to_string(frame.children[handle].size());
+        const ImVec2 size = ImGui::CalcTextSize(count.c_str());
+        dl->AddText({rowMax.x - size.x - ImGui::GetStyle().FramePadding.x,
+                     centerY - size.y * 0.5f},
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled), count.c_str());
+    }
+}
+
+void HierarchyPanel::drawNode(Frame& frame, entt::entity handle) {
+    ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
+    const auto it = frame.children.find(handle);
+    const bool hasChildren = it != frame.children.end() && !it->second.empty();
+    bool expanded = false;
+    drawRow(frame, handle, hasChildren, expanded);
+    if (hasChildren && expanded) {
+        for (entt::entity child : it->second) {
+            drawNode(frame, child);
+        }
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
+}
 
 void HierarchyPanel::draw(Editor& editor, bool* open) {
     if (!ImGui::Begin(window::kHierarchy, open)) {
@@ -64,6 +240,7 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
         return;
     }
     Scene& scene = editor.scene();
+    entt::registry& registry = scene.registry();
 
     // ---- Barra: busca + criar
     const float buttonWidth = ImGui::GetFrameHeight() * 1.25f;
@@ -80,18 +257,35 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
         ImGui::EndPopup();
     }
 
+    Frame frame(editor, scene);
+    for (entt::entity handle : scene.entities()) {
+        const entt::entity parent = scene.parentOf(handle);
+        if (parent != entt::null) {
+            frame.children[parent].push_back(handle);
+        }
+    }
+    // Seleção nova (ex.: clique na cena): abre os pais para ela aparecer na lista.
+    if (frame.selected && frame.selected.id() != revealed_) {
+        revealed_ = frame.selected.id();
+        frame.scrollToSelected = true;
+        for (entt::entity p = scene.parentOf(frame.selected.handle()); p != entt::null;
+             p = scene.parentOf(p)) {
+            frame.reveal.insert(p);
+        }
+    }
+
     ImGui::BeginChild("##lista", {0, 0}, ImGuiChildFlags_None);
-    Entity selected = editor.selected();
-    Entity toDelete;
-    Entity toDuplicate;
+    const bool searching = !filter_.empty();
 
     for (DepthLayer layer : kAllDepthLayers) {
+        // Na árvore: raízes da camada. Na busca: todas as entidades que combinam, sem árvore.
         std::vector<entt::entity> members;
         for (entt::entity handle : scene.entities()) {
-            const auto* layerComponent = scene.registry().try_get<LayerComponent>(handle);
-            const DepthLayer entityLayer = layerComponent ? layerComponent->layer : DepthLayer::Gameplay;
-            if (entityLayer == layer &&
-                text::containsFolded(scene.registry().get<NameComponent>(handle).name, filter_)) {
+            if (layerOf(registry, handle) != layer) {
+                continue;
+            }
+            if (searching ? text::containsFolded(registry.get<NameComponent>(handle).name, filter_)
+                          : scene.parentOf(handle) == entt::null) {
                 members.push_back(handle);
             }
         }
@@ -105,40 +299,30 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
             "##camada", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
             "%s", depthLayerLabel(layer));
         ImGui::PopStyleColor();
+        // Soltar no cabeçalho: vira raiz nesta camada.
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kEntityPayload)) {
+                std::uint64_t raw = 0;
+                std::memcpy(&raw, payload->Data, sizeof(raw));
+                if (Entity moved = scene.findById(UUID(raw))) {
+                    editor.moveToLayer(moved, layer);
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
         ImGui::SameLine();
         ImGui::TextDisabled("%zu", members.size());
 
         if (expanded) {
             for (entt::entity handle : members) {
-                Entity entity = scene.wrap(handle);
-                ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
-
-                const float glyph = ImGui::GetFontSize();
-                const ImVec2 rowStart = ImGui::GetCursorScreenPos();
-                const bool isSelected = entity == selected;
-                if (ImGui::Selectable("##linha", isSelected, ImGuiSelectableFlags_AllowDoubleClick)) {
-                    editor.select(entity);
-                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                        editor.requestFocusOnSelection();
-                    }
+                if (searching) {
+                    ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
+                    bool unused = false;
+                    drawRow(frame, handle, false, unused);
+                    ImGui::PopID();
+                } else {
+                    drawNode(frame, handle);
                 }
-                if (ImGui::BeginPopupContextItem("menu")) {
-                    editor.select(entity);
-                    if (ImGui::MenuItem("Focar na cena", "F")) {
-                        editor.requestFocusOnSelection();
-                    }
-                    if (ImGui::MenuItem("Duplicar", "Ctrl+D")) {
-                        toDuplicate = entity;
-                    }
-                    if (ImGui::MenuItem("Excluir", "Del")) {
-                        toDelete = entity;
-                    }
-                    ImGui::EndPopup();
-                }
-                entityGlyph(entity, {rowStart.x + glyph * 0.6f, rowStart.y + ImGui::GetTextLineHeight() * 0.5f}, glyph);
-                ImGui::SameLine(glyph * 1.4f + ImGui::GetStyle().IndentSpacing);
-                ImGui::TextUnformatted(entity.name().c_str());
-                ImGui::PopID();
             }
             ImGui::TreePop();
         }
@@ -151,26 +335,83 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
         ImGui::TextDisabled("Clique com o botão direito para criar.");
     }
 
-    // Clique no vazio desmarca; botão direito no vazio abre o menu de criação.
-    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered()) {
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            editor.clearSelection();
+    // Área vazia no fim da lista: soltar aqui tira a entidade do pai; aceita prefabs e
+    // modelos vindos do painel Assets.
+    const ImVec2 rest = ImGui::GetContentRegionAvail();
+    ImGui::Dummy({std::max(rest.x, 1.0f), std::max(rest.y, ImGui::GetFrameHeight() * 2.0f)});
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kEntityPayload)) {
+            std::uint64_t raw = 0;
+            std::memcpy(&raw, payload->Data, sizeof(raw));
+            if (Entity moved = scene.findById(UUID(raw)); moved && scene.parentOf(moved.handle()) != entt::null) {
+                editor.execute("Tirar do pai", [&] { scene.setParent(moved, {}); });
+            }
         }
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (isPrefabPath(path)) {
+                editor.instantiatePrefabAt(path, editor.spawnPoint());
+            } else {
+                editor.createModelEntity(path, editor.spawnPoint());
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    // Clique no vazio desmarca; botão direito no vazio abre o menu de criação.
+    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        editor.clearSelection();
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        editor.clearSelection();
     }
     if (ImGui::BeginPopupContextWindow("criar-vazio", ImGuiPopupFlags_MouseButtonRight |
                                                           ImGuiPopupFlags_NoOpenOverItems)) {
         ImGui::SeparatorText("Criar");
         createMenuItems(editor);
+        if (ImGui::MenuItem("Colar", "Ctrl+V", false, editor.isEditing())) {
+            frame.paste = true;
+        }
         ImGui::EndPopup();
     }
     ImGui::EndChild();
 
-    if (toDuplicate) {
-        editor.select(toDuplicate);
+    // ---- Ações adiadas
+    if (!frame.moving.isNull()) {
+        if (Entity moved = scene.findById(frame.moving)) {
+            editor.moveEntity(moved, frame.moveTarget, frame.placement);
+        }
+    }
+    if (frame.copy) {
+        editor.copySelected();
+    }
+    if (frame.paste) {
+        editor.paste();
+    }
+    if (frame.toPrefab) {
+        editor.savePrefab(frame.toPrefab);
+    }
+    if (frame.toUnparent) {
+        editor.execute("Tirar do pai", [&] { scene.setParent(frame.toUnparent, {}); });
+    }
+    if (frame.emptyChildOf) {
+        Entity parent = frame.emptyChildOf;
+        Entity child;
+        editor.execute("Criar filho", [&] {
+            child = scene.createEntity("Filho");
+            child.add<LayerComponent>(LayerComponent{layerOf(registry, parent.handle())});
+            child.get<TransformComponent>().position = scene.worldPosition(parent.handle());
+            scene.setParent(child, parent);
+        });
+        editor.select(child);
+    }
+    if (frame.toDuplicate) {
+        editor.select(frame.toDuplicate);
         editor.duplicateSelected();
     }
-    if (toDelete) {
-        editor.select(toDelete);
+    if (frame.toDelete) {
+        editor.select(frame.toDelete);
         editor.deleteSelected();
     }
     ImGui::End();

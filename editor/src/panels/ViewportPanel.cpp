@@ -1,5 +1,7 @@
 #include "panels/Panels.h"
 
+#include <izi/scene/SceneSerializer.h>
+
 #include "Editor.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -290,6 +292,22 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
         if (t > 0.0f) {
             point = ray.origin + ray.direction * t;
         }
+    }
+    if (path.ends_with(SceneSerializer::kPrefabExtension)) {
+        // O prefab mantém a profundidade em que foi salvo; o ponto é onde o raio do mouse
+        // cruza essa profundidade (assim um poste de fundo pousa sob o cursor).
+        const glm::vec3 fallback = point;
+        editor.instantiatePrefab(path, [ray, fallback](const glm::vec3& saved) {
+            if (std::abs(ray.direction.z) > 1e-4f) {
+                const float t = (saved.z - ray.origin.z) / ray.direction.z;
+                if (t > 0.0f) {
+                    const glm::vec3 hit = ray.origin + ray.direction * t;
+                    return glm::vec3(hit.x, hit.y, saved.z);
+                }
+            }
+            return glm::vec3(fallback.x, fallback.y, saved.z);
+        });
+        return;
     }
     // Apoia a base do modelo no ponto solto.
     point.y -= localBounds(editor, path).min.y;
