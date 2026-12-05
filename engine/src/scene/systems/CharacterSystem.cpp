@@ -1,6 +1,7 @@
-// Movimento de plataforma do personagem e colisão 2D contra a camada de jogo.
-// Colisão AABB simples; será substituída pelo Jolt Physics (veja o roadmap).
+// Movimento de plataforma do personagem: aceleração, pulo (coyote time, buffer, altura
+// variável) e gravidade. A colisão fica com o PhysicsWorld (mover do Box2D).
 
+#include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
 #include "izi/scene/Systems.h"
@@ -10,46 +11,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace izi::systems {
 
 namespace {
 
-struct Box {
-    glm::vec2 center;
-    glm::vec2 half;
-};
-
-Box colliderBox(const TransformComponent& transform, const BoxCollider2DComponent& collider) {
-    const glm::vec2 scale{transform.scale};
-    return {glm::vec2(transform.position) + collider.offset * scale,
-            glm::abs(collider.size * scale) * 0.5f};
-}
-
-// Colisor de uma entidade filha: usa a matriz do mundo (posição e escala acumuladas).
-Box colliderBox(const glm::mat4& world, const BoxCollider2DComponent& collider) {
-    const glm::vec2 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1]))};
-    const glm::vec4 center = world * glm::vec4(collider.offset, 0.0f, 1.0f);
-    return {glm::vec2(center), glm::abs(collider.size * scale) * 0.5f};
-}
-
-// Margem para que caixas apenas encostadas (ex.: personagem rente a uma parede) não sejam
-// consideradas sobrepostas por erro de arredondamento de float.
-constexpr float kContactSkin = 1e-4f;
-
-bool overlaps(const Box& a, const Box& b) {
-    return std::abs(a.center.x - b.center.x) < a.half.x + b.half.x - kContactSkin &&
-           std::abs(a.center.y - b.center.y) < a.half.y + b.half.y - kContactSkin;
-}
-
 float approach(float value, float target, float step) {
     return value < target ? std::min(value + step, target) : std::max(value - step, target);
-}
-
-DepthLayer layerOf(const entt::registry& registry, entt::entity handle) {
-    const auto* layer = registry.try_get<LayerComponent>(handle);
-    return layer ? layer->layer : DepthLayer::Gameplay;
 }
 
 } // namespace
@@ -71,20 +39,11 @@ void updateCharacterInput(Scene& scene, float dt, const PlayerInput& input) {
 }
 
 void stepCharacters(Scene& scene, float dt) {
-    auto& registry = scene.registry();
-
-    std::vector<Box> solids;
-    for (auto [e, transform, collider] :
-         registry.view<TransformComponent, BoxCollider2DComponent>(
-                     entt::exclude<CharacterControllerComponent>)
-             .each()) {
-        if (layerOf(registry, e) == DepthLayer::Gameplay) {
-            solids.push_back(registry.all_of<ParentComponent>(e)
-                                 ? colliderBox(scene.worldMatrix(e), collider)
-                                 : colliderBox(transform, collider));
-        }
+    PhysicsWorld* physics = scene.physics();
+    if (!physics) {
+        return;
     }
-
+    auto& registry = scene.registry();
     const float planeZ = scene.gameplayPlane().z;
     auto characters = registry.view<TransformComponent, BoxCollider2DComponent,
                                     CharacterControllerComponent, CharacterStateComponent>();
@@ -96,61 +55,40 @@ void stepCharacters(Scene& scene, float dt) {
                                     acceleration * dt);
 
         state.coyote = state.grounded ? controller.coyoteTime : std::max(state.coyote - dt, 0.0f);
+        bool jumped = false;
         if (state.jumpBuffer > 0.0f && state.coyote > 0.0f) {
             state.velocity.y = controller.jumpSpeed;
             ++state.jumps;
             state.jumpBuffer = 0.0f;
             state.coyote = 0.0f;
-            state.grounded = false;
+            jumped = true;
         }
 
-        // Soltar o botão no meio da subida aumenta a gravidade: pulo de altura variável.
-        const bool rising = state.velocity.y > 0.0f;
-        const float gravity = (rising && !state.jumpHeld)
-                                  ? controller.gravity * controller.jumpCutMultiplier
-                                  : controller.gravity;
-        state.velocity.y = std::max(state.velocity.y - gravity * dt, -controller.maxFallSpeed);
-
-        // --- movimento com colisão, um eixo por vez
-        Box self = colliderBox(transform, collider);
-        const glm::vec2 offset = self.center - glm::vec2(transform.position);
-
-        self.center.x += state.velocity.x * dt;
-        for (const Box& solid : solids) {
-            if (overlaps(self, solid)) {
-                self.center.x = state.velocity.x > 0.0f
-                                    ? solid.center.x - solid.half.x - self.half.x
-                                    : solid.center.x + solid.half.x + self.half.x;
-                state.velocity.x = 0.0f;
-            }
+        if (state.grounded && !jumped) {
+            state.velocity.y = 0.0f; // apoiado: a gravidade não acumula (nem escorrega em rampas)
+        } else {
+            // Soltar o botão no meio da subida aumenta a gravidade: pulo de altura variável.
+            const bool rising = state.velocity.y > 0.0f;
+            const float gravity = (rising && !state.jumpHeld)
+                                      ? controller.gravity * controller.jumpCutMultiplier
+                                      : controller.gravity;
+            state.velocity.y = std::max(state.velocity.y - gravity * dt, -controller.maxFallSpeed);
         }
 
-        const bool wasGrounded = state.grounded;
-        state.grounded = false;
-        self.center.y += state.velocity.y * dt;
-        for (const Box& solid : solids) {
-            if (overlaps(self, solid)) {
-                if (state.velocity.y <= 0.0f) {
-                    self.center.y = solid.center.y + solid.half.y + self.half.y;
-                    if (!wasGrounded && !state.grounded) {
-                        ++state.landings;
-                        state.landingSpeed = -state.velocity.y;
-                    }
-                    state.grounded = true;
-                } else {
-                    self.center.y = solid.center.y - solid.half.y - self.half.y;
-                }
-                state.velocity.y = 0.0f;
-            }
-        }
-
-        transform.position = glm::vec3(self.center - offset, planeZ);
+        // --- movimento com colisão (mover do Box2D: paredes, rampas, objetos)
+        const glm::vec2 scale{transform.scale};
+        const glm::vec2 offset = collider.offset * scale;
+        const glm::vec2 halfSize = glm::abs(collider.size * scale) * 0.5f;
+        glm::vec2 center = glm::vec2(transform.position) + offset;
+        physics->moveCharacter(scene, e, controller, state, center, halfSize, jumped, dt);
+        transform.position = glm::vec3(center - offset, planeZ);
 
         // --- caiu do mundo: volta ao início sem interpolar (teleporte)
         if (transform.position.y < controller.killY) {
             transform.position = state.spawn;
             state.velocity = glm::vec3(0.0f);
             state.grounded = false;
+            physics->teleportCharacter(e, glm::vec2(state.spawn) + offset);
             if (auto* interpolation = registry.try_get<InterpolationComponent>(e)) {
                 interpolation->previous = transform.position;
                 interpolation->render = transform.position;

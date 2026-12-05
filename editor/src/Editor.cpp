@@ -69,6 +69,9 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Cylinder:             return "Cilindro";
     case EntityPreset::Lamp:                 return "Lâmpada";
     case EntityPreset::Sound:                return "Som";
+    case EntityPreset::PhysicsCrate:         return "Caixa física";
+    case EntityPreset::PhysicsBall:          return "Bola física";
+    case EntityPreset::Ramp:                 return "Rampa";
     case EntityPreset::Platform:             return "Plataforma";
     case EntityPreset::Character:            return "Personagem";
     case EntityPreset::Camera:               return "Câmera lateral";
@@ -88,6 +91,7 @@ Editor::Editor(Application& app)
     tools_.snap = settings_.snap;
     tools_.lockToGameplayPlane = settings_.lockToGameplayPlane;
     tools_.showGrid = settings_.showGrid;
+    tools_.showColliders = settings_.showColliders;
     tools_.snapMove = settings_.snapMove;
     tools_.snapRotate = settings_.snapRotate;
     tools_.snapScale = settings_.snapScale;
@@ -109,6 +113,7 @@ void Editor::saveSettings() {
     settings_.snap = tools_.snap;
     settings_.lockToGameplayPlane = tools_.lockToGameplayPlane;
     settings_.showGrid = tools_.showGrid;
+    settings_.showColliders = tools_.showColliders;
     settings_.snapMove = tools_.snapMove;
     settings_.snapRotate = tools_.snapRotate;
     settings_.snapScale = tools_.snapScale;
@@ -281,6 +286,38 @@ Entity Editor::buildPreset(EntityPreset preset) {
         e.add<PointLightComponent>();
         break;
     }
+    case EntityPreset::PhysicsCrate: {
+        layer(DepthLayer::Gameplay);
+        auto& renderer = mesh("cube", {0.42f, 0.27f, 0.15f, 1.0f});
+        renderer.roughness = 0.7f;
+        e.add<BoxCollider2DComponent>();
+        RigidBody2DComponent body;
+        body.mass = 25.0f;
+        e.add<RigidBody2DComponent>(body);
+        transform.position.y += 1.0f; // cai no lugar
+        break;
+    }
+    case EntityPreset::PhysicsBall: {
+        layer(DepthLayer::Gameplay);
+        transform.scale = glm::vec3(0.8f);
+        auto& renderer = mesh("sphere", {0.80f, 0.22f, 0.12f, 1.0f});
+        renderer.roughness = 0.4f;
+        CircleCollider2DComponent circle;
+        circle.restitution = 0.5f;
+        e.add<CircleCollider2DComponent>(circle);
+        RigidBody2DComponent body;
+        body.mass = 4.0f;
+        e.add<RigidBody2DComponent>(body);
+        transform.position.y += 1.5f;
+        break;
+    }
+    case EntityPreset::Ramp:
+        layer(DepthLayer::Gameplay);
+        transform.scale = {6.0f, 0.4f, 2.5f};
+        transform.rotation.z = 20.0f;
+        mesh("cube", {0.45f, 0.43f, 0.40f, 1.0f}).roughness = 0.85f;
+        e.add<BoxCollider2DComponent>();
+        break;
     case EntityPreset::Sound: {
         layer(DepthLayer::Gameplay);
         AudioSourceComponent source;

@@ -350,13 +350,77 @@ void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
     }
 }
 
+// Atrito e quique: comuns aos colisores.
+void surfaceProperties(Editor& ed, float& friction, float& restitution) {
+    ui::sliderProperty(ed, "Atrito", friction, 0.0f, 1.5f, "Ajustar colisor", "%.2f",
+                       "0 = gelo; 0,6 = madeira; acima de 1 = borracha.");
+    ui::sliderProperty(ed, "Quique", restitution, 0.0f, 1.0f, "Ajustar colisor", "%.2f",
+                       "0 = não quica; 1 = quica sem perder altura.");
+}
+
+void colliderHint(const Entity& entity) {
+    const auto* layer = entity.tryGet<LayerComponent>();
+    if (layer && layer->layer != DepthLayer::Gameplay) {
+        ImGui::TextColored(theme::kWarning, "Fora do plano de jogo: este colisor não colide.");
+    } else if (!entity.has<RigidBody2DComponent>() && !entity.has<CharacterControllerComponent>()) {
+        ImGui::TextDisabled("Parte fixa do cenário. Adicione \"Corpo físico\" para cair e ser empurrado.");
+    }
+}
+
 void drawComponent(DrawContext& ctx, BoxCollider2DComponent& c) {
     if (ui::beginProperties("props")) {
         ui::vec2Property(ctx.editor, "Tamanho", c.size, 0.01f, "Ajustar colisor");
         ui::vec2Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        if (!ctx.entity.has<CharacterControllerComponent>()) {
+            surfaceProperties(ctx.editor, c.friction, c.restitution);
+        }
         ui::endProperties();
     }
-    ImGui::TextDisabled("Em unidades locais (multiplicado pela escala).");
+    ImGui::TextDisabled("Em unidades locais (multiplicado pela escala). Gire em Z para rampas.");
+    colliderHint(ctx.entity);
+}
+
+void drawComponent(DrawContext& ctx, CircleCollider2DComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::floatProperty(ctx.editor, "Raio", c.radius, 0.005f, 0.01f, 100.0f, "Ajustar colisor", "%.3f");
+        ui::vec2Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        surfaceProperties(ctx.editor, c.friction, c.restitution);
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("O raio é multiplicado pela maior escala entre X e Y.");
+    colliderHint(ctx.entity);
+}
+
+void drawComponent(DrawContext& ctx, RigidBody2DComponent& c) {
+    Editor& ed = ctx.editor;
+    if (!ctx.entity.has<BoxCollider2DComponent>() && !ctx.entity.has<CircleCollider2DComponent>()) {
+        ImGui::TextColored(theme::kWarning, "Sem colisor: adicione um colisor caixa ou círculo.");
+    }
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Tipo", "Dinâmico cai e é empurrado. Cinemático segue a transformação e "
+                                "empurra os outros (plataformas móveis). Estático não se move.");
+        if (ImGui::BeginCombo("##tipo", bodyTypeLabel(c.type))) {
+            for (const BodyType type : {BodyType::Dynamic, BodyType::Kinematic, BodyType::Static}) {
+                if (ImGui::Selectable(bodyTypeLabel(type), type == c.type) && type != c.type) {
+                    ed.execute("Mudar tipo de corpo", [&] { c.type = type; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (c.type == BodyType::Dynamic) {
+            ui::floatProperty(ed, "Massa", c.mass, 0.1f, 0.01f, 100000.0f, "Ajustar corpo", "%.1f kg",
+                              "O personagem tem 70 kg: objetos bem mais pesados quase não se movem.");
+            ui::floatProperty(ed, "Escala da gravidade", c.gravityScale, 0.01f, -10.0f, 10.0f, "Ajustar corpo", "%.2f");
+            ui::floatProperty(ed, "Amortecimento", c.linearDamping, 0.01f, 0.0f, 100.0f, "Ajustar corpo", "%.2f",
+                              "Freio no movimento (como ar ou água).");
+            ui::floatProperty(ed, "Amort. de giro", c.angularDamping, 0.01f, 0.0f, 100.0f, "Ajustar corpo", "%.2f");
+            ui::checkboxProperty(ed, "Sem rotação", c.fixedRotation, "Ajustar corpo",
+                                 "Não gira: caixas que só deslizam quando empurradas.");
+            ui::checkboxProperty(ed, "Rápido (bala)", c.bullet, "Ajustar corpo",
+                                 "Para objetos pequenos e rápidos não atravessarem paredes finas.");
+        }
+        ui::endProperties();
+    }
 }
 
 void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
@@ -371,6 +435,10 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
         ui::floatProperty(ed, "Velocidade", c.runSpeed, 0.05f, 0.0f, 50.0f, "Ajustar personagem", "%.2f m/s");
         ui::floatProperty(ed, "Acel. no chão", c.groundAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
         ui::floatProperty(ed, "Acel. no ar", c.airAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
+        ui::floatProperty(ed, "Rampa máxima", c.maxSlope, 0.5f, 0.0f, 89.0f, "Ajustar personagem", "%.0f°",
+                          "Rampas até esta inclinação são chão; mais íngremes são parede.");
+        ui::floatProperty(ed, "Massa", c.mass, 0.5f, 1.0f, 10000.0f, "Ajustar personagem", "%.0f kg",
+                          "Força para empurrar objetos e peso sobre eles.");
         ui::endProperties();
     }
     ImGui::SeparatorText("Pulo");

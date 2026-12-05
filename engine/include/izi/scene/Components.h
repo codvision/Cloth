@@ -23,6 +23,7 @@
 #include <glm/vec4.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 namespace izi {
@@ -175,14 +176,49 @@ struct ParentComponent {
     UUID parent;
 };
 
-// Caixa de colisão no plano de jogo (XY). Tamanho em unidades locais, multiplicado pela escala.
-// A rotação é ignorada por enquanto (colisão AABB).
+// Colisores no plano de jogo (XY). Só a camada de jogo colide. O tamanho é local,
+// multiplicado pela escala; a rotação em Z da entidade gira a caixa (rampas!).
+// Sem RigidBody2DComponent, o colisor é parte fixa do cenário.
 struct BoxCollider2DComponent {
     static constexpr const char* kKey = "boxCollider2D";
-    static constexpr const char* kLabel = "Colisor 2D";
+    static constexpr const char* kLabel = "Colisor caixa 2D";
 
     glm::vec2 size{1.0f};
     glm::vec2 offset{0.0f};
+    float friction = 0.6f;
+    float restitution = 0.0f; // 0 = não quica, 1 = quica sem perder energia
+};
+
+struct CircleCollider2DComponent {
+    static constexpr const char* kKey = "circleCollider2D";
+    static constexpr const char* kLabel = "Colisor círculo 2D";
+
+    float radius = 0.5f; // multiplicado pela maior escala entre X e Y
+    glm::vec2 offset{0.0f};
+    float friction = 0.6f;
+    float restitution = 0.0f;
+};
+
+enum class BodyType : std::uint8_t {
+    Static,    // não se move (igual a não ter corpo)
+    Dynamic,   // cai, rola e é empurrado
+    Kinematic, // segue a transformação (plataformas móveis), empurra os dinâmicos
+};
+const char* bodyTypeKey(BodyType type);   // "static", "dynamic", "kinematic"
+const char* bodyTypeLabel(BodyType type); // "Estático", "Dinâmico", "Cinemático"
+
+// Corpo físico (Box2D) para os colisores da entidade.
+struct RigidBody2DComponent {
+    static constexpr const char* kKey = "rigidBody2D";
+    static constexpr const char* kLabel = "Corpo físico";
+
+    BodyType type = BodyType::Dynamic;
+    float mass = 20.0f; // kg (o personagem tem 70)
+    float gravityScale = 1.0f;
+    float linearDamping = 0.0f;
+    float angularDamping = 0.1f;
+    bool fixedRotation = false; // não gira (caixas que só deslizam)
+    bool bullet = false;        // objetos rápidos e pequenos: não atravessam paredes finas
 };
 
 struct CharacterControllerComponent {
@@ -200,6 +236,8 @@ struct CharacterControllerComponent {
     float coyoteTime = 0.10f;         // ainda pode pular logo após sair da borda
     float jumpBufferTime = 0.12f;     // pulo apertado um pouco antes de tocar o chão vale
     float killY = -20.0f;             // abaixo disso, volta ao ponto inicial
+    float maxSlope = 50.0f;           // graus: rampas até aqui são chão; acima, parede
+    float mass = 70.0f;               // kg: força ao empurrar objetos e peso sobre eles
 };
 
 struct SideCameraComponent {
@@ -217,6 +255,10 @@ struct SideCameraComponent {
 struct InterpolationComponent {
     glm::vec3 previous{0.0f}; // posição no passo fixo anterior
     glm::vec3 render{0.0f};   // posição interpolada usada para desenhar
+    // Corpos físicos também giram: rotação em Z interpolada (graus).
+    bool rotation = false;
+    float previousAngle = 0.0f;
+    float renderAngle = 0.0f;
 };
 
 struct CharacterStateComponent {
@@ -231,6 +273,7 @@ struct CharacterStateComponent {
     std::uint32_t jumps = 0;
     std::uint32_t landings = 0;
     float landingSpeed = 0.0f; // velocidade de queda no último pouso (m/s)
+    glm::vec2 groundNormal{0.0f, 1.0f}; // inclinação do chão (rampas)
 };
 
 // Estado de execução do áudio (criado em beginPlay).
@@ -271,6 +314,7 @@ struct TypeList {};
 using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
-             BoxCollider2DComponent, CharacterControllerComponent, SideCameraComponent>;
+             BoxCollider2DComponent, CircleCollider2DComponent, RigidBody2DComponent,
+             CharacterControllerComponent, SideCameraComponent>;
 
 } // namespace izi

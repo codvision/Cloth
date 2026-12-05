@@ -3,6 +3,7 @@
 #include "izi/core/UUID.h"
 #include "izi/scene/CameraData.h"
 #include "izi/scene/Entity.h"
+#include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Environment.h"
 #include "izi/scene/PlayerInput.h"
 #include "izi/world/GameplayPlane.h"
@@ -65,9 +66,14 @@ public:
     const Environment& environment() const { return environment_; }
     GameplayPlane& gameplayPlane() { return plane_; }
     const GameplayPlane& gameplayPlane() const { return plane_; }
+    PhysicsSettings& physicsSettings() { return physicsSettings_; }
+    const PhysicsSettings& physicsSettings() const { return physicsSettings_; }
 
     // ---- Simulação -------------------------------------------------------
     bool isPlaying() const { return playing_; }
+    // Mundo de física: existe só durante o jogo (nullptr ao editar).
+    PhysicsWorld* physics() { return physics_.get(); }
+    const PhysicsWorld* physics() const { return physics_.get(); }
     void beginPlay();
     void endPlay();
     void update(float dt, const PlayerInput& input);
@@ -79,8 +85,9 @@ public:
     std::optional<CameraData> activeCamera() const;
 
     // Matriz/posição para desenhar (já interpoladas durante o jogo e com os pais aplicados).
-    glm::mat4 localMatrix(entt::entity handle) const;
-    glm::mat4 worldMatrix(entt::entity handle) const;
+    // Com interpolated = false: o estado da simulação no último passo fixo (física).
+    glm::mat4 localMatrix(entt::entity handle, bool interpolated = true) const;
+    glm::mat4 worldMatrix(entt::entity handle, bool interpolated = true) const;
     glm::vec3 worldPosition(entt::entity handle) const;
 
     entt::registry& registry() { return registry_; }
@@ -98,6 +105,8 @@ private:
     std::string name_ = "Sem título";
     Environment environment_;
     GameplayPlane plane_;
+    PhysicsSettings physicsSettings_;
+    std::unique_ptr<PhysicsWorld> physics_;
     bool playing_ = false;
 };
 

@@ -194,10 +194,52 @@ void read(const json& j, CharacterAudioComponent& c) {
 void write(json& j, const BoxCollider2DComponent& c) {
     j["size"] = vec(c.size);
     j["offset"] = vec(c.offset);
+    j["friction"] = number(c.friction);
+    j["restitution"] = number(c.restitution);
 }
 void read(const json& j, BoxCollider2DComponent& c) {
     read(j, "size", c.size);
     read(j, "offset", c.offset);
+    read(j, "friction", c.friction);
+    read(j, "restitution", c.restitution);
+}
+
+void write(json& j, const CircleCollider2DComponent& c) {
+    j["radius"] = number(c.radius);
+    j["offset"] = vec(c.offset);
+    j["friction"] = number(c.friction);
+    j["restitution"] = number(c.restitution);
+}
+void read(const json& j, CircleCollider2DComponent& c) {
+    read(j, "radius", c.radius);
+    read(j, "offset", c.offset);
+    read(j, "friction", c.friction);
+    read(j, "restitution", c.restitution);
+}
+
+void write(json& j, const RigidBody2DComponent& c) {
+    j["type"] = bodyTypeKey(c.type);
+    j["mass"] = number(c.mass);
+    j["gravityScale"] = number(c.gravityScale);
+    j["linearDamping"] = number(c.linearDamping);
+    j["angularDamping"] = number(c.angularDamping);
+    j["fixedRotation"] = c.fixedRotation;
+    j["bullet"] = c.bullet;
+}
+void read(const json& j, RigidBody2DComponent& c) {
+    std::string type;
+    read(j, "type", type);
+    for (const BodyType candidate : {BodyType::Static, BodyType::Dynamic, BodyType::Kinematic}) {
+        if (type == bodyTypeKey(candidate)) {
+            c.type = candidate;
+        }
+    }
+    read(j, "mass", c.mass);
+    read(j, "gravityScale", c.gravityScale);
+    read(j, "linearDamping", c.linearDamping);
+    read(j, "angularDamping", c.angularDamping);
+    read(j, "fixedRotation", c.fixedRotation);
+    read(j, "bullet", c.bullet);
 }
 
 void write(json& j, const CharacterControllerComponent& c) {
@@ -212,6 +254,8 @@ void write(json& j, const CharacterControllerComponent& c) {
     j["coyoteTime"] = number(c.coyoteTime);
     j["jumpBufferTime"] = number(c.jumpBufferTime);
     j["killY"] = number(c.killY);
+    j["maxSlope"] = number(c.maxSlope);
+    j["mass"] = number(c.mass);
 }
 void read(const json& j, CharacterControllerComponent& c) {
     read(j, "playerControlled", c.playerControlled);
@@ -225,6 +269,8 @@ void read(const json& j, CharacterControllerComponent& c) {
     read(j, "coyoteTime", c.coyoteTime);
     read(j, "jumpBufferTime", c.jumpBufferTime);
     read(j, "killY", c.killY);
+    read(j, "maxSlope", c.maxSlope);
+    read(j, "mass", c.mass);
 }
 
 void write(json& j, const SideCameraComponent& c) {
@@ -387,6 +433,8 @@ std::string SceneSerializer::toString(const Scene& scene) {
         {"name", scene.name()},
         {"gameplayPlane", {{"z", number(scene.gameplayPlane().z)}}},
         {"environment", writeEnvironment(scene.environment())},
+        {"physics", {{"gravity", vec(scene.physicsSettings().gravity)},
+                     {"subSteps", scene.physicsSettings().subSteps}}},
         {"entities", std::move(entities)},
     };
     return root.dump(2) + "\n";
@@ -414,6 +462,12 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
         }
         if (const auto it = root.find("environment"); it != root.end() && it->is_object()) {
             readEnvironment(*it, loaded.environment());
+        }
+        if (const auto it = root.find("physics"); it != root.end() && it->is_object()) {
+            read(*it, "gravity", loaded.physicsSettings().gravity);
+            if (const auto steps = it->find("subSteps"); steps != it->end() && steps->is_number_integer()) {
+                loaded.physicsSettings().subSteps = std::clamp(steps->get<int>(), 1, 16);
+            }
         }
         if (const auto it = root.find("entities"); it != root.end() && it->is_array()) {
             for (const json& item : *it) {

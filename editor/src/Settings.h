@@ -17,6 +17,7 @@ struct EditorSettings {
 
     bool reopenLastScene = true; // ao abrir o editor sem argumentos
     bool showGrid = true;        // grade do plano de jogo no viewport
+    bool showColliders = false;  // contorno de todos os colisores 2D
 
     // Ferramentas
     bool snap = false;

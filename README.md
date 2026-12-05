@@ -12,11 +12,11 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 2D no plano de jogo (Box2D: rampas, caixas empurráveis, pilhas, bolas), projetos. Não depende de janela nem de GPU e é testado sem tela. |
 | **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
 | **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets (com prévia de sons). Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física do personagem, câmera, geometria, modelos glTF, animação, áudio. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem, rampas, empurrar, pilhas), câmera, geometria, modelos glTF, animação, áudio. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
@@ -36,7 +36,7 @@ sudo apt install build-essential cmake ninja-build git glslang-tools \
 ```
 
 Você precisa de um driver Vulkan (Mesa, NVIDIA ou AMD). As outras dependências
-(SDL3, GLM, EnTT, nlohmann/json, Dear ImGui, ImGuizmo, cgltf, stb, doctest) são baixadas
+(SDL3, GLM, EnTT, nlohmann/json, Box2D, Dear ImGui, ImGuizmo, cgltf, stb, doctest) são baixadas
 pelo CMake em versões fixas.
 
 ```bash
@@ -71,6 +71,7 @@ e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
 | Prefab | Botão direito na entidade → **Salvar como prefab**. Ele vai para `prefabs/`. Arraste-o do painel Assets para a cena. |
 | Usar um modelo | Arraste um `.glb`/`.gltf` do painel Assets para a cena, ou use **Arquivo → Importar modelo ou som...** |
 | Sons | Clique duplo num `.wav`/`.ogg` no painel Assets para ouvir. Arraste-o para a cena para criar um som. O botão de alto-falante (canto da barra) liga e desliga o som do editor. |
+| Física | Crie **Caixa física**, **Bola física** ou **Rampa** em **+ Criar**. Um colisor sem **Corpo físico** é estático. O botão de colisores na barra da Cena mostra todos os contornos. |
 | Desfazer / refazer | **Ctrl+Z** / **Ctrl+Y** |
 | Nova / abrir / salvar | **Ctrl+N** / **Ctrl+O** / **Ctrl+S** (Ctrl+Shift+S: salvar como) |
 | Jogar / pausar / avançar quadro | **F5** / **F6** / **F7** |

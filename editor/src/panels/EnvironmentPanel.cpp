@@ -3,6 +3,8 @@
 #include "Editor.h"
 #include "Widgets.h"
 
+#include <cmath>
+
 namespace izi::editor {
 
 void EnvironmentPanel::draw(Editor& editor, bool* open) {
@@ -73,6 +75,24 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
                            "Escurece as bordas da imagem.");
         ui::checkboxProperty(editor, "Antisserrilhado", env.antialiasing, kUndo,
                              "FXAA: suaviza bordas serrilhadas.");
+        ui::endProperties();
+    }
+
+    ImGui::SeparatorText("Física");
+    if (ui::beginProperties("fisica")) {
+        PhysicsSettings& physics = scene.physicsSettings();
+        if (ui::floatProperty(editor, "Gravidade", physics.gravity.y, 0.1f, -200.0f, 200.0f, kUndo, "%.1f m/s²",
+                              "Para corpos físicos (caixas, bolas). Personagens usam a gravidade "
+                              "do componente Personagem.")) {
+            if (PhysicsWorld* world = scene.physics()) {
+                world->setGravity(physics.gravity);
+            }
+        }
+        float steps = static_cast<float>(physics.subSteps);
+        if (ui::floatProperty(editor, "Subpassos", steps, 0.05f, 1.0f, 16.0f, kUndo, "%.0f",
+                              "Mais subpassos deixam pilhas de caixas mais estáveis, com mais custo.")) {
+            physics.subSteps = static_cast<int>(std::lround(steps));
+        }
         ui::endProperties();
     }
 

@@ -500,6 +500,80 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             dl->AddLine(points[i], points[(i + 1) % kSegments], color, 1.5f);
         }
     };
+    // Colisores 2D: contorno no plano XY, com a rotação em Z da entidade.
+    const auto drawCollider = [&](Entity entity, bool isSelected) {
+        const auto* box = entity.tryGet<BoxCollider2DComponent>();
+        const auto* circle = entity.tryGet<CircleCollider2DComponent>();
+        if (!box && !circle) {
+            return;
+        }
+        const glm::mat4 world = scene.worldMatrix(entity.handle());
+        const glm::vec3 position{world[3]};
+        const glm::vec2 axisX{world[0]};
+        const float angle = std::atan2(axisX.y, axisX.x);
+        const glm::vec2 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1]))};
+        const glm::vec2 right{std::cos(angle), std::sin(angle)};
+        const glm::vec2 up{-right.y, right.x};
+        ImVec4 tint{0.35f, 0.85f, 0.40f, 1.0f}; // estático
+        if (entity.has<CharacterControllerComponent>()) {
+            tint = {0.40f, 0.70f, 1.0f, 1.0f};
+        } else if (const auto* body = entity.tryGet<RigidBody2DComponent>()) {
+            tint = body->type == BodyType::Kinematic ? ImVec4{0.80f, 0.55f, 1.0f, 1.0f}
+                                                     : ImVec4{1.0f, 0.62f, 0.22f, 1.0f};
+        }
+        const ImU32 color = ui::color(tint, isSelected ? 0.95f : 0.6f);
+        const float width = isSelected ? 2.0f : 1.25f;
+        const auto at = [&](glm::vec2 local) {
+            const glm::vec2 p = glm::vec2(position) + right * local.x + up * local.y;
+            return toScreen({p.x, p.y, position.z}, false);
+        };
+        if (box) {
+            const glm::vec2 half = box->size * scale * 0.5f;
+            const glm::vec2 offset = box->offset * scale;
+            const glm::vec2 local[] = {offset + glm::vec2(-half.x, -half.y), offset + glm::vec2(half.x, -half.y),
+                                       offset + glm::vec2(half.x, half.y), offset + glm::vec2(-half.x, half.y)};
+            ImVec2 points[4];
+            for (int i = 0; i < 4; ++i) {
+                const auto p = at(local[i]);
+                if (!p) {
+                    return;
+                }
+                points[i] = *p;
+            }
+            dl->AddPolyline(points, 4, color, ImDrawFlags_Closed, width);
+        }
+        if (circle) {
+            const float radius = circle->radius * std::max(scale.x, scale.y);
+            const glm::vec2 offset = circle->offset * scale;
+            constexpr int kSegments = 40;
+            ImVec2 points[kSegments];
+            for (int i = 0; i < kSegments; ++i) {
+                const float a = static_cast<float>(i) / kSegments * glm::two_pi<float>();
+                const auto p = at(offset + glm::vec2(std::cos(a), std::sin(a)) * radius);
+                if (!p) {
+                    return;
+                }
+                points[i] = *p;
+            }
+            dl->AddPolyline(points, kSegments, color, ImDrawFlags_Closed, width);
+            // Raio marcado: mostra a rotação da bola.
+            if (const auto c = at(offset), r = at(offset + glm::vec2(radius, 0.0f)); c && r) {
+                dl->AddLine(*c, *r, color, width);
+            }
+        }
+    };
+    if (editor.tools().showColliders) {
+        for (entt::entity handle : scene.entities()) {
+            Entity entity = scene.wrap(handle);
+            if (entity != selected) {
+                drawCollider(entity, false);
+            }
+        }
+    }
+    if (selected) {
+        drawCollider(selected, true);
+    }
+
     if (selected) {
         const glm::vec3 center = scene.worldPosition(selected.handle());
         if (const auto* light = selected.tryGet<PointLightComponent>()) {
@@ -606,6 +680,11 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
         ImGui::SameLine();
         if (ui::iconButton("##grade", ui::Icon::Grid, tools.showGrid, "Mostrar a grade do plano de jogo")) {
             tools.showGrid = !tools.showGrid;
+        }
+        ImGui::SameLine();
+        if (ui::iconButton("##colisores", ui::Icon::Collider, tools.showColliders,
+                           "Mostrar todos os colisores\nVerde: estático · Laranja: dinâmico · Azul: personagem")) {
+            tools.showColliders = !tools.showColliders;
         }
         ImGui::SameLine();
         if (ui::iconButton("##plano", ui::Icon::Plane, tools.lockToGameplayPlane,

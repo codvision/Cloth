@@ -50,7 +50,20 @@ FetchContent_Declare(stb
     GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
     SOURCE_SUBDIR _sem_cmake)
 
-FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb)
+# --- Box2D v3: física 2D no plano de jogo (corpos, colisores, mover do personagem)
+set(BOX2D_SAMPLES OFF CACHE BOOL "" FORCE)
+set(BOX2D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
+set(BOX2D_VALIDATE OFF CACHE BOOL "" FORCE)
+set(BOX2D_PROFILE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(box2d
+    GIT_REPOSITORY https://github.com/erincatto/box2d.git
+    GIT_TAG v3.2.0
+    GIT_SHALLOW TRUE
+    SYSTEM)
+
+FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb box2d)
 
 # Implementações das bibliotecas de um cabeçalho só, compiladas uma vez, sem nossos avisos.
 add_library(izi_thirdparty STATIC ${CMAKE_CURRENT_LIST_DIR}/thirdparty.c)

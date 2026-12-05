@@ -544,6 +544,7 @@ void EditorLayer::drawModals() {
         ImGui::Checkbox("Reabrir a última cena", &settings.reopenLastScene);
         ImGui::SeparatorText("Viewport");
         ImGui::Checkbox("Mostrar a grade do plano de jogo", &tools.showGrid);
+        ImGui::Checkbox("Mostrar todos os colisores", &tools.showColliders);
         ImGui::Checkbox("Travar no plano de jogo", &tools.lockToGameplayPlane);
         ImGui::SeparatorText("Encaixe (Ctrl ou botão de encaixe)");
         ImGui::SetNextItemWidth(ui::em(8.0f));

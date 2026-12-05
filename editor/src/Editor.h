@@ -37,10 +37,14 @@ enum class EntityPreset {
     ForegroundSilhouette,
     Lamp,
     Sound,
+    PhysicsCrate,
+    PhysicsBall,
+    Ramp,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
+    EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
     EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
@@ -52,6 +56,7 @@ struct ToolSettings {
     bool lockToGameplayPlane = true; // objetos do plano de jogo só se movem em X/Y
     bool gameCameraInPlay = true;    // no modo de jogo, mostra a câmera do jogo
     bool showGrid = true;            // grade do plano de jogo
+    bool showColliders = false;      // contorno de todos os colisores (a seleção sempre mostra)
     float snapMove = 0.5f;
     float snapRotate = 15.0f;
     float snapScale = 0.25f;

@@ -223,6 +223,8 @@ void Scene::clear() {
     name_ = "Sem título";
     environment_ = {};
     plane_ = {};
+    physicsSettings_ = {};
+    physics_.reset();
     playing_ = false;
 }
 
@@ -248,6 +250,9 @@ void Scene::beginPlay() {
         registry_.emplace_or_replace<AnimatorStateComponent>(e, state);
     }
 
+    physics_ = std::make_unique<PhysicsWorld>(physicsSettings_);
+    physics_->sync(*this, 0.0f);
+
     for (auto e : registry_.view<AudioSourceComponent>()) {
         registry_.emplace_or_replace<AudioSourceStateComponent>(e);
     }
@@ -265,6 +270,7 @@ void Scene::beginPlay() {
 
 void Scene::endPlay() {
     playing_ = false;
+    physics_.reset();
     registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent,
                     AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent>();
 }
@@ -283,8 +289,11 @@ void Scene::fixedUpdate(float dt) {
     for (auto [e, transform, interpolation] :
          registry_.view<TransformComponent, InterpolationComponent>().each()) {
         interpolation.previous = transform.position;
+        interpolation.previousAngle = transform.rotation.z;
     }
+    physics_->sync(*this, dt);
     systems::stepCharacters(*this, dt);
+    physics_->step(*this, dt);
 }
 
 void Scene::lateUpdate(float dt, float alpha) {
@@ -294,6 +303,7 @@ void Scene::lateUpdate(float dt, float alpha) {
     for (auto [e, transform, interpolation] :
          registry_.view<TransformComponent, InterpolationComponent>().each()) {
         interpolation.render = glm::mix(interpolation.previous, transform.position, alpha);
+        interpolation.renderAngle = glm::mix(interpolation.previousAngle, transform.rotation.z, alpha);
     }
     systems::updateSideCameras(*this, dt);
 }
@@ -320,19 +330,22 @@ std::optional<CameraData> Scene::activeCamera() const {
     return preview.data();
 }
 
-glm::mat4 Scene::localMatrix(entt::entity handle) const {
+glm::mat4 Scene::localMatrix(entt::entity handle, bool interpolated) const {
     TransformComponent transform = registry_.get<TransformComponent>(handle);
-    if (const auto* interpolation = registry_.try_get<InterpolationComponent>(handle)) {
+    if (const auto* interpolation = registry_.try_get<InterpolationComponent>(handle); interpolation && interpolated) {
         transform.position = interpolation->render;
+        if (interpolation->rotation) {
+            transform.rotation.z = interpolation->renderAngle;
+        }
     }
     return transform.matrix();
 }
 
-glm::mat4 Scene::worldMatrix(entt::entity handle) const {
-    glm::mat4 world = localMatrix(handle);
+glm::mat4 Scene::worldMatrix(entt::entity handle, bool interpolated) const {
+    glm::mat4 world = localMatrix(handle, interpolated);
     int guard = 0; // protege contra arquivos com ciclo de pais
     for (entt::entity p = parentOf(handle); p != entt::null && guard < 256; p = parentOf(p), ++guard) {
-        world = localMatrix(p) * world;
+        world = localMatrix(p, interpolated) * world;
     }
     return world;
 }
@@ -349,6 +362,8 @@ void Scene::swap(Scene& other) noexcept {
     swap(name_, other.name_);
     swap(environment_, other.environment_);
     swap(plane_, other.plane_);
+    swap(physicsSettings_, other.physicsSettings_);
+    swap(physics_, other.physics_);
     swap(playing_, other.playing_);
 }
 

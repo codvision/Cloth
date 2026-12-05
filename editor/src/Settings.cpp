@@ -87,6 +87,7 @@ EditorSettings EditorSettings::load() {
     }
     read(j, "reopenLastScene", settings.reopenLastScene);
     read(j, "showGrid", settings.showGrid);
+    read(j, "showColliders", settings.showColliders);
     read(j, "volume", settings.volume);
     read(j, "muted", settings.muted);
     read(j, "snap", settings.snap);
@@ -113,6 +114,7 @@ void EditorSettings::save() const {
     }
     j["reopenLastScene"] = reopenLastScene;
     j["showGrid"] = showGrid;
+    j["showColliders"] = showColliders;
     j["volume"] = volume;
     j["muted"] = muted;
     j["snap"] = snap;

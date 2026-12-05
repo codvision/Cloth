@@ -25,9 +25,9 @@ A IziEngine é construída em cima delas:
           └───────────────┬──────────────────┘             │
                           ▼                                ▼
           ┌──────────── izi::core ───────────────────────────┐
-          │  core/ world/ geometry/ asset/ audio/ scene/     │  GLM, EnTT, JSON,
-          │  systems/                                        │  cgltf, stb_image,
-          │                                                  │  stb_vorbis
+          │  core/ world/ geometry/ asset/ audio/ physics/   │  GLM, EnTT, JSON,
+          │  scene/ systems/                                 │  cgltf, stb_image,
+          │                                                  │  stb_vorbis, Box2D
           └──────────────────────────────────────────────────┘
 ```
 
@@ -42,6 +42,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz e caminhos relativos) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
+| `physics/` | `PhysicsWorld`: Box2D no plano de jogo (corpos, personagem, raycast) |
 | `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
@@ -106,8 +107,10 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `AudioSourceComponent` | sim | Som da cena: arquivo, grupo (efeitos, música, ambiente), volume, tom, laço, tocar ao iniciar, posicional com distância cheia e alcance |
 | `CharacterAudioComponent` | sim | Sons de pulo, pouso e passos do personagem (desta entidade ou do pai) |
 | `AnimatorComponent` | sim | Toca os clipes do modelo da entidade: um clipe fixo ou, seguindo o personagem (dela ou de um ancestral), parado/correndo/pulando/caindo. Velocidade e tempo de transição |
-| `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY |
-| `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma |
+| `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY, com atrito e quique |
+| `CircleCollider2DComponent` | sim | Círculo de colisão no plano XY (bolas, rodas, pedras) |
+| `RigidBody2DComponent` | sim | Corpo físico: estático, dinâmico ou cinemático; massa, gravidade, amortecimento, rotação travada, modo projétil. Sem ele, um colisor é estático |
+| `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma, rampa máxima e massa (para empurrar objetos) |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
 | `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
 
@@ -271,6 +274,38 @@ perder eventos entre passos fixos.
 Os sons do projeto ficam em `sons/` e passam pelo `AssetManager`, como os modelos: são
 carregados sob demanda e recarregados quando o arquivo muda.
 
+## Física
+
+A física usa o **Box2D 3** no plano XY do jogo. A profundidade (Z) é só visual, então um
+motor 2D dá colisões exatas, pilhas estáveis e custo baixo. O `PhysicsWorld` fica no
+`izi::core` e é criado em `Scene::beginPlay()`. Cada passo fixo faz, nesta ordem:
+
+1. `sync`: lê os colisores da cena e cria ou recria os corpos que mudaram. Assim, criar,
+   excluir ou mover entidades durante o jogo funciona sem passos extras.
+   - Estáticos acompanham o transform.
+   - Cinemáticos vão até o transform com a velocidade certa, para carregar quem está em cima.
+   - Dinâmicos só são teleportados quando alguém edita o transform.
+2. Personagens: `CharacterSystem` calcula a velocidade desejada e chama `moveCharacter`.
+3. `step`: o Box2D simula e as poses dos corpos dinâmicos voltam para os transforms
+   (posição XY e rotação Z), já interpolados para a imagem.
+
+O personagem é um **controlador cinemático**: uma cápsula que desliza pelos planos de
+contato (`b2World_CollideMover`, `b2SolvePlanes`, `b2World_CastMover`). Com isso:
+
+- sobe rampas até `maxSlope`; acima disso, a rampa vira parede;
+- desce rampas sem "quicar", porque gruda no chão até 0,3 m abaixo;
+- empurra objetos dinâmicos com impulso proporcional à sua `mass` e pesa sobre eles quando
+  está em cima;
+- é empurrado por objetos que caem nele, através de um corpo cinemático espelhado.
+
+A massa dos corpos é dada em kg, e a densidade sai da área do colisor. As categorias de
+colisão separam mundo, objetos dinâmicos e personagens. A gravidade e os subpassos são da
+cena (`"physics"` no arquivo, painel Ambiente → Física) e mudam ao vivo durante o jogo.
+
+No editor, a seleção sempre mostra o contorno do colisor. O botão de colisores na barra da
+Cena mostra todos: verde para estático, laranja para dinâmico, roxo para cinemático e
+azul para personagem.
+
 ## Renderização
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
@@ -353,7 +388,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] TAA, profundidade de campo por camada, color grading
 
 ### Fase 5: Física, animação e jogo
-- [ ] Jolt Physics travado no plano (rampas, objetos empurráveis)
+- [x] Física 2D no plano com Box2D: rampas, objetos empurráveis, pilhas, bolas, raycast
+- [ ] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [ ] Scripting de gameplay (Lua ou C++ com hot-reload)

@@ -2,6 +2,8 @@
 
 #include <izi/scene/Scene.h>
 
+#include <cmath>
+
 using namespace izi;
 
 namespace {
@@ -44,7 +46,8 @@ TEST_CASE("Personagem cai e para em cima do chão") {
     World world;
     world.step({}, 120);
     CHECK(world.state().grounded);
-    CHECK(world.position().y == doctest::Approx(0.85f)); // metade da altura acima de y = 0
+    // Metade da altura acima de y = 0. O Box2D trabalha com uma folga de contato de 5 mm.
+    CHECK(std::abs(world.position().y - 0.85f) < 0.01f);
 }
 
 TEST_CASE("Personagem anda para a direita") {
@@ -93,7 +96,8 @@ TEST_CASE("Parede bloqueia o movimento") {
     wall.add<BoxCollider2DComponent>();
 
     world.step({.moveX = 1.0f}, 180);
-    CHECK(world.position().x == doctest::Approx(2.5f - 0.35f));
+    CHECK(std::abs(world.position().x - (2.5f - 0.35f)) < 0.01f); // rente à parede (folga de 5 mm)
+    CHECK(world.state().velocity.x == doctest::Approx(0.0f)); // parou de forçar contra ela
 }
 
 TEST_CASE("Objetos fora do plano de jogo não colidem") {

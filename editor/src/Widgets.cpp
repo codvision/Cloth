@@ -121,6 +121,20 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
         }
         break;
     }
+    case Icon::Collider: {
+        // Caixa tracejada com um círculo: contorno de colisão.
+        const float r = s * 0.8f;
+        const ImVec2 corners[] = {{c.x - r, c.y - r}, {c.x + r, c.y - r}, {c.x + r, c.y + r}, {c.x - r, c.y + r}};
+        for (int i = 0; i < 4; ++i) {
+            const ImVec2 a = corners[i];
+            const ImVec2 b = corners[(i + 1) % 4];
+            const ImVec2 d{(b.x - a.x) / 4.0f, (b.y - a.y) / 4.0f};
+            dl->AddLine(a, {a.x + d.x, a.y + d.y}, col, t);
+            dl->AddLine({a.x + d.x * 3.0f, a.y + d.y * 3.0f}, b, col, t);
+        }
+        dl->AddCircle(c, s * 0.38f, col, 16, t);
+        break;
+    }
     case Icon::Plus:
         dl->AddLine({c.x - s * 0.6f, c.y}, {c.x + s * 0.6f, c.y}, col, t * 1.2f);
         dl->AddLine({c.x, c.y - s * 0.6f}, {c.x, c.y + s * 0.6f}, col, t * 1.2f);
