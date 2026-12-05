@@ -63,13 +63,22 @@ void stepCharacters(Scene& scene, float dt) {
             state.coyote = 0.0f;
             jumped = true;
         }
+        if (state.launchPending) {
+            state.launchPending = false;
+            state.launched = true;
+            state.coyote = 0.0f;
+            jumped = true;
+        }
 
         if (state.grounded && !jumped) {
             state.velocity.y = 0.0f; // apoiado: a gravidade não acumula (nem escorrega em rampas)
         } else {
             // Soltar o botão no meio da subida aumenta a gravidade: pulo de altura variável.
             const bool rising = state.velocity.y > 0.0f;
-            const float gravity = (rising && !state.jumpHeld)
+            if (!rising) {
+                state.launched = false;
+            }
+            const float gravity = (rising && !state.jumpHeld && !state.launched)
                                       ? controller.gravity * controller.jumpCutMultiplier
                                       : controller.gravity;
             state.velocity.y = std::max(state.velocity.y - gravity * dt, -controller.maxFallSpeed);

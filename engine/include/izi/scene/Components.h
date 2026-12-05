@@ -24,7 +24,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <variant>
 
 namespace izi {
 
@@ -103,6 +105,7 @@ struct MeshRendererComponent {
     glm::vec3 emissive{1.0f, 1.0f, 1.0f};
     float emissiveIntensity = 0.0f; // 0 = não emite luz
     bool castShadows = true;
+    bool visible = true; // invisível: não desenha nem projeta sombra (scripts ligam/desligam)
 };
 
 // Luz pontual (lâmpadas, tochas, telas). Ilumina tudo dentro do alcance, sem sombra
@@ -250,6 +253,20 @@ struct SideCameraComponent {
 };
 
 // ---------------------------------------------------------------------------
+// Script de jogo (Lua). As propriedades declaradas no script (`properties = {...}`)
+// podem ser ajustadas por entidade: aqui ficam só os valores que mudaram.
+// ---------------------------------------------------------------------------
+using ScriptValue = std::variant<double, bool, std::string>;
+
+struct ScriptComponent {
+    static constexpr const char* kKey = "script";
+    static constexpr const char* kLabel = "Script";
+
+    std::string path; // caminho no projeto ("scripts/porta.lua")
+    std::map<std::string, ScriptValue> properties;
+};
+
+// ---------------------------------------------------------------------------
 // Estado de execução (criado no beginPlay; nunca salvo)
 // ---------------------------------------------------------------------------
 struct InterpolationComponent {
@@ -274,12 +291,21 @@ struct CharacterStateComponent {
     std::uint32_t landings = 0;
     float landingSpeed = 0.0f; // velocidade de queda no último pouso (m/s)
     glm::vec2 groundNormal{0.0f, 1.0f}; // inclinação do chão (rampas)
+    // Impulso para cima vindo de fora (script: trampolim, explosão). Vale como um pulo
+    // que não é cortado ao soltar o botão.
+    bool launchPending = false;
+    bool launched = false;
 };
 
 // Estado de execução do áudio (criado em beginPlay).
 struct AudioSourceStateComponent {
     std::uint32_t voice = 0; // VoiceId do mixer
     bool started = false;
+    // Pedidos de scripts (contadores: nenhum pedido se perde entre quadros).
+    std::uint32_t playRequests = 0;
+    std::uint32_t playHandled = 0;
+    std::uint32_t stopRequests = 0;
+    std::uint32_t stopHandled = 0;
 };
 
 struct CharacterAudioStateComponent {
@@ -315,6 +341,6 @@ using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxCollider2DComponent, CircleCollider2DComponent, RigidBody2DComponent,
-             CharacterControllerComponent, SideCameraComponent>;
+             CharacterControllerComponent, SideCameraComponent, ScriptComponent>;
 
 } // namespace izi

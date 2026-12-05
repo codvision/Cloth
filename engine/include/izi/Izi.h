@@ -26,5 +26,7 @@
 #include "izi/scene/Scene.h"
 #include "izi/scene/SceneSerializer.h"
 #include "izi/scene/SceneTemplates.h"
+#include "izi/physics/PhysicsWorld.h"
+#include "izi/script/ScriptRuntime.h"
 #include "izi/world/DepthLayer.h"
 #include "izi/world/GameplayPlane.h"

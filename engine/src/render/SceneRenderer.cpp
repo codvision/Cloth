@@ -467,6 +467,9 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
     auto texture = [](SDL_GPUTexture* t, SDL_GPUTexture* neutral) { return t ? t : neutral; };
 
     for (auto [e, renderer] : scene.registry().view<const MeshRendererComponent>().each()) {
+        if (!renderer.visible) {
+            continue;
+        }
         const GpuModel* model = assets.model(renderer.mesh);
         if (!model) {
             model = fallback; // asset ausente ou com erro: aparece como cubo

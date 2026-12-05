@@ -64,8 +64,10 @@ private:
         }
         std::string error;
         if (!scenePath_.empty()) {
-            // Assets da cena ("modelos/x.glb") são relativos à pasta do projeto.
-            app().renderDevice().assets().setRoot(izi::project::findRoot(scenePath_));
+            // Assets e scripts da cena ("modelos/x.glb") são relativos à pasta do projeto.
+            const std::filesystem::path root = izi::project::findRoot(scenePath_);
+            app().renderDevice().assets().setRoot(root);
+            scene_.setScriptLoader(izi::fileScriptLoader(root));
         }
         if (scenePath_.empty()) {
             izi::buildDemoScene(scene_);

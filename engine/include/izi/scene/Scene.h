@@ -6,11 +6,13 @@
 #include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Environment.h"
 #include "izi/scene/PlayerInput.h"
+#include "izi/script/ScriptRuntime.h"
 #include "izi/world/GameplayPlane.h"
 
 #include <entt/entity/registry.hpp>
 #include <glm/mat4x4.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +20,13 @@
 #include <vector>
 
 namespace izi {
+
+// Som avulso pedido pelo jogo (scripts); o SceneAudio toca e esvazia a fila.
+struct SoundRequest {
+    std::string clip;
+    glm::vec3 position{0.0f};
+    float volume = 1.0f;
+};
 
 // Uma cena: entidades (ECS), ambiente e simulação.
 //
@@ -74,6 +83,11 @@ public:
     // Mundo de física: existe só durante o jogo (nullptr ao editar).
     PhysicsWorld* physics() { return physics_.get(); }
     const PhysicsWorld* physics() const { return physics_.get(); }
+    // Scripts: o host (editor, player) diz de onde lê-los antes do beginPlay().
+    void setScriptLoader(ScriptLoader loader);
+    ScriptRuntime* scripts() { return scripts_.get(); }
+    void requestSound(SoundRequest request);
+    std::vector<SoundRequest> takeSoundRequests();
     void beginPlay();
     void endPlay();
     void update(float dt, const PlayerInput& input);
@@ -98,6 +112,7 @@ public:
 
 private:
     void collectSubtree(entt::entity handle, std::vector<entt::entity>& out) const;
+    void prepareRuntimeState();
 
     entt::registry registry_;
     std::vector<entt::entity> order_;
@@ -107,6 +122,9 @@ private:
     GameplayPlane plane_;
     PhysicsSettings physicsSettings_;
     std::unique_ptr<PhysicsWorld> physics_;
+    std::unique_ptr<ScriptRuntime> scripts_;
+    ScriptLoader scriptLoader_; // do host: não muda ao carregar outra cena
+    std::vector<SoundRequest> soundRequests_;
     bool playing_ = false;
 };
 

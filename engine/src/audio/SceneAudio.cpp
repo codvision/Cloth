@@ -81,6 +81,7 @@ void SceneAudio::stopAll() {
         mixer_.stop(voice, 0.15f);
     }
     voices_.clear();
+    sourceVoices_.clear();
     active_ = false;
 }
 
@@ -126,10 +127,30 @@ void SceneAudio::update(Scene& scene, float dt) {
             spatial = spatialize(position, listener_, source.minDistance, source.maxDistance);
         }
         const float gain = source.volume * spatial.gain;
+        // Pedidos de scripts: parar e (re)começar.
+        if (state.stopHandled != state.stopRequests) {
+            state.stopHandled = state.stopRequests;
+            if (state.voice) {
+                mixer_.stop(state.voice, 0.1f);
+                state.voice = 0;
+            }
+        }
+        bool start = false;
         if (!state.started) {
             state.started = true;
-            if (!source.playOnStart || source.clip.empty()) {
+            start = source.playOnStart;
+        }
+        if (state.playHandled != state.playRequests) {
+            state.playHandled = state.playRequests;
+            start = true;
+        }
+        if (start) {
+            if (source.clip.empty()) {
                 continue;
+            }
+            if (state.voice) {
+                mixer_.stop(state.voice, 0.05f); // recomeçar: corta o anterior
+                state.voice = 0;
             }
             auto clip = loader_(source.clip);
             if (!clip) {
@@ -145,10 +166,28 @@ void SceneAudio::update(Scene& scene, float dt) {
             state.voice = mixer_.play(std::move(clip), params);
             if (state.voice) {
                 voices_.push_back(state.voice);
+                sourceVoices_.emplace_back(e, state.voice);
             }
         } else if (state.voice) {
             mixer_.setGainPan(state.voice, gain, spatial.pan);
         }
+    }
+
+    // Entidade excluída durante o jogo (por um script, por exemplo): o som dela para.
+    std::erase_if(sourceVoices_, [&](const std::pair<entt::entity, VoiceId>& item) {
+        const auto* state = registry.valid(item.first) ? registry.try_get<AudioSourceStateComponent>(item.first)
+                                                       : nullptr;
+        if (state && state->voice == item.second) {
+            return false;
+        }
+        if (!state) {
+            mixer_.stop(item.second, 0.1f);
+        }
+        return true;
+    });
+
+    for (const SoundRequest& request : scene.takeSoundRequests()) {
+        playOneShot(request.clip, request.position, request.volume, 0.0f);
     }
 
     for (auto [e, sounds, state] : registry.view<const CharacterAudioComponent, CharacterAudioStateComponent>().each()) {

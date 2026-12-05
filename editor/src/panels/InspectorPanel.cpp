@@ -8,10 +8,15 @@
 #include <izi/audio/AudioClip.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/SceneRenderer.h>
+#include <izi/script/ScriptRuntime.h>
 
 #include <imgui_stdlib.h>
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <format>
+#include <vector>
 #include <type_traits>
 
 namespace izi::editor {
@@ -165,6 +170,7 @@ void drawComponent(DrawContext& ctx, MeshRendererComponent& c) {
                           "Ajustar material", "%.2f",
                           "Luz própria do objeto (lâmpadas, telas). Valores altos geram brilho.");
         ui::checkboxProperty(ed, "Projeta sombra", c.castShadows, "Ajustar material");
+        ui::checkboxProperty(ed, "Visível", c.visible, "Mostrar/ocultar");
         ui::endProperties();
     }
 }
@@ -505,6 +511,177 @@ void drawComponent(DrawContext& ctx, SideCameraComponent& c) {
                           "Menor = menos tremida nos pulos.");
         ui::floatProperty(ed, "Resp. antecip.", s.lookAheadSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f");
         ui::endProperties();
+    }
+}
+
+// "velocidade_max" -> "Velocidade max"
+std::string prettyName(const std::string& name) {
+    std::string out = name;
+    std::replace(out.begin(), out.end(), '_', ' ');
+    if (!out.empty() && out.front() >= 'a' && out.front() <= 'z') {
+        out.front() = static_cast<char>(out.front() - 'a' + 'A');
+    }
+    return out;
+}
+
+void scriptFileProperty(DrawContext& ctx, ScriptComponent& c) {
+    Editor& ed = ctx.editor;
+    AssetManager& assets = ed.assets();
+    ui::propertyRow("Arquivo", "Script Lua do projeto (pasta scripts/). Arraste um .lua do painel Assets.");
+    const float button = ImGui::GetFrameHeight() * 1.25f;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (button + spacing) * 2.0f);
+    const auto change = [&](const std::string& path) {
+        ed.execute("Trocar script", [&] {
+            c.path = path;
+            c.properties.clear();
+        });
+    };
+    if (ImGui::BeginCombo("##script", c.path.empty() ? "(nenhum)" : c.path.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("(nenhum)", c.path.empty()) && !c.path.empty()) {
+            change({});
+        }
+        if (assets.scriptFiles().empty()) {
+            ImGui::TextDisabled("Nenhum .lua no projeto: use o botão +");
+        }
+        for (const std::string& name : assets.scriptFiles()) {
+            if (ImGui::Selectable(name.c_str(), name == c.path) && name != c.path) {
+                change(name);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (!c.path.empty()) {
+        ImGui::SetItemTooltip("%s", c.path.c_str());
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (path.ends_with(".lua") && path != c.path) {
+                change(path);
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::SameLine();
+    if (ui::iconButton("##novo", ui::Icon::Plus, false, "Criar um script novo para esta entidade")) {
+        const std::string created = ed.createScript(ctx.entity.name());
+        if (!created.empty()) {
+            change(created);
+            ed.openInSystem(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(created.c_str())));
+        }
+    }
+    ImGui::SameLine();
+    if (ui::iconButton("##editar", ui::Icon::Code, false, "Abrir no editor de texto", !c.path.empty())) {
+        ed.openInSystem(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(c.path.c_str())));
+    }
+}
+
+// Uma propriedade declarada no script: o valor da entidade ou o padrão do script.
+void scriptValueProperty(DrawContext& ctx, ScriptComponent& c, const ScriptInfo::Property& property) {
+    Editor& ed = ctx.editor;
+    const auto it = c.properties.find(property.name);
+    const bool overridden = it != c.properties.end() && it->second.index() == property.value.index();
+    const ScriptValue current = overridden ? it->second : property.value;
+    const std::string label = prettyName(property.name);
+
+    ImGui::PushID(property.name.c_str());
+    ui::propertyRow(label.c_str(), overridden ? "Ajustado nesta entidade" : "Valor padrão do script");
+    const float button = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemSpacing.x);
+    if (overridden) {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::kAccent);
+    }
+    bool changed = false;
+    ScriptValue next = current;
+    if (const double* number = std::get_if<double>(&current)) {
+        if (property.integer) {
+            int value = static_cast<int>(*number);
+            changed = ImGui::DragInt("##v", &value, 0.1f);
+            next = static_cast<double>(value);
+        } else {
+            float value = static_cast<float>(*number);
+            changed = ImGui::DragFloat("##v", &value, 0.01f, 0.0f, 0.0f, "%.3g");
+            next = static_cast<double>(value);
+        }
+    } else if (const bool* flag = std::get_if<bool>(&current)) {
+        bool value = *flag;
+        changed = ImGui::Checkbox("##v", &value);
+        next = value;
+    } else {
+        std::string value = std::get<std::string>(current);
+        changed = ImGui::InputText("##v", &value);
+        next = value;
+    }
+    if (overridden) {
+        ImGui::PopStyleColor();
+    }
+    ed.trackItem("Ajustar script", changed);
+    if (changed) {
+        c.properties[property.name] = next;
+    }
+    ImGui::SameLine();
+    if (overridden) {
+        if (ImGui::Button("x", {button, 0})) {
+            ed.execute("Voltar ao padrão", [&] { c.properties.erase(property.name); });
+        }
+        ImGui::SetItemTooltip("Voltar ao valor do script");
+    } else {
+        ImGui::Dummy({button, 0});
+    }
+    ImGui::PopID();
+}
+
+void drawComponent(DrawContext& ctx, ScriptComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("arquivo")) {
+        scriptFileProperty(ctx, c);
+        ui::endProperties();
+    }
+    if (c.path.empty()) {
+        ImGui::TextDisabled("Escolha um script ou crie um novo com +.");
+        return;
+    }
+    const ScriptInfo& info = ed.scriptInfo(c.path);
+    if (!info.error.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(theme::kError, "%s", info.error.c_str());
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (info.properties.empty()) {
+        ImGui::TextDisabled("Sem propriedades. Declare-as em \"properties = { ... }\".");
+    } else {
+        ImGui::SeparatorText("Propriedades");
+        if (ui::beginProperties("propriedades")) {
+            for (const ScriptInfo::Property& property : info.properties) {
+                scriptValueProperty(ctx, c, property);
+            }
+            ui::endProperties();
+        }
+    }
+    // Ajustes de propriedades que o script não tem mais.
+    std::vector<std::string> stale;
+    for (const auto& [name, value] : c.properties) {
+        const bool known = std::any_of(info.properties.begin(), info.properties.end(),
+                                       [&](const ScriptInfo::Property& p) { return p.name == name; });
+        if (!known) {
+            stale.push_back(name);
+        }
+    }
+    if (!stale.empty()) {
+        ImGui::TextDisabled("%zu ajuste(s) de propriedades que o script não tem mais.", stale.size());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Limpar")) {
+            ed.execute("Limpar ajustes do script", [&] {
+                for (const std::string& name : stale) {
+                    c.properties.erase(name);
+                }
+            });
+        }
+    }
+    if (!ed.isEditing()) {
+        ImGui::TextDisabled("Mudanças aqui valem na próxima execução.");
     }
 }
 

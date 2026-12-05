@@ -274,6 +274,22 @@
             0.5,
             2.5
           ]
+        },
+        "rigidBody2D": {
+          "angularDamping": 0.1,
+          "bullet": false,
+          "fixedRotation": false,
+          "gravityScale": 1.0,
+          "linearDamping": 0.0,
+          "mass": 20.0,
+          "type": "kinematic"
+        },
+        "script": {
+          "path": "scripts/plataforma_movel.lua",
+          "properties": {
+            "distancia": 2.0,
+            "periodo": 5.0
+          }
         }
       },
       "id": "fa04c95def429fa0",
@@ -448,6 +464,294 @@
       },
       "id": "b62f0e8d14a97c35",
       "name": "Bola"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            -10.0,
+            1.3,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "40b2d002cc92d33d",
+      "name": "Moeda 1"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            -7.0,
+            1.3,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "32833106536e95df",
+      "name": "Moeda 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            12.0,
+            3.0,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "3170fab23d90fbac",
+      "name": "Moeda 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            17.5,
+            4.7,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "f08db22fd293056a",
+      "name": "Moeda 4"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            22.5,
+            2.1,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "4ad5cfbc1d74bd1c",
+      "name": "Moeda 5"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            1.0,
+            0.78,
+            0.25,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.7,
+            0.2
+          ],
+          "emissiveIntensity": 0.6,
+          "mesh": "cylinder",
+          "metallic": 1.0,
+          "roughness": 0.3
+        },
+        "script": {
+          "path": "scripts/moeda.lua",
+          "properties": {}
+        },
+        "transform": {
+          "position": [
+            26.0,
+            2.9,
+            0.0
+          ],
+          "rotation": [
+            90.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            0.5,
+            0.08,
+            0.5
+          ]
+        }
+      },
+      "id": "f3faa8e879eaa723",
+      "name": "Moeda 6"
     },
     {
       "components": {
@@ -2529,6 +2833,10 @@
             0.45,
             0.45
           ]
+        },
+        "script": {
+          "path": "scripts/lampada_piscando.lua",
+          "properties": {}
         }
       },
       "id": "26515017c5ef10e6",

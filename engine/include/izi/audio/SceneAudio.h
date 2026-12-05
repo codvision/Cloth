@@ -7,8 +7,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <entt/entity/entity.hpp>
 #include <glm/vec3.hpp>
 
 namespace izi {
@@ -52,6 +54,7 @@ private:
     Mixer& mixer_;
     ClipLoader loader_;
     std::vector<VoiceId> voices_; // tudo o que esta cena começou a tocar
+    std::vector<std::pair<entt::entity, VoiceId>> sourceVoices_; // sons de entidades
     glm::vec3 listener_{0.0f};
     std::uint32_t seed_ = 0x9E3779B9u;
     bool active_ = false;

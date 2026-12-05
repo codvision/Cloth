@@ -13,6 +13,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <mutex>
 #include <vector>
@@ -860,6 +861,109 @@ void Editor::importAudioFrom(const std::filesystem::path& source) {
     createSoundEntity(relative, spawnPoint_);
 }
 
+// ---------------------------------------------------------------------------
+// Scripts
+// ---------------------------------------------------------------------------
+const ScriptInfo& Editor::scriptInfo(const std::string& path) {
+    namespace fs = std::filesystem;
+    const fs::path file = projectRoot() / fs::path(reinterpret_cast<const char8_t*>(path.c_str()));
+    std::error_code ec;
+    const fs::file_time_type time = fs::last_write_time(file, ec);
+    CachedScript& cached = scriptCache_[path];
+    if (cached.time == time && (cached.time != fs::file_time_type{} || !cached.info.error.empty())) {
+        return cached.info;
+    }
+    cached.time = time;
+    if (ec) {
+        cached.info = {};
+        cached.info.error = "Arquivo não encontrado: " + path;
+        return cached.info;
+    }
+    std::string error;
+    const auto text = SceneSerializer::loadText(file, &error);
+    cached.info = text ? inspectScript(*text, path) : ScriptInfo{{}, error};
+    return cached.info;
+}
+
+std::string Editor::createScript(const std::string& baseName) {
+    namespace fs = std::filesystem;
+    // Nome de classe Lua válido a partir do nome da entidade: "Porta 2" -> "Porta2".
+    std::string className;
+    for (const char c : baseName) {
+        const auto u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || c == '_' || u >= 0x80) {
+            className += c;
+        }
+    }
+    // Letras acentuadas não valem em nomes Lua: o arquivo mantém o nome, a classe não.
+    std::string luaName;
+    for (const char c : className) {
+        if (static_cast<unsigned char>(c) < 0x80) {
+            luaName += c;
+        }
+    }
+    if (luaName.empty() || std::isdigit(static_cast<unsigned char>(luaName.front()))) {
+        luaName = "Script" + luaName;
+    }
+    if (className.empty()) {
+        className = "script";
+    }
+    const fs::path folder = projectRoot() / "scripts";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    fs::path file = folder / fs::path(reinterpret_cast<const char8_t*>((className + ".lua").c_str()));
+    for (int i = 2; fs::exists(file, ec) && i < 1000; ++i) {
+        file = folder / fs::path(reinterpret_cast<const char8_t*>(std::format("{}{}.lua", className, i).c_str()));
+    }
+    std::string error;
+    if (!SceneSerializer::saveText(scriptTemplate(luaName), file, &error)) {
+        log::error("Não foi possível criar o script: {}", error);
+        return {};
+    }
+    assets().refresh();
+    const std::string relative = project::relativeAssetPath(projectRoot(), file);
+    notify("Script criado: " + relative);
+    return relative;
+}
+
+void Editor::attachScript(Entity entity, const std::string& path) {
+    if (!entity) {
+        return;
+    }
+    const std::string name = std::filesystem::path(path).stem().string();
+    execute("Anexar script " + name, [&] {
+        auto* current = entity.tryGet<ScriptComponent>();
+        if (current) {
+            if (current->path != path) {
+                current->path = path;
+                current->properties.clear();
+            }
+        } else {
+            ScriptComponent component;
+            component.path = path;
+            entity.add<ScriptComponent>(component);
+        }
+    });
+    select(entity);
+    notify("Script " + name + " em " + entity.name());
+}
+
+void Editor::openInSystem(const std::filesystem::path& path) {
+    // URL de arquivo com "/": file:///home/... no Linux, file:///C:/... no Windows.
+    const std::string generic = std::filesystem::absolute(path).generic_string();
+    std::string url = generic.starts_with('/') ? "file://" : "file:///";
+    for (const char c : generic) {
+        if (c == ' ') {
+            url += "%20";
+        } else {
+            url += c;
+        }
+    }
+    if (!SDL_OpenURL(url.c_str())) {
+        log::warn("Não foi possível abrir {}: {}", generic, SDL_GetError());
+    }
+}
+
 Entity Editor::createSoundEntity(const std::string& clipPath, const glm::vec3& position) {
     Entity created;
     const std::string name = std::filesystem::path(clipPath).stem().string();
@@ -944,6 +1048,7 @@ void Editor::play() {
     }
     editPending_ = false;
     playSnapshot_ = currentState();
+    scene_.setScriptLoader(fileScriptLoader(projectRoot()));
     scene_.beginPlay();
     mode_ = Mode::Play;
     notify("Executando — F5 para parar");

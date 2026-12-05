@@ -1,0 +1,798 @@
+// API da engine para os scripts Lua. Referência para quem escreve scripts: docs/SCRIPTS.md.
+//
+// Convenções:
+//   - vetores entram e saem como números soltos: local x, y, z = e:position()
+//   - ângulos em graus; distâncias em metros; tempo em segundos
+//   - entidades são objetos com métodos (e:name()); uma entidade excluída dá erro ao ser
+//     usada, exceto em e:valid()
+
+#include "ScriptInternal.h"
+
+#include "izi/core/Log.h"
+#include "izi/physics/PhysicsWorld.h"
+#include "izi/scene/Scene.h"
+#include "izi/scene/SceneSerializer.h"
+
+#include <glm/common.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <string_view>
+
+namespace izi::script {
+
+namespace {
+
+constexpr const char* kEntityMeta = "izi.Entity";
+constexpr const char* kEntityCache = "izi.entities"; // tabela fraca id -> userdata
+
+struct LuaEntity {
+    std::uint64_t id;
+};
+
+float toFloat(lua_Number value) {
+    return static_cast<float>(value);
+}
+
+float checkFloat(lua_State* L, int index) {
+    return toFloat(luaL_checknumber(L, index));
+}
+
+float optFloat(lua_State* L, int index, float fallback) {
+    return toFloat(luaL_optnumber(L, index, static_cast<lua_Number>(fallback)));
+}
+
+UUID checkEntityId(lua_State* L, int index) {
+    const auto* entity = static_cast<const LuaEntity*>(luaL_checkudata(L, index, kEntityMeta));
+    return UUID(entity->id);
+}
+
+Entity checkEntity(lua_State* L, int index) {
+    const UUID id = checkEntityId(L, index);
+    Entity entity = requireScene(L).findById(id);
+    if (!entity) {
+        luaL_error(L, "a entidade não existe mais (use e:valid() para conferir)");
+    }
+    return entity;
+}
+
+void pushVec3(lua_State* L, const glm::vec3& v) {
+    lua_pushnumber(L, v.x);
+    lua_pushnumber(L, v.y);
+    lua_pushnumber(L, v.z);
+}
+
+void pushEntityOrNil(lua_State* L, Entity entity) {
+    if (entity) {
+        pushEntity(L, entity.id());
+    } else {
+        lua_pushnil(L);
+    }
+}
+
+// ---- Entidade -------------------------------------------------------------
+int entityId(lua_State* L) {
+    lua_pushstring(L, checkEntityId(L, 1).toString().c_str());
+    return 1;
+}
+
+int entityValid(lua_State* L) {
+    const UUID id = checkEntityId(L, 1);
+    State& state = State::from(L);
+    lua_pushboolean(L, state.scene && state.scene->findById(id));
+    return 1;
+}
+
+int entityName(lua_State* L) {
+    lua_pushstring(L, checkEntity(L, 1).name().c_str());
+    return 1;
+}
+
+int entitySetName(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    entity.get<NameComponent>().name = luaL_checkstring(L, 2);
+    return 0;
+}
+
+int entityPosition(lua_State* L) {
+    pushVec3(L, checkEntity(L, 1).get<TransformComponent>().position);
+    return 3;
+}
+
+int entityWorldPosition(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const glm::mat4 world = requireScene(L).worldMatrix(entity.handle(), false);
+    pushVec3(L, glm::vec3(world[3]));
+    return 3;
+}
+
+int entitySetPosition(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    auto& position = entity.get<TransformComponent>().position;
+    position.x = checkFloat(L, 2);
+    position.y = checkFloat(L, 3);
+    position.z = optFloat(L, 4, position.z);
+    return 0;
+}
+
+int entityMove(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    auto& position = entity.get<TransformComponent>().position;
+    position.x += checkFloat(L, 2);
+    position.y += optFloat(L, 3, 0.0f);
+    position.z += optFloat(L, 4, 0.0f);
+    return 0;
+}
+
+int entityRotation(lua_State* L) {
+    pushVec3(L, checkEntity(L, 1).get<TransformComponent>().rotation);
+    return 3;
+}
+
+// e:setRotation(z) gira no plano; e:setRotation(x, y, z) define os três ângulos.
+int entitySetRotation(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    auto& rotation = entity.get<TransformComponent>().rotation;
+    if (lua_gettop(L) <= 2) {
+        rotation.z = checkFloat(L, 2);
+    } else {
+        rotation = {checkFloat(L, 2), checkFloat(L, 3), checkFloat(L, 4)};
+    }
+    return 0;
+}
+
+int entityScale(lua_State* L) {
+    pushVec3(L, checkEntity(L, 1).get<TransformComponent>().scale);
+    return 3;
+}
+
+// e:setScale(s) escala igual nos três eixos; e:setScale(x, y, z) por eixo.
+int entitySetScale(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    auto& scale = entity.get<TransformComponent>().scale;
+    if (lua_gettop(L) <= 2) {
+        scale = glm::vec3(checkFloat(L, 2));
+    } else {
+        scale = {checkFloat(L, 2), checkFloat(L, 3), optFloat(L, 4, scale.z)};
+    }
+    return 0;
+}
+
+int entityVelocity(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    glm::vec2 velocity{0.0f};
+    if (const auto* character = entity.tryGet<CharacterStateComponent>()) {
+        velocity = glm::vec2(character->velocity);
+    } else if (PhysicsWorld* physics = requireScene(L).physics()) {
+        velocity = physics->velocity(entity.handle()).value_or(glm::vec2(0.0f));
+    }
+    lua_pushnumber(L, velocity.x);
+    lua_pushnumber(L, velocity.y);
+    return 2;
+}
+
+int entitySetVelocity(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    const glm::vec2 velocity{checkFloat(L, 2), checkFloat(L, 3)};
+    if (auto* character = entity.tryGet<CharacterStateComponent>()) {
+        character->velocity.x = velocity.x;
+        character->velocity.y = velocity.y;
+        if (velocity.y > 0.0f) {
+            character->launchPending = true; // sai do chão mesmo apoiado (trampolim)
+        }
+    } else if (PhysicsWorld* physics = requireScene(L).physics()) {
+        physics->setVelocity(entity.handle(), velocity);
+    }
+    return 0;
+}
+
+int entityApplyImpulse(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    const glm::vec2 impulse{checkFloat(L, 2), checkFloat(L, 3)};
+    if (auto* character = entity.tryGet<CharacterStateComponent>()) {
+        const auto* controller = entity.tryGet<CharacterControllerComponent>();
+        const float mass = controller ? std::max(controller->mass, 1.0f) : 70.0f;
+        character->velocity.x += impulse.x / mass;
+        character->velocity.y += impulse.y / mass;
+        if (impulse.y > 0.0f) {
+            character->launchPending = true;
+        }
+    } else if (PhysicsWorld* physics = requireScene(L).physics()) {
+        physics->applyImpulse(entity.handle(), impulse);
+    }
+    return 0;
+}
+
+int entityGrounded(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* character = entity.tryGet<CharacterStateComponent>();
+    lua_pushboolean(L, character && character->grounded);
+    return 1;
+}
+
+int entityParent(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    Scene& scene = requireScene(L);
+    const entt::entity parent = scene.parentOf(entity.handle());
+    pushEntityOrNil(L, parent == entt::null ? Entity{} : scene.wrap(parent));
+    return 1;
+}
+
+int entityChildren(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    Scene& scene = requireScene(L);
+    const auto children = scene.childrenOf(entity.handle());
+    lua_createtable(L, static_cast<int>(children.size()), 0);
+    int index = 1;
+    for (const entt::entity child : children) {
+        pushEntity(L, scene.wrap(child).id());
+        lua_rawseti(L, -2, index++);
+    }
+    return 1;
+}
+
+Entity findDescendant(Scene& scene, entt::entity handle, std::string_view name) {
+    for (const entt::entity child : scene.childrenOf(handle)) {
+        Entity entity = scene.wrap(child);
+        if (entity.name() == name) {
+            return entity;
+        }
+        if (Entity found = findDescendant(scene, child, name)) {
+            return found;
+        }
+    }
+    return {};
+}
+
+int entityChild(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    pushEntityOrNil(L, findDescendant(requireScene(L), entity.handle(), luaL_checkstring(L, 2)));
+    return 1;
+}
+
+int entityDestroy(lua_State* L) {
+    const UUID id = checkEntityId(L, 1);
+    State::from(L).destroyQueue.push_back(id); // no fim do passo: o script atual termina antes
+    return 0;
+}
+
+// Instância do script da entidade (para chamar funções de outro script).
+int entityScript(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    State& state = State::from(L);
+    const auto it = state.instances.find(entity.handle());
+    if (it == state.instances.end() || it->second.self == LUA_NOREF) {
+        lua_pushnil(L);
+    } else {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, it->second.self);
+    }
+    return 1;
+}
+
+// e:has("pointLight"): mesmo nome usado no arquivo de cena.
+template <class... C>
+bool hasComponentByKey(const Entity& entity, std::string_view key, TypeList<C...>) {
+    bool found = false;
+    ((found = found || (key == C::kKey && entity.has<C>())), ...);
+    return found;
+}
+
+int entityHas(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    lua_pushboolean(L, hasComponentByKey(entity, luaL_checkstring(L, 2), SerializableComponents{}));
+    return 1;
+}
+
+int entityColor(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* renderer = entity.tryGet<MeshRendererComponent>();
+    const glm::vec4 color = renderer ? renderer->color : glm::vec4(1.0f);
+    for (int i = 0; i < 4; ++i) {
+        lua_pushnumber(L, color[i]);
+    }
+    return 4;
+}
+
+int entitySetColor(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* renderer = entity.tryGet<MeshRendererComponent>()) {
+        renderer->color = {checkFloat(L, 2), checkFloat(L, 3), checkFloat(L, 4), optFloat(L, 5, renderer->color.a)};
+    }
+    return 0;
+}
+
+int entitySetEmissive(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* renderer = entity.tryGet<MeshRendererComponent>()) {
+        renderer->emissiveIntensity = std::max(checkFloat(L, 2), 0.0f);
+    }
+    return 0;
+}
+
+int entitySetLight(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* light = entity.tryGet<PointLightComponent>()) {
+        light->intensity = std::max(checkFloat(L, 2), 0.0f);
+        light->range = std::max(optFloat(L, 3, light->range), 0.01f);
+    }
+    return 0;
+}
+
+int entityLight(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* light = entity.tryGet<PointLightComponent>();
+    lua_pushnumber(L, light ? light->intensity : 0.0f);
+    lua_pushnumber(L, light ? light->range : 0.0f);
+    return 2;
+}
+
+int entityEmissive(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* renderer = entity.tryGet<MeshRendererComponent>();
+    lua_pushnumber(L, renderer ? renderer->emissiveIntensity : 0.0f);
+    return 1;
+}
+
+int entitySetVisible(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* renderer = entity.tryGet<MeshRendererComponent>()) {
+        renderer->visible = lua_toboolean(L, 2) != 0;
+    }
+    return 0;
+}
+
+int entityPlaySound(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* state = entity.tryGet<AudioSourceStateComponent>()) {
+        ++state->playRequests;
+    }
+    return 0;
+}
+
+int entityStopSound(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* state = entity.tryGet<AudioSourceStateComponent>()) {
+        ++state->stopRequests;
+    }
+    return 0;
+}
+
+// e:playAnimation("abrir" [, loop]): toca um clipe fixo (deixa de seguir o personagem).
+int entityPlayAnimation(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* animator = entity.tryGet<AnimatorComponent>()) {
+        animator->followCharacter = false;
+        animator->clip = luaL_checkstring(L, 2);
+        if (!lua_isnoneornil(L, 3)) {
+            animator->loop = lua_toboolean(L, 3) != 0;
+        }
+    }
+    return 0;
+}
+
+int entityEquals(lua_State* L) {
+    const auto* a = static_cast<const LuaEntity*>(luaL_testudata(L, 1, kEntityMeta));
+    const auto* b = static_cast<const LuaEntity*>(luaL_testudata(L, 2, kEntityMeta));
+    lua_pushboolean(L, a && b && a->id == b->id);
+    return 1;
+}
+
+int entityToString(lua_State* L) {
+    const UUID id = checkEntityId(L, 1);
+    State& state = State::from(L);
+    const Entity entity = state.scene ? state.scene->findById(id) : Entity{};
+    if (entity) {
+        lua_pushfstring(L, "Entidade(%s)", entity.name().c_str());
+    } else {
+        lua_pushfstring(L, "Entidade(%s, excluída)", id.toString().c_str());
+    }
+    return 1;
+}
+
+// ---- scene ------------------------------------------------------------------
+int sceneFind(lua_State* L) {
+    pushEntityOrNil(L, requireScene(L).findByName(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+int sceneFindById(lua_State* L) {
+    const auto id = UUID::parse(luaL_checkstring(L, 1));
+    pushEntityOrNil(L, id ? requireScene(L).findById(*id) : Entity{});
+    return 1;
+}
+
+int sceneCreate(lua_State* L) {
+    Scene& scene = requireScene(L);
+    Entity entity = scene.createEntity(luaL_optstring(L, 1, "Entidade"));
+    auto& position = entity.get<TransformComponent>().position;
+    position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, scene.gameplayPlane().z)};
+    pushEntity(L, entity.id());
+    return 1;
+}
+
+// scene.instantiate("prefabs/caixa.izprefab", x, y [, z]): devolve a raiz criada.
+int sceneInstantiate(lua_State* L) {
+    const std::string path = luaL_checkstring(L, 1);
+    Scene& scene = requireScene(L);
+    State& state = State::from(L);
+    const std::optional<std::string> text = state.loader.load(path);
+    if (!text) {
+        return luaL_error(L, "prefab não encontrado: %s", path.c_str());
+    }
+    std::string error;
+    const std::vector<Entity> roots = SceneSerializer::instantiate(scene, *text, &error);
+    if (roots.empty()) {
+        return luaL_error(L, "prefab inválido (%s): %s", path.c_str(), error.c_str());
+    }
+    Entity root = roots.front();
+    if (!lua_isnoneornil(L, 2)) {
+        auto& position = root.get<TransformComponent>().position;
+        position.x = checkFloat(L, 2);
+        position.y = checkFloat(L, 3);
+        position.z = optFloat(L, 4, position.z);
+    }
+    pushEntity(L, root.id());
+    return 1;
+}
+
+// scene.raycast(x1, y1, x2, y2) -> {entity, x, y, nx, ny, fraction} ou nil
+int sceneRaycast(lua_State* L) {
+    const glm::vec2 from{checkFloat(L, 1), checkFloat(L, 2)};
+    const glm::vec2 to{checkFloat(L, 3), checkFloat(L, 4)};
+    Scene& scene = requireScene(L);
+    const PhysicsWorld* physics = scene.physics();
+    const auto hit = physics ? physics->raycast(from, to) : std::nullopt;
+    if (!hit) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 6);
+    if (hit->entity != entt::null && scene.registry().valid(hit->entity)) {
+        pushEntity(L, scene.wrap(hit->entity).id());
+        lua_setfield(L, -2, "entity");
+    }
+    lua_pushnumber(L, hit->point.x);
+    lua_setfield(L, -2, "x");
+    lua_pushnumber(L, hit->point.y);
+    lua_setfield(L, -2, "y");
+    lua_pushnumber(L, hit->normal.x);
+    lua_setfield(L, -2, "nx");
+    lua_pushnumber(L, hit->normal.y);
+    lua_setfield(L, -2, "ny");
+    lua_pushnumber(L, hit->fraction);
+    lua_setfield(L, -2, "fraction");
+    return 1;
+}
+
+int sceneTime(lua_State* L) {
+    lua_pushnumber(L, State::from(L).elapsed);
+    return 1;
+}
+
+int sceneGravity(lua_State* L) {
+    const glm::vec2 gravity = requireScene(L).physicsSettings().gravity;
+    lua_pushnumber(L, gravity.x);
+    lua_pushnumber(L, gravity.y);
+    return 2;
+}
+
+int sceneSetGravity(lua_State* L) {
+    Scene& scene = requireScene(L);
+    const glm::vec2 gravity{checkFloat(L, 1), checkFloat(L, 2)};
+    scene.physicsSettings().gravity = gravity;
+    if (PhysicsWorld* physics = scene.physics()) {
+        physics->setGravity(gravity);
+    }
+    return 0;
+}
+
+// scene.playSound("sons/moeda.wav", x, y [, z [, volume]]): som avulso, posicional.
+int scenePlaySound(lua_State* L) {
+    Scene& scene = requireScene(L);
+    SoundRequest request;
+    request.clip = luaL_checkstring(L, 1);
+    request.position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, scene.gameplayPlane().z)};
+    request.volume = std::clamp(optFloat(L, 5, 1.0f), 0.0f, 4.0f);
+    scene.requestSound(std::move(request));
+    return 0;
+}
+
+// ---- input --------------------------------------------------------------------
+int inputMoveX(lua_State* L) {
+    lua_pushnumber(L, State::from(L).input.moveX);
+    return 1;
+}
+int inputMoveY(lua_State* L) {
+    lua_pushnumber(L, State::from(L).input.moveY);
+    return 1;
+}
+int inputJumpPressed(lua_State* L) {
+    lua_pushboolean(L, State::from(L).jumpPressed);
+    return 1;
+}
+int inputJumpHeld(lua_State* L) {
+    lua_pushboolean(L, State::from(L).input.jumpHeld);
+    return 1;
+}
+int inputActionPressed(lua_State* L) {
+    lua_pushboolean(L, State::from(L).actionPressed);
+    return 1;
+}
+int inputActionHeld(lua_State* L) {
+    lua_pushboolean(L, State::from(L).input.actionHeld);
+    return 1;
+}
+
+// ---- log e print ----------------------------------------------------------------
+std::string joinArguments(lua_State* L) {
+    std::string text;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; ++i) {
+        std::size_t length = 0;
+        const char* part = luaL_tolstring(L, i, &length);
+        if (i > 1) {
+            text += "  ";
+        }
+        text.append(part, length);
+        lua_pop(L, 1);
+    }
+    return text;
+}
+
+// Prefixo com o arquivo e a linha de quem chamou: "scripts/porta.lua:12".
+std::string callerLocation(lua_State* L) {
+    lua_Debug debug{};
+    if (lua_getstack(L, 1, &debug) && lua_getinfo(L, "Sl", &debug) && debug.currentline > 0) {
+        return std::string(debug.short_src) + ":" + std::to_string(debug.currentline);
+    }
+    return "script";
+}
+
+int logInfo(lua_State* L) {
+    log::info("[{}] {}", callerLocation(L), joinArguments(L));
+    return 0;
+}
+int logWarn(lua_State* L) {
+    log::warn("[{}] {}", callerLocation(L), joinArguments(L));
+    return 0;
+}
+int logError(lua_State* L) {
+    log::error("[{}] {}", callerLocation(L), joinArguments(L));
+    return 0;
+}
+
+// ---- require: módulos do projeto -------------------------------------------------
+int projectRequire(lua_State* L) {
+    std::string path = luaL_checkstring(L, 1);
+    if (!path.ends_with(".lua")) {
+        path += ".lua";
+    }
+    lua_getfield(L, LUA_REGISTRYINDEX, "izi.required");
+    lua_getfield(L, -1, path.c_str());
+    if (!lua_isnil(L, -1)) {
+        return 1;
+    }
+    lua_pop(L, 1);
+    State& state = State::from(L);
+    const std::optional<std::string> text = state.loader.load ? state.loader.load(path) : std::nullopt;
+    if (!text) {
+        return luaL_error(L, "módulo não encontrado: %s", path.c_str());
+    }
+    const std::string chunkName = "@" + path;
+    if (luaL_loadbufferx(L, text->data(), text->size(), chunkName.c_str(), "t") != LUA_OK) {
+        return lua_error(L);
+    }
+    lua_call(L, 0, 1);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, 1);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, path.c_str());
+    return 1;
+}
+
+// ---- math extra ----------------------------------------------------------------------
+int mathClamp(lua_State* L) {
+    const lua_Number value = luaL_checknumber(L, 1);
+    const lua_Number low = luaL_checknumber(L, 2);
+    const lua_Number high = luaL_checknumber(L, 3);
+    lua_pushnumber(L, std::min(std::max(value, low), high));
+    return 1;
+}
+int mathLerp(lua_State* L) {
+    const lua_Number a = luaL_checknumber(L, 1);
+    const lua_Number b = luaL_checknumber(L, 2);
+    const lua_Number t = luaL_checknumber(L, 3);
+    lua_pushnumber(L, a + (b - a) * t);
+    return 1;
+}
+int mathSign(lua_State* L) {
+    const lua_Number value = luaL_checknumber(L, 1);
+    lua_pushnumber(L, value > 0 ? 1 : (value < 0 ? -1 : 0));
+    return 1;
+}
+// math.approach(atual, alvo, passo): anda até o alvo sem passar dele.
+int mathApproach(lua_State* L) {
+    const lua_Number current = luaL_checknumber(L, 1);
+    const lua_Number target = luaL_checknumber(L, 2);
+    const lua_Number step = std::abs(luaL_checknumber(L, 3));
+    lua_pushnumber(L, current < target ? std::min(current + step, target) : std::max(current - step, target));
+    return 1;
+}
+
+void registerTable(lua_State* L, const char* name, const luaL_Reg* functions) {
+    lua_newtable(L);
+    luaL_setfuncs(L, functions, 0);
+    lua_setglobal(L, name);
+}
+
+} // namespace
+
+Scene& requireScene(lua_State* L) {
+    State& state = State::from(L);
+    if (!state.scene) {
+        luaL_error(L, "a cena só pode ser usada com o jogo rodando (start, update...)");
+    }
+    return *state.scene;
+}
+
+void pushEntity(lua_State* L, UUID id) {
+    lua_getfield(L, LUA_REGISTRYINDEX, kEntityCache);
+    const auto key = static_cast<lua_Integer>(id.value());
+    if (lua_rawgeti(L, -1, key) == LUA_TUSERDATA) {
+        lua_remove(L, -2);
+        return;
+    }
+    lua_pop(L, 1);
+    auto* entity = static_cast<LuaEntity*>(lua_newuserdatauv(L, sizeof(LuaEntity), 0));
+    entity->id = id.value();
+    luaL_setmetatable(L, kEntityMeta);
+    lua_pushvalue(L, -1);
+    lua_rawseti(L, -3, key);
+    lua_remove(L, -2);
+}
+
+bool toScriptValue(lua_State* L, int index, ScriptValue& out) {
+    switch (lua_type(L, index)) {
+    case LUA_TNUMBER:
+        out = static_cast<double>(lua_tonumber(L, index));
+        return true;
+    case LUA_TBOOLEAN:
+        out = lua_toboolean(L, index) != 0;
+        return true;
+    case LUA_TSTRING:
+        out = std::string(lua_tostring(L, index));
+        return true;
+    default:
+        return false;
+    }
+}
+
+void pushScriptValue(lua_State* L, const ScriptValue& value) {
+    if (const double* number = std::get_if<double>(&value)) {
+        // Números inteiros voltam como inteiros (contadores, índices).
+        if (std::floor(*number) == *number && std::abs(*number) < 9.0e15) {
+            lua_pushinteger(L, static_cast<lua_Integer>(*number));
+        } else {
+            lua_pushnumber(L, *number);
+        }
+    } else if (const bool* flag = std::get_if<bool>(&value)) {
+        lua_pushboolean(L, *flag);
+    } else {
+        lua_pushstring(L, std::get<std::string>(value).c_str());
+    }
+}
+
+void registerApi(lua_State* L) {
+    // Entidades
+    static const luaL_Reg entityMethods[] = {
+        {"id", entityId},
+        {"valid", entityValid},
+        {"name", entityName},
+        {"setName", entitySetName},
+        {"position", entityPosition},
+        {"worldPosition", entityWorldPosition},
+        {"setPosition", entitySetPosition},
+        {"move", entityMove},
+        {"rotation", entityRotation},
+        {"setRotation", entitySetRotation},
+        {"scale", entityScale},
+        {"setScale", entitySetScale},
+        {"velocity", entityVelocity},
+        {"setVelocity", entitySetVelocity},
+        {"applyImpulse", entityApplyImpulse},
+        {"grounded", entityGrounded},
+        {"parent", entityParent},
+        {"children", entityChildren},
+        {"child", entityChild},
+        {"destroy", entityDestroy},
+        {"script", entityScript},
+        {"has", entityHas},
+        {"color", entityColor},
+        {"setColor", entitySetColor},
+        {"emissive", entityEmissive},
+        {"setEmissive", entitySetEmissive},
+        {"light", entityLight},
+        {"setLight", entitySetLight},
+        {"setVisible", entitySetVisible},
+        {"playSound", entityPlaySound},
+        {"stopSound", entityStopSound},
+        {"playAnimation", entityPlayAnimation},
+        {nullptr, nullptr},
+    };
+    luaL_newmetatable(L, kEntityMeta);
+    lua_newtable(L);
+    luaL_setfuncs(L, entityMethods, 0);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, entityEquals);
+    lua_setfield(L, -2, "__eq");
+    lua_pushcfunction(L, entityToString);
+    lua_setfield(L, -2, "__tostring");
+    lua_pushliteral(L, "izi.Entity");
+    lua_setfield(L, -2, "__name");
+    lua_pop(L, 1);
+
+    // Cache fraco: a mesma entidade é sempre o mesmo objeto (serve de chave de tabela).
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushliteral(L, "v");
+    lua_setfield(L, -2, "__mode");
+    lua_setmetatable(L, -2);
+    lua_setfield(L, LUA_REGISTRYINDEX, kEntityCache);
+
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, "izi.required");
+
+    static const luaL_Reg sceneFunctions[] = {
+        {"find", sceneFind},
+        {"findById", sceneFindById},
+        {"create", sceneCreate},
+        {"instantiate", sceneInstantiate},
+        {"raycast", sceneRaycast},
+        {"time", sceneTime},
+        {"gravity", sceneGravity},
+        {"setGravity", sceneSetGravity},
+        {"playSound", scenePlaySound},
+        {nullptr, nullptr},
+    };
+    registerTable(L, "scene", sceneFunctions);
+
+    static const luaL_Reg inputFunctions[] = {
+        {"moveX", inputMoveX},
+        {"moveY", inputMoveY},
+        {"jumpPressed", inputJumpPressed},
+        {"jumpHeld", inputJumpHeld},
+        {"actionPressed", inputActionPressed},
+        {"actionHeld", inputActionHeld},
+        {nullptr, nullptr},
+    };
+    registerTable(L, "input", inputFunctions);
+
+    static const luaL_Reg logFunctions[] = {
+        {"info", logInfo},
+        {"warn", logWarn},
+        {"error", logError},
+        {nullptr, nullptr},
+    };
+    registerTable(L, "log", logFunctions);
+
+    lua_pushcfunction(L, logInfo);
+    lua_setglobal(L, "print");
+    lua_pushcfunction(L, projectRequire);
+    lua_setglobal(L, "require");
+
+    lua_getglobal(L, "math");
+    static const luaL_Reg mathFunctions[] = {
+        {"clamp", mathClamp},
+        {"lerp", mathLerp},
+        {"sign", mathSign},
+        {"approach", mathApproach},
+        {nullptr, nullptr},
+    };
+    luaL_setfuncs(L, mathFunctions, 0);
+    lua_pop(L, 1);
+}
+
+} // namespace izi::script

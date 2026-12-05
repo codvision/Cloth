@@ -5,6 +5,7 @@
 
 #include <imgui_stdlib.h>
 
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <numbers>
@@ -133,6 +134,17 @@ void drawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
             dl->AddLine({a.x + d.x * 3.0f, a.y + d.y * 3.0f}, b, col, t);
         }
         dl->AddCircle(c, s * 0.38f, col, 16, t);
+        break;
+    }
+    case Icon::Code: {
+        // "</>": código.
+        dl->AddPolyline(std::array<ImVec2, 3>{ImVec2{c.x - s * 0.35f, c.y - s * 0.5f}, ImVec2{c.x - s * 0.85f, c.y},
+                                              ImVec2{c.x - s * 0.35f, c.y + s * 0.5f}}.data(),
+                        3, col, 0, t);
+        dl->AddPolyline(std::array<ImVec2, 3>{ImVec2{c.x + s * 0.35f, c.y - s * 0.5f}, ImVec2{c.x + s * 0.85f, c.y},
+                                              ImVec2{c.x + s * 0.35f, c.y + s * 0.5f}}.data(),
+                        3, col, 0, t);
+        dl->AddLine({c.x + s * 0.15f, c.y - s * 0.65f}, {c.x - s * 0.15f, c.y + s * 0.65f}, col, t);
         break;
     }
     case Icon::Plus:

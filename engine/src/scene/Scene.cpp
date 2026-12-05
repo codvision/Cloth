@@ -2,6 +2,7 @@
 
 #include "izi/core/Log.h"
 #include "izi/scene/Systems.h"
+#include "izi/script/ScriptRuntime.h"
 
 #include <glm/common.hpp>
 
@@ -224,7 +225,9 @@ void Scene::clear() {
     environment_ = {};
     plane_ = {};
     physicsSettings_ = {};
+    scripts_.reset();
     physics_.reset();
+    soundRequests_.clear();
     playing_ = false;
 }
 
@@ -233,42 +236,75 @@ void Scene::beginPlay() {
         return;
     }
     playing_ = true;
-
-    for (auto [e, transform, controller] :
-         registry_.view<TransformComponent, CharacterControllerComponent>().each()) {
-        transform.position = plane_.project(transform.position);
-        CharacterStateComponent state;
-        state.spawn = transform.position;
-        registry_.emplace_or_replace<CharacterStateComponent>(e, state);
-        registry_.emplace_or_replace<InterpolationComponent>(
-            e, InterpolationComponent{transform.position, transform.position});
-    }
-
-    for (auto [e, transform, animator] : registry_.view<TransformComponent, AnimatorComponent>().each()) {
-        AnimatorStateComponent state;
-        state.yaw = transform.rotation.y;
-        registry_.emplace_or_replace<AnimatorStateComponent>(e, state);
-    }
+    soundRequests_.clear();
+    prepareRuntimeState();
 
     physics_ = std::make_unique<PhysicsWorld>(physicsSettings_);
     physics_->sync(*this, 0.0f);
 
-    for (auto e : registry_.view<AudioSourceComponent>()) {
-        registry_.emplace_or_replace<AudioSourceStateComponent>(e);
-    }
-    for (auto e : registry_.view<CharacterAudioComponent>()) {
-        registry_.emplace_or_replace<CharacterAudioStateComponent>(e);
-    }
-
-    for (auto [e, camera] : registry_.view<SideCameraComponent>().each()) {
-        SideCamera sideCamera(camera.settings, plane_.z);
-        const entt::entity target = handleOf(camera.target);
-        sideCamera.snapTo(target != entt::null ? worldPosition(target) : glm::vec3(0.0f));
-        registry_.emplace_or_replace<SideCameraStateComponent>(e, sideCamera);
+    if (scriptLoader_) {
+        scripts_ = std::make_unique<ScriptRuntime>(scriptLoader_);
+    } else if (!registry_.view<ScriptComponent>().empty()) {
+        log::warn("A cena tem scripts, mas nenhum projeto para lê-los: eles não vão rodar");
     }
 }
 
+// Estado de execução das entidades que ainda não têm (no início do jogo e para as
+// criadas durante o jogo, por scripts ou prefabs).
+void Scene::prepareRuntimeState() {
+    for (auto [e, transform, controller] :
+         registry_.view<TransformComponent, CharacterControllerComponent>(entt::exclude<CharacterStateComponent>)
+             .each()) {
+        transform.position = plane_.project(transform.position);
+        CharacterStateComponent state;
+        state.spawn = transform.position;
+        registry_.emplace<CharacterStateComponent>(e, state);
+        registry_.emplace_or_replace<InterpolationComponent>(
+            e, InterpolationComponent{transform.position, transform.position});
+    }
+
+    for (auto [e, transform, animator] :
+         registry_.view<TransformComponent, AnimatorComponent>(entt::exclude<AnimatorStateComponent>).each()) {
+        AnimatorStateComponent state;
+        state.yaw = transform.rotation.y;
+        registry_.emplace<AnimatorStateComponent>(e, state);
+    }
+
+    for (auto e : registry_.view<AudioSourceComponent>(entt::exclude<AudioSourceStateComponent>)) {
+        registry_.emplace<AudioSourceStateComponent>(e);
+    }
+    for (auto e : registry_.view<CharacterAudioComponent>(entt::exclude<CharacterAudioStateComponent>)) {
+        registry_.emplace<CharacterAudioStateComponent>(e);
+    }
+
+    for (auto [e, camera] : registry_.view<SideCameraComponent>(entt::exclude<SideCameraStateComponent>).each()) {
+        SideCamera sideCamera(camera.settings, plane_.z);
+        const entt::entity target = handleOf(camera.target);
+        sideCamera.snapTo(target != entt::null ? worldPosition(target) : glm::vec3(0.0f));
+        registry_.emplace<SideCameraStateComponent>(e, sideCamera);
+    }
+}
+
+void Scene::setScriptLoader(ScriptLoader loader) {
+    scriptLoader_ = std::move(loader);
+}
+
+void Scene::requestSound(SoundRequest request) {
+    if (playing_ && !request.clip.empty()) {
+        soundRequests_.push_back(std::move(request));
+    }
+}
+
+std::vector<SoundRequest> Scene::takeSoundRequests() {
+    return std::exchange(soundRequests_, {});
+}
+
 void Scene::endPlay() {
+    if (scripts_) {
+        scripts_->shutdown(*this);
+        scripts_.reset();
+    }
+    soundRequests_.clear();
     playing_ = false;
     physics_.reset();
     registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent,
@@ -277,6 +313,9 @@ void Scene::endPlay() {
 
 void Scene::update(float dt, const PlayerInput& input) {
     if (playing_) {
+        if (scripts_) {
+            scripts_->setInput(input);
+        }
         systems::updateCharacterInput(*this, dt, input);
         systems::updateAnimators(*this, dt);
     }
@@ -290,6 +329,10 @@ void Scene::fixedUpdate(float dt) {
          registry_.view<TransformComponent, InterpolationComponent>().each()) {
         interpolation.previous = transform.position;
         interpolation.previousAngle = transform.rotation.z;
+    }
+    if (scripts_) {
+        scripts_->update(*this, dt); // antes da física: o que o script mexe já vale neste passo
+        prepareRuntimeState();
     }
     physics_->sync(*this, dt);
     systems::stepCharacters(*this, dt);
@@ -364,6 +407,8 @@ void Scene::swap(Scene& other) noexcept {
     swap(plane_, other.plane_);
     swap(physicsSettings_, other.physicsSettings_);
     swap(physics_, other.physics_);
+    swap(scripts_, other.scripts_);
+    swap(soundRequests_, other.soundRequests_);
     swap(playing_, other.playing_);
 }
 

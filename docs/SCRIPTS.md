@@ -1,0 +1,148 @@
+# Scripts de jogo (Lua)
+
+A lógica de jogo da IziEngine é escrita em **Lua 5.4**. Um script dá comportamento a uma
+entidade, como uma plataforma que se move, uma moeda, uma porta, um inimigo ou um
+gatilho de diálogo. O personagem, a câmera, a física e o áudio continuam no núcleo C++.
+O script cuida das regras da sua fase.
+
+## Começo rápido
+
+1. Selecione uma entidade e clique em **Adicionar componente → Script**.
+2. Clique no **+** ao lado de "Arquivo". O editor cria `scripts/<NomeDaEntidade>.lua` a
+   partir de um modelo e o abre no seu editor de texto.
+3. Escreva o comportamento, salve e aperte **F5**.
+
+Com o jogo rodando, **salvar o arquivo recarrega o script na hora**. As instâncias
+mantêm o estado (`self.qualquerCoisa`) e passam a usar o código novo. Se o script tinha
+parado por erro, ele volta a rodar.
+
+Também dá para arrastar um `.lua` do painel Assets para uma entidade, na hierarquia ou
+na cena.
+
+## Formato de um script
+
+```lua
+local Porta = {
+    -- Propriedades: aparecem no inspetor e podem mudar em cada entidade.
+    properties = {
+        altura = 3.0,        -- número decimal
+        vezes = 2,           -- número inteiro
+        trancada = false,    -- caixa de marcar
+        chave = "Chave azul" -- texto
+    },
+}
+
+function Porta:start()        -- uma vez, antes do primeiro update
+    self.x, self.y = self.entity:position()
+end
+
+function Porta:update(dt)     -- a cada passo fixo (60 por segundo); dt em segundos
+end
+
+function Porta:onDestroy()    -- antes de a entidade sumir (ou ao parar o jogo)
+end
+
+function Porta:onReload()     -- depois de uma recarga do arquivo (opcional)
+end
+
+return Porta
+```
+
+- Cada entidade com o script ganha a própria instância, `self`.
+- `self.entity` é a entidade. As propriedades viram campos: `self.altura`.
+- Os valores ajustados no inspetor ficam **laranja**. O **x** ao lado volta ao valor do
+  script.
+- Variáveis `local` fora das funções são compartilhadas por todas as instâncias daquele
+  script. A `moeda.lua` da demo conta as moedas assim.
+
+## Erros
+
+Um erro aparece no **Console** com o arquivo, a linha e a pilha de chamadas:
+
+```
+Script 'scripts/porta.lua' em 'Porta 2' parou: scripts/porta.lua:14: attempt to index a nil value (local 'alvo')
+```
+
+Só a instância com erro para. O resto do jogo continua. Corrija o arquivo e salve: ele
+volta sozinho. Um laço infinito também é interrompido, com a mensagem "passou do limite
+de instruções".
+
+## Referência
+
+Convenções:
+
+- Vetores entram e saem como números soltos: `local x, y, z = e:position()`.
+- Ângulos em graus, distâncias em metros, tempo em segundos.
+- O plano de jogo é X (direita) e Y (cima). Z é profundidade.
+
+### Entidade (`self.entity`, `scene.find(...)`)
+
+| Método | O que faz |
+|---|---|
+| `e:name()`, `e:setName(texto)` | Nome |
+| `e:id()` | UUID em texto (estável entre execuções) |
+| `e:valid()` | `false` se a entidade foi excluída |
+| `e:position()`, `e:setPosition(x, y [, z])` | Posição local (igual à do mundo se não tiver pai) |
+| `e:worldPosition()` | Posição no mundo |
+| `e:move(dx [, dy [, dz]])` | Soma à posição |
+| `e:rotation()`, `e:setRotation(z)` ou `e:setRotation(x, y, z)` | Rotação em graus |
+| `e:scale()`, `e:setScale(s)` ou `e:setScale(x, y, z)` | Escala |
+| `e:velocity()`, `e:setVelocity(vx, vy)` | Velocidade de um corpo dinâmico ou do personagem. Para cima com o personagem no chão, funciona como um trampolim |
+| `e:applyImpulse(ix, iy)` | Impulso (N·s): empurrões, explosões |
+| `e:grounded()` | Personagem apoiado no chão |
+| `e:parent()`, `e:children()`, `e:child(nome)` | Hierarquia (`child` procura em todos os descendentes) |
+| `e:destroy()` | Exclui a entidade e os filhos no fim do passo |
+| `e:script()` | Instância do script da entidade: `scene.find("Porta"):script():abrir()` |
+| `e:has("pointLight")` | Tem o componente? Use os nomes do arquivo de cena |
+| `e:color()`, `e:setColor(r, g, b [, a])` | Cor do material |
+| `e:emissive()`, `e:setEmissive(intensidade)` | Brilho próprio |
+| `e:light()`, `e:setLight(intensidade [, alcance])` | Luz pontual |
+| `e:setVisible(bool)` | Mostra ou esconde a malha |
+| `e:playSound()`, `e:stopSound()` | Toca de novo ou para o componente Som da entidade |
+| `e:playAnimation(clipe [, laço])` | Toca um clipe do modelo (deixa de seguir o personagem) |
+
+Duas referências à mesma entidade são o mesmo objeto. Dá para comparar com `==` e usar
+como chave de tabela.
+
+### `scene`
+
+| Função | O que faz |
+|---|---|
+| `scene.find(nome)` | Primeira entidade com o nome, ou `nil` |
+| `scene.findById(id)` | Pelo UUID |
+| `scene.create(nome [, x, y, z])` | Entidade vazia |
+| `scene.instantiate("prefabs/x.izprefab", x, y [, z])` | Cria um prefab e devolve a raiz |
+| `scene.raycast(x1, y1, x2, y2)` | Primeiro colisor na linha: `{entity, x, y, nx, ny, fraction}` ou `nil`. Ignora personagens |
+| `scene.time()` | Segundos desde o início do jogo |
+| `scene.gravity()`, `scene.setGravity(x, y)` | Gravidade dos corpos físicos |
+| `scene.playSound("sons/x.wav", x, y [, z [, volume]])` | Som avulso, posicional |
+
+### `input`
+
+| Função | Teclado | Controle |
+|---|---|---|
+| `input.moveX()` | A/D, ←/→ | analógico esquerdo, direcional |
+| `input.moveY()` | S/↓ (−1) | analógico esquerdo, direcional |
+| `input.jumpPressed()`, `input.jumpHeld()` | Espaço, W, ↑ | botão de baixo (A/Cruz) |
+| `input.actionPressed()`, `input.actionHeld()` | E | botão da esquerda (X/Quadrado) |
+
+"Pressed" vale para o passo em que o botão foi apertado. Ele não se perde mesmo se o
+quadro for mais rápido que o passo fixo.
+
+### Outros
+
+- `print(...)` e `log.info/warn/error(...)` aparecem no Console, com arquivo e linha.
+- `require("scripts/util")` carrega um módulo do projeto, uma vez só.
+- Extras de `math`: `math.clamp(v, min, max)`, `math.lerp(a, b, t)`, `math.sign(v)`,
+  `math.approach(atual, alvo, passo)`.
+- Bibliotecas padrão disponíveis: `string`, `table`, `math`, `utf8` e `coroutine`. Não há
+  `io` nem `os`: um script não mexe em arquivos nem no sistema. `load` aceita apenas
+  texto.
+
+## Exemplos da demo
+
+| Arquivo | Onde | O que mostra |
+|---|---|---|
+| `scripts/plataforma_movel.lua` | Plataforma 2 (corpo cinemático) | Movimento por seno. A plataforma carrega o jogador |
+| `scripts/moeda.lua` | Moedas | Girar, flutuar, detectar o jogador, som avulso, `destroy` |
+| `scripts/lampada_piscando.lua` | Lâmpada do segundo poste | Ler e mudar luz e brilho, aleatoriedade |

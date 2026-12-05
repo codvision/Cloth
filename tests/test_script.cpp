@@ -1,0 +1,643 @@
+#include <doctest/doctest.h>
+
+#include <izi/core/Log.h>
+#include <izi/physics/PhysicsWorld.h>
+#include <izi/scene/Scene.h>
+#include <izi/scene/SceneSerializer.h>
+#include <izi/script/ScriptRuntime.h>
+
+#include <cmath>
+#include <map>
+#include <memory>
+#include <string>
+
+using namespace izi;
+
+namespace {
+
+constexpr float kDt = 1.0f / 60.0f;
+
+// Arquivos "em memória": o teste escreve, o runtime lê; mudar o texto muda a versão.
+struct FakeProject {
+    std::map<std::string, std::string> files;
+    std::map<std::string, std::uint64_t> versions;
+
+    void write(const std::string& path, std::string text) {
+        files[path] = std::move(text);
+        ++versions[path];
+    }
+
+    ScriptLoader loader() {
+        ScriptLoader l;
+        l.load = [this](const std::string& path) -> std::optional<std::string> {
+            const auto it = files.find(path);
+            return it == files.end() ? std::nullopt : std::optional(it->second);
+        };
+        l.version = [this](const std::string& path) { return versions[path]; };
+        return l;
+    }
+};
+
+// Guarda as mensagens de erro do log durante o teste.
+struct ErrorCapture {
+    std::shared_ptr<log::MemorySink> sink = std::make_shared<log::MemorySink>();
+    ErrorCapture() {
+        log::setConsoleOutput(false);
+        log::setMinLevel(log::Level::Info);
+        log::addSink(sink);
+    }
+    ~ErrorCapture() {
+        log::removeSink(sink);
+        log::setMinLevel(log::Level::Error); // o padrão dos testes (tests/main.cpp)
+        log::setConsoleOutput(true);
+    }
+    std::string errors() const {
+        std::string text;
+        sink->read([&](const auto& records) {
+            for (const log::Record& r : records) {
+                if (r.level == log::Level::Error) {
+                    text += r.message + "\n";
+                }
+            }
+        });
+        return text;
+    }
+    std::string all() const {
+        std::string text;
+        sink->read([&](const auto& records) {
+            for (const log::Record& r : records) {
+                text += r.message + "\n";
+            }
+        });
+        return text;
+    }
+};
+
+Entity addScripted(Scene& scene, const char* name, const std::string& script, glm::vec3 position = {}) {
+    Entity e = scene.createEntity(name);
+    e.get<TransformComponent>().position = position;
+    ScriptComponent component;
+    component.path = script;
+    e.add<ScriptComponent>(component);
+    return e;
+}
+
+void run(Scene& scene, int frames, const PlayerInput& input = {}) {
+    for (int i = 0; i < frames; ++i) {
+        scene.update(kDt, input);
+        scene.fixedUpdate(kDt);
+        scene.lateUpdate(kDt, 1.0f);
+    }
+}
+
+const char* kMover = R"(
+local Mover = { properties = { speed = 2.0, label = "x", active = true } }
+function Mover:start()
+    self.starts = (self.starts or 0) + 1
+    self.updates = 0
+end
+function Mover:update(dt)
+    self.updates = self.updates + 1
+    if self.active then
+        self.entity:move(self.speed * dt, 0)
+    end
+end
+return Mover
+)";
+
+} // namespace
+
+TEST_CASE("script move a entidade com a propriedade padrão") {
+    FakeProject project;
+    project.write("scripts/mover.lua", kMover);
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "Bloco", "scripts/mover.lua");
+    scene.beginPlay();
+    REQUIRE(scene.scripts());
+    run(scene, 60);
+    CHECK(e.get<TransformComponent>().position.x == doctest::Approx(2.0f).epsilon(0.01));
+    CHECK(scene.scripts()->instanceCount() == 1);
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("propriedades ajustadas na entidade valem por instância") {
+    FakeProject project;
+    project.write("scripts/mover.lua", kMover);
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity fast = addScripted(scene, "Rápido", "scripts/mover.lua");
+    fast.get<ScriptComponent>().properties["speed"] = 6.0;
+    Entity off = addScripted(scene, "Parado", "scripts/mover.lua");
+    off.get<ScriptComponent>().properties["active"] = false;
+    scene.beginPlay();
+    run(scene, 30);
+    CHECK(fast.get<TransformComponent>().position.x == doctest::Approx(3.0f).epsilon(0.01));
+    CHECK(off.get<TransformComponent>().position.x == doctest::Approx(0.0f));
+}
+
+TEST_CASE("start roda uma vez, antes do primeiro update") {
+    FakeProject project;
+    project.write("scripts/order.lua", R"(
+local S = {}
+function S:start() self.entity:setName("comecou") end
+function S:update(dt)
+    if self.entity:name() ~= "comecou" then error("update antes do start") end
+    self.entity:move(1, 0)
+end
+return S
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "E", "scripts/order.lua");
+    scene.beginPlay();
+    run(scene, 3);
+    CHECK(e.name() == "comecou");
+    CHECK(e.get<TransformComponent>().position.x == doctest::Approx(3.0f));
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("erro num script desliga só aquela instância e aparece no log") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/mover.lua", kMover);
+    project.write("scripts/bug.lua", R"(
+local Bug = {}
+function Bug:update(dt)
+    local nada = nil
+    return nada.campo -- linha 5
+end
+return Bug
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity good = addScripted(scene, "Bom", "scripts/mover.lua");
+    addScripted(scene, "Ruim", "scripts/bug.lua");
+    scene.beginPlay();
+    run(scene, 60);
+    CHECK(good.get<TransformComponent>().position.x == doctest::Approx(2.0f).epsilon(0.01));
+    CHECK(scene.scripts()->failedCount() == 1);
+    const std::string errors = capture.errors();
+    CHECK(errors.find("scripts/bug.lua:5") != std::string::npos);
+    CHECK(errors.find("Ruim") != std::string::npos);
+    // Um erro só: a instância desligada não repete a mensagem a cada passo.
+    CHECK(errors.find("parou") == errors.rfind("parou"));
+}
+
+TEST_CASE("laço infinito é interrompido") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/loop.lua", R"(
+local L = {}
+function L:update(dt) while true do end end
+return L
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Laço", "scripts/loop.lua");
+    scene.beginPlay();
+    run(scene, 2);
+    CHECK(scene.scripts()->failedCount() == 1);
+    CHECK(capture.errors().find("limite de instruções") != std::string::npos);
+}
+
+TEST_CASE("script com erro de sintaxe ou sem return") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/sintaxe.lua", "local S = {\nfunction S:update( end\nreturn S\n");
+    project.write("scripts/semretorno.lua", "local S = {}\n");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "A", "scripts/sintaxe.lua");
+    addScripted(scene, "B", "scripts/semretorno.lua");
+    addScripted(scene, "C", "scripts/naoexiste.lua");
+    scene.beginPlay();
+    run(scene, 2);
+    CHECK(scene.scripts()->failedCount() == 3);
+    const std::string errors = capture.errors();
+    CHECK(errors.find("scripts/sintaxe.lua:2") != std::string::npos);
+    CHECK(errors.find("return") != std::string::npos);
+    CHECK(errors.find("não encontrado") != std::string::npos);
+}
+
+TEST_CASE("recarga automática troca o código e mantém o estado") {
+    FakeProject project;
+    project.write("scripts/count.lua", R"(
+local C = { properties = { step = 1 } }
+function C:start() self.total = 0 end
+function C:update(dt) self.total = self.total + self.step; self.entity:setPosition(self.total, 0) end
+return C
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "Contador", "scripts/count.lua");
+    scene.beginPlay();
+    run(scene, 10);
+    CHECK(e.get<TransformComponent>().position.x == doctest::Approx(10.0f));
+
+    // Código novo: soma 100 por passo e ganha uma propriedade nova.
+    project.write("scripts/count.lua", R"(
+local C = { properties = { step = 1, bonus = 100 } }
+function C:start() self.total = 0 end
+function C:update(dt) self.total = self.total + self.bonus; self.entity:setPosition(self.total, 0) end
+return C
+)");
+    run(scene, 40); // a verificação de arquivos acontece a cada 0,5 s
+    const float x = e.get<TransformComponent>().position.x;
+    CHECK(x > 1000.0f); // continuou de onde estava (total não voltou a zero) e passou a somar 100
+    CHECK(std::fmod(x - 10.0f, 1.0f) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("recarga conserta um script que tinha parado com erro") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/fix.lua", "local F = {}\nfunction F:update(dt) error('quebrado') end\nreturn F\n");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "F", "scripts/fix.lua");
+    scene.beginPlay();
+    run(scene, 2);
+    CHECK(scene.scripts()->failedCount() == 1);
+    project.write("scripts/fix.lua", "local F = {}\nfunction F:update(dt) self.entity:move(1, 0) end\nreturn F\n");
+    run(scene, 40);
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(e.get<TransformComponent>().position.x > 5.0f);
+}
+
+TEST_CASE("scene.find, e:script() e chamadas entre scripts") {
+    FakeProject project;
+    project.write("scripts/door.lua", R"(
+local Door = {}
+function Door:start() self.open = false end
+function Door:openUp() self.open = true; self.entity:setPosition(0, 3) end
+return Door
+)");
+    project.write("scripts/switch.lua", R"(
+local Switch = { properties = { target = "Porta" } }
+function Switch:update(dt)
+    local door = scene.find(self.target)
+    assert(door, "sem porta")
+    assert(door == scene.find(self.target), "mesma entidade, mesmo objeto")
+    if not self.done then
+        door:script():openUp()
+        self.done = true
+    end
+end
+return Switch
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity door = addScripted(scene, "Porta", "scripts/door.lua");
+    addScripted(scene, "Alavanca", "scripts/switch.lua");
+    scene.beginPlay();
+    run(scene, 2);
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(door.get<TransformComponent>().position.y == doctest::Approx(3.0f));
+}
+
+TEST_CASE("destroy acontece no fim do passo e chama onDestroy") {
+    FakeProject project;
+    project.write("scripts/bomb.lua", R"(
+local B = {}
+function B:update(dt)
+    if scene.time() > 0.1 then
+        self.entity:destroy()
+        assert(self.entity:valid(), "ainda existe até o fim do passo")
+    end
+end
+function B:onDestroy() scene.find("Placar"):setName("explodiu") end
+return B
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity score = scene.createEntity("Placar");
+    Entity bomb = addScripted(scene, "Bomba", "scripts/bomb.lua");
+    scene.createEntity("Estilhaço"); // não é filho: continua
+    Entity child = scene.createEntity("Pavio");
+    scene.setParent(child, bomb);
+    const UUID bombId = bomb.id();
+    const UUID childId = child.id();
+    scene.beginPlay();
+    run(scene, 10);
+    CHECK_FALSE(scene.findById(bombId));
+    CHECK_FALSE(scene.findById(childId)); // filhos vão junto
+    CHECK(scene.findByName("Estilhaço"));
+    CHECK(score.name() == "explodiu");
+    CHECK(scene.scripts()->instanceCount() == 0);
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("entidade criada por script ganha o próprio script no passo seguinte") {
+    FakeProject project;
+    project.write("scripts/mover.lua", kMover);
+    project.write("scripts/spawner.lua", R"(
+local S = {}
+function S:start()
+    local e = scene.create("Filhote", 5, 1)
+    self.child = e
+end
+return S
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Ninho", "scripts/spawner.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    Entity spawned = scene.findByName("Filhote");
+    REQUIRE(spawned);
+    CHECK(spawned.get<TransformComponent>().position.x == doctest::Approx(5.0f));
+    ScriptComponent component;
+    component.path = "scripts/mover.lua";
+    spawned.add<ScriptComponent>(component);
+    run(scene, 31);
+    CHECK(spawned.get<TransformComponent>().position.x == doctest::Approx(6.0f).epsilon(0.02));
+}
+
+TEST_CASE("instantiate cria um prefab a partir do script") {
+    FakeProject project;
+    Scene source;
+    Entity crate = source.createEntity("Caixote");
+    crate.add<BoxCollider2DComponent>();
+    const entt::entity roots[] = {crate.handle()};
+    project.files["prefabs/caixote.izprefab"] = SceneSerializer::entitiesToString(source, roots);
+    project.write("scripts/factory.lua", R"(
+local F = {}
+function F:start()
+    self.made = scene.instantiate("prefabs/caixote.izprefab", 3, 4)
+end
+return F
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Fábrica", "scripts/factory.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    Entity made = scene.findByName("Caixote");
+    REQUIRE(made);
+    CHECK(made.has<BoxCollider2DComponent>());
+    CHECK(made.get<TransformComponent>().position.x == doctest::Approx(3.0f));
+    CHECK(made.get<TransformComponent>().position.y == doctest::Approx(4.0f));
+}
+
+TEST_CASE("física pelo script: velocidade, impulso e raycast") {
+    FakeProject project;
+    project.write("scripts/kick.lua", R"(
+local K = {}
+function K:update(dt)
+    if not self.kicked then
+        self.entity:applyImpulse(0, 200) -- 20 kg: +10 m/s
+        self.kicked = true
+    end
+    local vx, vy = self.entity:velocity()
+    self.maxVy = math.max(self.maxVy or 0, vy)
+    local hit = scene.raycast(-5, 0.5, 5, 0.5)
+    if hit then self.hitName = hit.entity:name() end
+end
+return K
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity floor = scene.createEntity("Chão");
+    floor.get<TransformComponent>().position = {0, -0.5f, 0};
+    floor.get<TransformComponent>().scale = {40, 1, 1};
+    floor.add<BoxCollider2DComponent>();
+    Entity wall = scene.createEntity("Parede");
+    wall.get<TransformComponent>().position = {3, 2, 0};
+    wall.get<TransformComponent>().scale = {1, 4, 1};
+    wall.add<BoxCollider2DComponent>();
+    Entity ball = addScripted(scene, "Bola", "scripts/kick.lua", {0, 0.5f, 0});
+    ball.add<CircleCollider2DComponent>();
+    RigidBody2DComponent body;
+    body.mass = 20.0f;
+    ball.add<RigidBody2DComponent>(body);
+    scene.beginPlay();
+    run(scene, 20);
+    CHECK(ball.get<TransformComponent>().position.y > 2.0f);
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("trampolim lança o personagem mesmo apoiado no chão") {
+    FakeProject project;
+    project.write("scripts/spring.lua", R"(
+local S = {}
+function S:update(dt)
+    local player = scene.find("Jogador")
+    if player:grounded() and not self.used then
+        local vx = player:velocity()
+        player:setVelocity(vx, 15)
+        self.used = true
+    end
+end
+return S
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity floor = scene.createEntity("Chão");
+    floor.get<TransformComponent>().position = {0, -0.5f, 0};
+    floor.get<TransformComponent>().scale = {40, 1, 1};
+    floor.add<BoxCollider2DComponent>();
+    Entity player = scene.createEntity("Jogador");
+    player.get<TransformComponent>().position = {0, 0.85f, 0};
+    player.get<TransformComponent>().scale = {0.7f, 1.7f, 0.7f};
+    player.add<BoxCollider2DComponent>();
+    player.add<CharacterControllerComponent>();
+    addScripted(scene, "Mola", "scripts/spring.lua");
+    scene.beginPlay();
+    float peak = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        run(scene, 1);
+        peak = std::max(peak, player.get<TransformComponent>().position.y);
+    }
+    CHECK(peak > 3.0f); // 15 m/s com gravidade 38: ~3 m acima do chão
+}
+
+TEST_CASE("entrada: apertar entre passos fixos não se perde") {
+    FakeProject project;
+    project.write("scripts/input.lua", R"(
+local I = {}
+function I:update(dt)
+    if input.actionPressed() then self.entity:move(1, 0) end
+    if input.moveY() < -0.5 then self.entity:move(0, -1) end
+end
+return I
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "E", "scripts/input.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    // Quadro com o botão apertado, mas sem passo fixo nele (tela rápida).
+    PlayerInput press;
+    press.actionPressed = true;
+    press.actionHeld = true;
+    scene.update(kDt * 0.3f, press);
+    PlayerInput held;
+    held.actionHeld = true;
+    held.moveY = -1.0f;
+    scene.update(kDt * 0.3f, held);
+    scene.fixedUpdate(kDt);
+    scene.fixedUpdate(kDt);
+    const glm::vec3 p = e.get<TransformComponent>().position;
+    CHECK(p.x == doctest::Approx(1.0f)); // uma vez só
+    CHECK(p.y == doctest::Approx(-2.0f));
+}
+
+TEST_CASE("sandbox: sem io, os, dofile; load só aceita texto") {
+    FakeProject project;
+    project.write("scripts/sandbox.lua", R"(
+local S = {}
+function S:start()
+    assert(io == nil and os == nil and dofile == nil and loadfile == nil, "bibliotecas perigosas")
+    assert(load("return 1 + 1")() == 2, "load de texto funciona")
+    local f = load(string.dump(function() end))
+    assert(f == nil, "bytecode recusado")
+    assert(math.clamp(5, 0, 1) == 1 and math.lerp(0, 10, 0.5) == 5 and math.sign(-3) == -1)
+    assert(math.approach(0, 10, 3) == 3 and math.approach(9, 10, 3) == 10)
+    self.entity:setName("seguro")
+end
+return S
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "Caixa de areia", "scripts/sandbox.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(e.name() == "seguro");
+}
+
+TEST_CASE("require carrega módulos do projeto uma vez") {
+    FakeProject project;
+    project.write("scripts/util.lua", "loads = (loads or 0) + 1\nreturn { double = function(x) return x * 2 end }\n");
+    project.write("scripts/a.lua", R"(
+local util = require("scripts/util")
+local A = {}
+function A:start() self.entity:setPosition(util.double(2), loads) end
+return A
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity a = addScripted(scene, "A", "scripts/a.lua");
+    Entity b = addScripted(scene, "B", "scripts/a.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    CHECK(a.get<TransformComponent>().position.x == doctest::Approx(4.0f));
+    CHECK(b.get<TransformComponent>().position.y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("print e log vão para o log da engine com arquivo e linha") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/talk.lua", "local T = {}\nfunction T:start()\n  print('ola', 42, true)\n  log.warn('cuidado')\nend\nreturn T\n");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "T", "scripts/talk.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    const std::string all = capture.all();
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(all.find("[scripts/talk.lua:3] ola  42  true") != std::string::npos);
+    CHECK(all.find("[scripts/talk.lua:4] cuidado") != std::string::npos);
+}
+
+TEST_CASE("sons e visibilidade pedidos por script") {
+    FakeProject project;
+    project.write("scripts/fx.lua", R"(
+local F = {}
+function F:start()
+    self.entity:playSound()
+    self.entity:setVisible(false)
+    scene.playSound("sons/moeda.wav", 1, 2)
+end
+return F
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "Moeda", "scripts/fx.lua");
+    e.add<MeshRendererComponent>();
+    AudioSourceComponent source;
+    source.clip = "sons/brilho.wav";
+    source.playOnStart = false;
+    e.add<AudioSourceComponent>(source);
+    scene.beginPlay();
+    run(scene, 1);
+    CHECK(e.get<AudioSourceStateComponent>().playRequests == 1);
+    CHECK_FALSE(e.get<MeshRendererComponent>().visible);
+    const auto requests = scene.takeSoundRequests();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests[0].clip == "sons/moeda.wav");
+    CHECK(requests[0].position.x == doctest::Approx(1.0f));
+}
+
+TEST_CASE("fim do jogo chama onDestroy e solta tudo") {
+    FakeProject project;
+    project.write("scripts/bye.lua", "local B = {}\nfunction B:onDestroy() scene.find('Log'):setName('tchau') end\nreturn B\n");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity logEntity = scene.createEntity("Log");
+    addScripted(scene, "B", "scripts/bye.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    scene.endPlay();
+    CHECK(logEntity.name() == "tchau");
+    CHECK_FALSE(scene.scripts());
+}
+
+TEST_CASE("inspectScript lista propriedades e acusa erros") {
+    const ScriptInfo info = inspectScript(kMover, "scripts/mover.lua");
+    CHECK(info.error.empty());
+    REQUIRE(info.properties.size() == 3);
+    CHECK(info.properties[0].name == "active"); // ordem alfabética
+    CHECK(std::get<bool>(info.properties[0].value) == true);
+    CHECK(info.properties[1].name == "label");
+    CHECK(std::get<std::string>(info.properties[1].value) == "x");
+    CHECK(info.properties[2].name == "speed");
+    CHECK(std::get<double>(info.properties[2].value) == doctest::Approx(2.0));
+    CHECK_FALSE(info.properties[2].integer); // 2.0 é decimal no Lua
+
+    const ScriptInfo counts = inspectScript("return { properties = { vidas = 3 } }", "scripts/c.lua");
+    REQUIRE(counts.properties.size() == 1);
+    CHECK(counts.properties[0].integer);
+
+    const ScriptInfo broken = inspectScript("return {", "scripts/x.lua");
+    CHECK(broken.error.find("scripts/x.lua:1") != std::string::npos);
+
+    const ScriptInfo templ = inspectScript(scriptTemplate("Porta"), "scripts/porta.lua");
+    CHECK(templ.error.empty());
+    CHECK(templ.properties.size() == 1);
+}
+
+TEST_CASE("ScriptComponent é salvo e lido com as propriedades") {
+    Scene scene;
+    Entity e = addScripted(scene, "Porta", "scripts/porta.lua");
+    auto& props = e.get<ScriptComponent>().properties;
+    props["altura"] = 3.5;
+    props["aberta"] = true;
+    props["alvo"] = std::string("Jogador");
+    const std::string text = SceneSerializer::toString(scene);
+    Scene loaded;
+    REQUIRE(SceneSerializer::fromString(loaded, text));
+    Entity copy = loaded.findByName("Porta");
+    REQUIRE(copy);
+    const auto& c = copy.get<ScriptComponent>();
+    CHECK(c.path == "scripts/porta.lua");
+    CHECK(std::get<double>(c.properties.at("altura")) == doctest::Approx(3.5));
+    CHECK(std::get<bool>(c.properties.at("aberta")) == true);
+    CHECK(std::get<std::string>(c.properties.at("alvo")) == "Jogador");
+}
+
+TEST_CASE("fileScriptLoader não sai da pasta do projeto") {
+    const ScriptLoader loader = fileScriptLoader(IZI_SAMPLES_DIR "/demo");
+    CHECK_FALSE(loader.load("../../CMakeLists.txt"));
+    CHECK_FALSE(loader.load("/etc/hostname"));
+    CHECK(loader.load("cenas/demo.izscene"));
+    CHECK(loader.version("cenas/demo.izscene") != 0);
+}
+
+TEST_CASE("cena sem projeto: scripts não rodam e não derrubam nada") {
+    Scene scene;
+    addScripted(scene, "Solto", "scripts/x.lua");
+    scene.beginPlay();
+    run(scene, 2);
+    CHECK_FALSE(scene.scripts());
+}

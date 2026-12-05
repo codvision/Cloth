@@ -63,7 +63,34 @@ FetchContent_Declare(box2d
     GIT_SHALLOW TRUE
     SYSTEM)
 
-FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb box2d)
+# Lua 5.4: linguagem dos scripts de jogo. O repositório oficial não tem CMake; montamos a
+# biblioteca aqui, compilada como C++ para que erros do Lua virem exceções (os destrutores
+# do C++ rodam ao sair de uma função da API com erro).
+FetchContent_Declare(lua
+    GIT_REPOSITORY https://github.com/lua/lua.git
+    GIT_TAG v5.4.7
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR _sem_cmake)
+
+FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb box2d lua)
+
+set(_izi_lua_sources lapi lauxlib lbaselib lcode lcorolib lctype ldblib ldebug ldo ldump
+    lfunc lgc linit liolib llex lmathlib lmem loadlib lobject lopcodes loslib lparser
+    lstate lstring lstrlib ltable ltablib ltm lundump lutf8lib lvm lzio)
+list(TRANSFORM _izi_lua_sources PREPEND ${lua_SOURCE_DIR}/)
+list(TRANSFORM _izi_lua_sources APPEND .c)
+add_library(izi_lua STATIC ${_izi_lua_sources})
+set_source_files_properties(${_izi_lua_sources} PROPERTIES LANGUAGE CXX)
+target_include_directories(izi_lua SYSTEM PUBLIC ${lua_SOURCE_DIR})
+set_target_properties(izi_lua PROPERTIES POSITION_INDEPENDENT_CODE ON LINKER_LANGUAGE CXX)
+if(MSVC)
+    target_compile_options(izi_lua PRIVATE /W0 /TP)
+else()
+    target_compile_options(izi_lua PRIVATE -w)
+    if(UNIX)
+        target_compile_definitions(izi_lua PRIVATE LUA_USE_POSIX)
+    endif()
+endif()
 
 # Implementações das bibliotecas de um cabeçalho só, compiladas uma vez, sem nossos avisos.
 add_library(izi_thirdparty STATIC ${CMAKE_CURRENT_LIST_DIR}/thirdparty.c)

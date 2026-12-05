@@ -6,6 +6,7 @@
 - vento.wav:   ambiente em laço (ruído filtrado com rajadas), sem emenda audível
 - zumbido.wav: zumbido elétrico das lâmpadas, em laço
 - pulo.wav, pouso.wav, passo.wav: sons do personagem
+- moeda.wav: pegar uma moeda (dois tons agudos)
 
 Tudo é sintetizado com uma semente fixa: rodar de novo gera os mesmos arquivos.
 """
@@ -125,6 +126,20 @@ def step(rng):
     return out
 
 
+def coin(rng):
+    n = int(0.32 * RATE)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        f = 988 if t < 0.07 else 1319  # si -> mi: o "plim" clássico
+        phase += 2 * math.pi * f / RATE
+        env = math.exp(-max(0.0, t - 0.07) / 0.09) if t >= 0.07 else 1.0
+        tone = math.sin(phase) + 0.3 * math.sin(2 * phase)
+        out.append(tone * env * min(1.0, i / 40) + rng.uniform(-0.003, 0.003))
+    return out
+
+
 def main():
     rng = random.Random(20251204)
     write_wav("vento.wav", wind(rng))
@@ -132,6 +147,7 @@ def main():
     write_wav("pulo.wav", jump(rng))
     write_wav("pouso.wav", land(rng))
     write_wav("passo.wav", step(rng))
+    write_wav("moeda.wav", coin(rng))
 
 
 if __name__ == "__main__":

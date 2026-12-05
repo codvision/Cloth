@@ -41,6 +41,7 @@ public:
     // Modelos encontrados no projeto (caminhos relativos, em ordem). Atualizado em refresh().
     const std::vector<std::string>& modelFiles() const { return modelFiles_; }
     const std::vector<std::string>& audioFiles() const { return audioFiles_; }
+    const std::vector<std::string>& scriptFiles() const { return scriptFiles_; }
     void refresh();
 
     ModelLibrary& library() { return library_; }
@@ -67,6 +68,7 @@ private:
     std::unordered_map<std::string, AudioEntry> audio_;
     std::vector<std::string> modelFiles_;
     std::vector<std::string> audioFiles_;
+    std::vector<std::string> scriptFiles_;
     std::uint64_t lastCheckTicks_ = 0;
 };
 

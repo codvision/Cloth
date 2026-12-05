@@ -225,3 +225,30 @@ TEST_CASE("corpos físicos e gravidade são salvos na cena") {
     CHECK(read.get<RigidBody2DComponent>().fixedRotation);
     CHECK(read.get<RigidBody2DComponent>().mass == doctest::Approx(3.0f));
 }
+
+TEST_CASE("plataforma cinemática carrega o personagem") {
+    Scene scene;
+    Entity platform = addStatic(scene, "Plataforma", {0, 1.75f}, {4, 0.5f});
+    RigidBody2DComponent body;
+    body.type = BodyType::Kinematic;
+    platform.add<RigidBody2DComponent>(body);
+    Entity player = addPlayer(scene, {0, 2.0f + 0.85f});
+    scene.beginPlay();
+    run(scene, 30); // assenta na plataforma
+    REQUIRE(player.get<CharacterStateComponent>().grounded);
+    const float startPlayer = player.get<TransformComponent>().position.x;
+
+    // Como um script faria: anda 2 m/s para a direita e 1 m/s para cima, por 1 s.
+    for (int i = 0; i < 60; ++i) {
+        auto& p = platform.get<TransformComponent>().position;
+        p.x += 2.0f * kDt;
+        p.y += 1.0f * kDt;
+        run(scene, 1);
+    }
+    const glm::vec3 playerPos = player.get<TransformComponent>().position;
+    CHECK(playerPos.x - startPlayer == doctest::Approx(2.0f).epsilon(0.05));
+    CHECK(player.get<CharacterStateComponent>().grounded);
+    // Continua apoiado em cima (topo da plataforma + meia altura do personagem).
+    const float top = platform.get<TransformComponent>().position.y + 0.25f;
+    CHECK(std::abs(playerPos.y - (top + 0.85f)) < 0.05f);
+}

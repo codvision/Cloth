@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <unordered_map>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -131,6 +132,16 @@ public:
     Entity createModelEntity(const std::string& modelPath, const glm::vec3& position);
     // Cria uma entidade com um som do projeto (posicional, em laço), com desfazer.
     Entity createSoundEntity(const std::string& clipPath, const glm::vec3& position);
+
+    // ---- Scripts ---------------------------------------------------------
+    // Propriedades e erro de um script do projeto (relido quando o arquivo muda).
+    const ScriptInfo& scriptInfo(const std::string& path);
+    // Cria scripts/<nome>.lua a partir do modelo e devolve o caminho relativo (vazio se falhar).
+    std::string createScript(const std::string& baseName);
+    // Anexa (ou troca) o script da entidade, com desfazer.
+    void attachScript(Entity entity, const std::string& path);
+    // Abre um arquivo do projeto no programa padrão do sistema (editor de texto, por exemplo).
+    void openInSystem(const std::filesystem::path& path);
 
     // ---- Hierarquia -----------------------------------------------------
     enum class Placement { Inside, Before, After };
@@ -267,6 +278,12 @@ private:
     std::unique_ptr<SceneAudio> sceneAudio_;
     VoiceId previewVoice_ = 0;
     std::string previewPath_;
+
+    struct CachedScript {
+        std::filesystem::file_time_type time{};
+        ScriptInfo info;
+    };
+    std::unordered_map<std::string, CachedScript> scriptCache_;
 };
 
 } // namespace izi::editor

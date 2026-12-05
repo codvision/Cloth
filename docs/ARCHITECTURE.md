@@ -26,8 +26,8 @@ A IziEngine é construída em cima delas:
                           ▼                                ▼
           ┌──────────── izi::core ───────────────────────────┐
           │  core/ world/ geometry/ asset/ audio/ physics/   │  GLM, EnTT, JSON,
-          │  scene/ systems/                                 │  cgltf, stb_image,
-          │                                                  │  stb_vorbis, Box2D
+          │  script/ scene/ systems/                         │  cgltf, stb_image,
+          │                                                  │  stb_vorbis, Box2D, Lua
           └──────────────────────────────────────────────────┘
 ```
 
@@ -43,6 +43,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz e caminhos relativos) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `physics/` | `PhysicsWorld`: Box2D no plano de jogo (corpos, personagem, raycast) |
+| `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)) |
 | `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
@@ -111,6 +112,7 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `CircleCollider2DComponent` | sim | Círculo de colisão no plano XY (bolas, rodas, pedras) |
 | `RigidBody2DComponent` | sim | Corpo físico: estático, dinâmico ou cinemático; massa, gravidade, amortecimento, rotação travada, modo projétil. Sem ele, um colisor é estático |
 | `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma, rampa máxima e massa (para empurrar objetos) |
+| `ScriptComponent` | sim | Script Lua do projeto e os ajustes das propriedades declaradas nele |
 | `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
 | `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
 
@@ -306,6 +308,40 @@ No editor, a seleção sempre mostra o contorno do colisor. O botão de colisore
 Cena mostra todos: verde para estático, laranja para dinâmico, roxo para cinemático e
 azul para personagem.
 
+## Scripts
+
+A lógica de cada fase fica em scripts **Lua 5.4** (guia para quem escreve scripts:
+[SCRIPTS.md](SCRIPTS.md)). O `ScriptRuntime` fica no `izi::core` e a `Scene` o cria em
+`beginPlay()`, se o host (editor ou player) tiver dito de onde ler os arquivos
+(`Scene::setScriptLoader`). A cada passo fixo, **antes da física**, ele:
+
+1. cria as instâncias novas (inclusive de entidades criadas durante o jogo), troca as
+   que mudaram de script e solta as das entidades que sumiram;
+2. chama `start` (uma vez) e `update(dt)` na ordem da cena;
+3. aplica as exclusões pedidas com `e:destroy()`, chamando `onDestroy` antes.
+
+O que um script move já vale no mesmo passo. Por exemplo, uma plataforma cinemática
+movida pelo script vai para o `sync` da física com a velocidade certa e carrega o
+personagem.
+
+Para o jogo não depender de quem escreve o script:
+
+- **Isolamento**: há só `string`, `table`, `math`, `utf8` e `coroutine`, sem `io` nem `os`,
+  e `load` aceita apenas texto. Os caminhos ficam dentro da pasta do projeto.
+- **Erros**: o Lua é compilado como C++, então um erro vira exceção e os destrutores
+  rodam. O erro desliga só aquela instância e vai para o log com arquivo, linha e pilha.
+- **Laços infinitos**: um gancho conta instruções e interrompe a chamada depois de 20
+  milhões.
+- **Recarga**: a cada 0,5 s, a data dos arquivos é conferida. O módulo novo entra pela
+  mesma metatabela, então as instâncias trocam de código e mantêm o estado.
+
+Entidades chegam ao Lua como userdata com o UUID, guardadas num cache fraco: a mesma
+entidade é sempre o mesmo objeto. Toda chamada procura a entidade pelo UUID, então uma
+referência a uma entidade excluída dá um erro claro em vez de travar o jogo.
+
+No editor, `inspectScript` roda o script numa máquina Lua separada só para ler as
+`properties` e mostrá-las no inspetor.
+
 ## Renderização
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
@@ -392,7 +428,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
-- [ ] Scripting de gameplay (Lua ou C++ com hot-reload)
+- [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento
+- [ ] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 2.5D, sons do personagem
 - [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
@@ -402,4 +439,4 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 ### Fase 6: Produção
 - [ ] Profiler de CPU e GPU no editor
 - [ ] Empacotamento de builds do jogo
-- [ ] Build para Windows
+- [x] Build para Windows 10/11 (MSVC, no CI)

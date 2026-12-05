@@ -25,7 +25,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-enum class Kind { Folder, Model, Prefab, Scene, Image, Audio, Other };
+enum class Kind { Folder, Model, Prefab, Scene, Image, Audio, Script, Other };
 
 Kind kindOf(const fs::path& path, bool directory) {
     if (directory) {
@@ -36,6 +36,9 @@ Kind kindOf(const fs::path& path, bool directory) {
     }
     if (isAudioFile(path)) {
         return Kind::Audio;
+    }
+    if (path.extension() == ".lua") {
+        return Kind::Script;
     }
     if (path.extension() == SceneSerializer::kFileExtension) {
         return Kind::Scene;
@@ -57,6 +60,7 @@ ImVec4 kindColor(Kind kind) {
     case Kind::Scene:  return theme::kAccent;
     case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
     case Kind::Audio:  return {0.36f, 0.82f, 0.80f, 1.0f};
+    case Kind::Script: return {0.95f, 0.82f, 0.36f, 1.0f};
     case Kind::Other:  return theme::kTextMuted;
     }
     return theme::kTextMuted;
@@ -127,6 +131,25 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
         dl->AddCircleFilled({c.x + s * 0.15f, c.y - s * 0.18f}, s * 0.08f, col);
         break;
     }
+    case Kind::Script: {
+        // Folha com chaves de código: "{ }".
+        const ImVec2 a{c.x - s * 0.36f, c.y - s * 0.44f};
+        const ImVec2 b{c.x + s * 0.36f, c.y + s * 0.44f};
+        dl->AddRectFilled(a, b, dim, s * 0.06f);
+        dl->AddRect(a, b, col, s * 0.06f, 0, t);
+        const float h = s * 0.2f;
+        const float w = s * 0.1f;
+        // side = -1: "{" (ponta para fora à esquerda); side = +1: "}".
+        for (const float side : {-1.0f, 1.0f}) {
+            const float x = c.x + side * s * 0.12f;
+            const float end = x - side * w * 0.8f; // as pontas de cima e de baixo voltam para dentro
+            const ImVec2 pts[] = {{end, c.y - h},          {x, c.y - h * 0.8f}, {x, c.y - h * 0.2f},
+                                  {x + side * w, c.y},     {x, c.y + h * 0.2f}, {x, c.y + h * 0.8f},
+                                  {end, c.y + h}};
+            dl->AddPolyline(pts, 7, col, 0, t * 1.2f);
+        }
+        break;
+    }
     case Kind::Audio: {
         // Forma de onda: barras de alturas diferentes.
         static constexpr float kBars[] = {0.25f, 0.55f, 0.85f, 0.45f, 0.7f, 0.3f, 0.5f};
@@ -153,20 +176,7 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
     }
 }
 
-void revealInFileManager(const fs::path& path) {
-    // URL de arquivo com "/": file:///home/... no Linux, file:///C:/... no Windows.
-    // Espaços viram %20 (o gerenciador de arquivos do Linux exige; o Windows aceita).
-    const std::string generic = fs::absolute(path).generic_string();
-    std::string url = generic.starts_with('/') ? "file://" : "file:///";
-    for (const char c : generic) {
-        if (c == ' ') {
-            url += "%20";
-        } else {
-            url += c;
-        }
-    }
-    SDL_OpenURL(url.c_str());
-}
+
 
 } // namespace
 
@@ -300,7 +310,8 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
                     editor.previewAudio(relative);
                 }
                 break;
-            default:           revealInFileManager(item.path); break;
+            case Kind::Script: editor.openInSystem(item.path); break;
+            default:           editor.openInSystem(item.path); break;
             }
         }
         if (hovered) {
@@ -315,7 +326,8 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
                 ImGui::SetTooltip("%s", relative.c_str());
             }
         }
-        if ((kind == Kind::Model || kind == Kind::Prefab || kind == Kind::Audio) && ImGui::BeginDragDropSource()) {
+        if ((kind == Kind::Model || kind == Kind::Prefab || kind == Kind::Audio || kind == Kind::Script) &&
+            ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(ui::kAssetPayload, relative.c_str(), relative.size() + 1);
             drawKindIcon(ImGui::GetWindowDrawList(), kind,
                          ImGui::GetCursorScreenPos() + ImVec2(iconSize * 0.5f, iconSize * 0.5f),
@@ -323,7 +335,7 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             ImGui::Dummy({iconSize, iconSize});
             ImGui::SameLine();
             ImGui::TextUnformatted(item.name.c_str());
-            ImGui::TextDisabled("Solte na cena para criar");
+            ImGui::TextDisabled(kind == Kind::Script ? "Solte numa entidade para anexar" : "Solte na cena para criar");
             ImGui::EndDragDropSource();
         }
         if (ImGui::BeginPopupContextItem("##menu")) {
@@ -339,6 +351,9 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
             if (kind == Kind::Prefab && ImGui::MenuItem("Instanciar na cena")) {
                 editor.instantiatePrefabAt(relative, editor.spawnPoint());
             }
+            if (kind == Kind::Script && ImGui::MenuItem("Editar")) {
+                editor.openInSystem(item.path);
+            }
             if (kind == Kind::Audio) {
                 if (editor.isPreviewing(relative) ? ImGui::MenuItem("Parar") : ImGui::MenuItem("Ouvir")) {
                     if (editor.isPreviewing(relative)) {
@@ -352,7 +367,7 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
                 }
             }
             if (ImGui::MenuItem("Mostrar no gerenciador de arquivos")) {
-                revealInFileManager(item.directory ? item.path : item.path.parent_path());
+                editor.openInSystem(item.directory ? item.path : item.path.parent_path());
             }
             ImGui::EndPopup();
         }
@@ -367,7 +382,7 @@ void AssetsPanel::draw(Editor& editor, bool* open) {
         }
         // Nome centralizado, cortado se for longo.
         // Cenas e prefabs: o ícone já diz o tipo, então a extensão sai do nome.
-        std::string label = (kind == Kind::Scene || kind == Kind::Prefab || kind == Kind::Audio)
+        std::string label = (kind == Kind::Scene || kind == Kind::Prefab || kind == Kind::Audio || kind == Kind::Script)
                                 ? item.path.stem().string()
                                 : item.name;
         const float maxWidth = tile - ui::em(0.3f);

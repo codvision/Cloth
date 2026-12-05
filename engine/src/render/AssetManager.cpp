@@ -171,6 +171,7 @@ std::vector<std::string> AssetManager::checkForChanges(double intervalSeconds) {
 void AssetManager::refresh() {
     modelFiles_.clear();
     audioFiles_.clear();
+    scriptFiles_.clear();
     std::error_code ec;
     if (root_.empty() || !fs::is_directory(root_, ec)) {
         return;
@@ -193,10 +194,13 @@ void AssetManager::refresh() {
             modelFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
         } else if (it->is_regular_file(ec) && isAudioFile(it->path())) {
             audioFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
+        } else if (it->is_regular_file(ec) && it->path().extension() == ".lua") {
+            scriptFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
         }
     }
     std::sort(modelFiles_.begin(), modelFiles_.end());
     std::sort(audioFiles_.begin(), audioFiles_.end());
+    std::sort(scriptFiles_.begin(), scriptFiles_.end());
 }
 
 } // namespace izi

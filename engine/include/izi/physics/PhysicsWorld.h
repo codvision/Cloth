@@ -56,6 +56,12 @@ public:
     // Primeiro colisor no caminho de `from` a `to` (ignora personagens).
     std::optional<RayHit> raycast(glm::vec2 from, glm::vec2 to) const;
 
+    // Corpos dinâmicos (usados pelos scripts). Sem corpo dinâmico na entidade: nada muda e
+    // velocity() devolve nullopt. Corpos criados neste passo só existem após o sync().
+    std::optional<glm::vec2> velocity(entt::entity e) const;
+    bool setVelocity(entt::entity e, glm::vec2 velocity);
+    bool applyImpulse(entt::entity e, glm::vec2 impulse); // N·s, no centro de massa
+
     std::size_t bodyCount() const;
     void setGravity(glm::vec2 gravity);
 

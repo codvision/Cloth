@@ -11,6 +11,7 @@
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
+#include <variant>
 
 namespace izi {
 
@@ -98,6 +99,9 @@ void write(json& j, const MeshRendererComponent& c) {
     j["emissive"] = vec(c.emissive);
     j["emissiveIntensity"] = number(c.emissiveIntensity);
     j["castShadows"] = c.castShadows;
+    if (!c.visible) {
+        j["visible"] = false; // só grava o que foge do padrão: cenas antigas ficam iguais
+    }
 }
 void read(const json& j, MeshRendererComponent& c) {
     read(j, "mesh", c.mesh);
@@ -107,6 +111,7 @@ void read(const json& j, MeshRendererComponent& c) {
     read(j, "emissive", c.emissive);
     read(j, "emissiveIntensity", c.emissiveIntensity);
     read(j, "castShadows", c.castShadows);
+    read(j, "visible", c.visible);
 }
 
 void write(json& j, const AnimatorComponent& c) {
@@ -305,6 +310,31 @@ void read(const json& j, SideCameraComponent& c) {
         read(*it, "fovYDegrees", s.fovYDegrees);
         read(*it, "nearZ", s.nearZ);
         read(*it, "farZ", s.farZ);
+    }
+}
+
+// Script: {"path": "...", "properties": {"altura": 3, "aberta": false, "alvo": "Jogador"}}
+void write(json& j, const ScriptComponent& c) {
+    j["path"] = c.path;
+    json properties = json::object();
+    for (const auto& [name, value] : c.properties) {
+        std::visit([&](const auto& v) { properties[name] = v; }, value);
+    }
+    j["properties"] = std::move(properties);
+}
+void read(const json& j, ScriptComponent& c) {
+    read(j, "path", c.path);
+    c.properties.clear();
+    if (const auto it = j.find("properties"); it != j.end() && it->is_object()) {
+        for (const auto& [name, value] : it->items()) {
+            if (value.is_boolean()) {
+                c.properties[name] = value.get<bool>();
+            } else if (value.is_number()) {
+                c.properties[name] = value.get<double>();
+            } else if (value.is_string()) {
+                c.properties[name] = value.get<std::string>();
+            }
+        }
     }
 }
 

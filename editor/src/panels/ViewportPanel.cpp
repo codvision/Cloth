@@ -311,6 +311,17 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
         editor.createSoundEntity(path, point);
         return;
     }
+    if (path.ends_with(".lua")) {
+        // Script: vai para o objeto sob o mouse.
+        editor.clearSelection();
+        pick(editor, mouse, origin, size);
+        if (Entity target = editor.selected()) {
+            editor.attachScript(target, path);
+        } else {
+            editor.notify("Solte o script sobre um objeto");
+        }
+        return;
+    }
     if (path.ends_with(SceneSerializer::kPrefabExtension)) {
         // O prefab mantém a profundidade em que foi salvo; o ponto é onde o raio do mouse
         // cruza essa profundidade (assim um poste de fundo pousa sob o cursor).
@@ -350,6 +361,9 @@ void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& orig
     Entity best;
     float bestDistance = std::numeric_limits<float>::max();
     for (auto [handle, renderer] : scene.registry().view<MeshRendererComponent>().each()) {
+        if (!renderer.visible) {
+            continue; // invisível: selecione pela hierarquia
+        }
         const glm::mat4 model = scene.worldMatrix(handle);
         const glm::mat4 toLocal = glm::inverse(model);
         const glm::vec3 localOrigin{toLocal * glm::vec4(rayOrigin, 1.0f)};

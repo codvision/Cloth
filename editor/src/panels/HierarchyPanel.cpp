@@ -7,6 +7,7 @@
 
 #include <imgui_stdlib.h>
 
+#include <izi/audio/AudioClip.h>
 #include <izi/scene/SceneSerializer.h>
 
 #include <algorithm>
@@ -165,6 +166,13 @@ void HierarchyPanel::drawRow(Frame& frame, entt::entity handle, bool hasChildren
                 frame.moving = UUID(raw);
                 frame.moveTarget = entity;
                 frame.placement = placement;
+            }
+        }
+        // Script vindo do painel Assets: anexa à entidade.
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (path.ends_with(".lua") && frame.editor.isEditing()) {
+                frame.editor.attachScript(entity, path);
             }
         }
         ImGui::EndDragDropTarget();
@@ -353,6 +361,10 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
             const std::string path(static_cast<const char*>(payload->Data));
             if (isPrefabPath(path)) {
                 editor.instantiatePrefabAt(path, editor.spawnPoint());
+            } else if (isAudioFile(path)) {
+                editor.createSoundEntity(path, editor.spawnPoint());
+            } else if (path.ends_with(".lua")) {
+                editor.notify("Solte o script sobre uma entidade");
             } else {
                 editor.createModelEntity(path, editor.spawnPoint());
             }

@@ -138,6 +138,16 @@ PlayerInput Input::playerInput() const {
     // Digital tem prioridade; sem ele, vale o analógico (velocidade proporcional).
     input.moveX = digital != 0.0f ? digital : axis(SDL_GAMEPAD_AXIS_LEFTX);
 
+    const bool downward = down(SDL_SCANCODE_S) || down(SDL_SCANCODE_DOWN) ||
+                       down(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    const bool up = down(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    const float vertical = (up ? 1.0f : 0.0f) - (downward ? 1.0f : 0.0f);
+    // No SDL, o eixo Y do analógico cresce para baixo.
+    input.moveY = vertical != 0.0f ? vertical : -axis(SDL_GAMEPAD_AXIS_LEFTY);
+
+    input.actionPressed = pressed(SDL_SCANCODE_E) || pressed(SDL_GAMEPAD_BUTTON_WEST);
+    input.actionHeld = down(SDL_SCANCODE_E) || down(SDL_GAMEPAD_BUTTON_WEST);
+
     input.jumpPressed = pressed(SDL_SCANCODE_SPACE) || pressed(SDL_SCANCODE_W) ||
                         pressed(SDL_SCANCODE_UP) || pressed(SDL_GAMEPAD_BUTTON_SOUTH);
     input.jumpHeld = down(SDL_SCANCODE_SPACE) || down(SDL_SCANCODE_W) || down(SDL_SCANCODE_UP) ||

@@ -13,6 +13,7 @@ add_executable(izi_tests
     test_animation.cpp
     test_audio.cpp
     test_physics.cpp
+    test_script.cpp
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)

@@ -88,6 +88,9 @@ struct BodyRecord {
     glm::vec2 writtenPosition{0.0f}; // dinâmicos: o que foi escrito na transformação
     float writtenAngle = 0.0f;       // graus
     std::uint64_t seen = 0;
+    // Personagens: o que está embaixo (plataformas que se movem carregam o personagem).
+    b2BodyId ground = b2_nullBodyId;
+    b2Vec2 groundLocal{0.0f, 0.0f}; // ponto de apoio no espaço do corpo
 };
 
 struct PlaneHit {
@@ -281,6 +284,45 @@ PhysicsWorld::~PhysicsWorld() {
     }
 }
 
+namespace {
+b2BodyId dynamicBody(const std::unordered_map<entt::entity, BodyRecord>& bodies, entt::entity e) {
+    const auto it = bodies.find(e);
+    if (it == bodies.end() || it->second.character || it->second.type != BodyType::Dynamic ||
+        !b2Body_IsValid(it->second.body)) {
+        return b2_nullBodyId;
+    }
+    return it->second.body;
+}
+} // namespace
+
+std::optional<glm::vec2> PhysicsWorld::velocity(entt::entity e) const {
+    const b2BodyId body = dynamicBody(impl_->bodies, e);
+    if (B2_IS_NULL(body)) {
+        return std::nullopt;
+    }
+    const b2Vec2 v = b2Body_GetLinearVelocity(body);
+    return glm::vec2{v.x, v.y};
+}
+
+bool PhysicsWorld::setVelocity(entt::entity e, glm::vec2 velocity) {
+    const b2BodyId body = dynamicBody(impl_->bodies, e);
+    if (B2_IS_NULL(body)) {
+        return false;
+    }
+    b2Body_SetLinearVelocity(body, toB2(velocity));
+    b2Body_SetAwake(body, true);
+    return true;
+}
+
+bool PhysicsWorld::applyImpulse(entt::entity e, glm::vec2 impulse) {
+    const b2BodyId body = dynamicBody(impl_->bodies, e);
+    if (B2_IS_NULL(body)) {
+        return false;
+    }
+    b2Body_ApplyLinearImpulseToCenter(body, toB2(impulse), true);
+    return true;
+}
+
 std::size_t PhysicsWorld::bodyCount() const {
     return impl_->bodies.size();
 }
@@ -438,6 +480,11 @@ void PhysicsWorld::moveCharacter(Scene& scene, entt::entity e, const CharacterCo
     if (onGround) {
         const glm::vec2 n = state.groundNormal;
         delta = glm::vec2(n.y, -n.x) * (velocity.x * dt);
+        // Em cima de algo que se move (plataforma, elevador, caixa): vai junto.
+        if (b2Body_IsValid(record.ground) && b2Body_GetType(record.ground) != b2_staticBody) {
+            const b2Vec2 point = b2Body_GetWorldPoint(record.ground, record.groundLocal);
+            delta += toGlm(b2Body_GetWorldPointVelocity(record.ground, point)) * dt;
+        }
     }
 
     // Resolve a posição como no exemplo de mover do Box2D: planos de contato + varredura.
@@ -534,6 +581,11 @@ void PhysicsWorld::moveCharacter(Scene& scene, entt::entity e, const CharacterCo
             b2Body_ApplyLinearImpulse(body, toB2(impulse * normal), toPos(hit.point), true);
         }
     }
+    record.ground = grounded ? groundBody : b2_nullBodyId;
+    if (grounded && b2Body_IsValid(groundBody)) {
+        record.groundLocal = b2Body_GetLocalPoint(groundBody, toPos(groundPoint));
+    }
+
     // Peso sobre o que estiver embaixo (uma caixa dinâmica afunda, gangorras giram).
     if (grounded && b2Body_IsValid(groundBody) && b2Body_GetType(groundBody) == b2_dynamicBody) {
         b2Body_ApplyForce(groundBody, b2Vec2{0.0f, -controller.mass * controller.gravity}, toPos(groundPoint), true);
