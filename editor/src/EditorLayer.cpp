@@ -21,6 +21,7 @@ constexpr const char* kUnsavedPopup = "Alterações não salvas";
 constexpr const char* kPathPopup = "Caminho do arquivo";
 constexpr const char* kShortcutsPopup = "Atalhos do teclado";
 constexpr const char* kPreferencesPopup = "Preferências";
+constexpr const char* kExportPopup = "Exportar jogo";
 
 // "fase1.izscene — meu_jogo/cenas" para o menu de recentes.
 std::string recentLabel(const std::filesystem::path& path) {
@@ -141,6 +142,7 @@ void EditorLayer::handleShortcuts() {
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, global)) ed.openScene();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) ed.saveScene();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global)) ed.saveSceneAs();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_E, global) && ed.isEditing()) openExport_ = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global)) ed.undo();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global) ||
         ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global)) {
@@ -239,6 +241,8 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem("Novo projeto...")) ed.chooseNewProjectFolder();
         if (ImGui::MenuItem("Abrir pasta do projeto...")) ed.chooseProjectFolder();
         if (ImGui::MenuItem("Importar modelo ou som...", nullptr, false, ed.isEditing())) ed.importModel();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Exportar jogo...", "Ctrl+Shift+E", false, ed.isEditing())) openExport_ = true;
         ImGui::Separator();
         if (ImGui::MenuItem("Sair")) ed.requestQuit();
         ImGui::EndMenu();
@@ -512,6 +516,7 @@ void EditorLayer::drawModals() {
         case Kind::OpenProject: question = "Pasta do projeto:"; break;
         case Kind::NewProject:  question = "Criar projeto na pasta:"; action = "Criar"; break;
         case Kind::ImportModel: question = "Modelo ou som a importar (.glb, .gltf, .wav ou .ogg):"; action = "Importar"; break;
+        case Kind::ExportFolder: question = "Pasta de destino do jogo:"; break;
         }
         ImGui::TextUnformatted(question);
         ImGui::SetNextItemWidth(ui::em(32.0f));
@@ -576,6 +581,17 @@ void EditorLayer::drawModals() {
         ImGui::EndPopup();
     }
 
+    // ---- Exportar jogo
+    if (std::exchange(openExport_, false)) {
+        ed.prepareExport();
+        ImGui::OpenPopup(kExportPopup);
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::BeginPopupModal(kExportPopup, nullptr, modalFlags)) {
+        drawExportModal();
+        ImGui::EndPopup();
+    }
+
     // ---- Atalhos
     if (std::exchange(openShortcuts_, false)) {
         ImGui::OpenPopup(kShortcutsPopup);
@@ -585,6 +601,7 @@ void EditorLayer::drawModals() {
         static constexpr std::pair<const char*, const char*> kShortcuts[] = {
             {"Ctrl+N / Ctrl+O", "Nova cena / abrir"},
             {"Ctrl+S / Ctrl+Shift+S", "Salvar / salvar como"},
+            {"Ctrl+Shift+E", "Exportar o jogo"},
             {"Ctrl+Z / Ctrl+Y", "Desfazer / refazer"},
             {"Ctrl+D / Del", "Duplicar / excluir seleção"},
             {"Ctrl+X / Ctrl+C / Ctrl+V", "Recortar / copiar / colar entidades"},
@@ -634,6 +651,140 @@ void EditorLayer::drawModals() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    }
+}
+
+void EditorLayer::drawExportModal() {
+    Editor& ed = *editor_;
+    Editor::ExportDraft& draft = ed.exportDraft();
+    GameManifest& manifest = draft.manifest;
+    const bool busy = ed.isExporting();
+    const float labelWidth = ui::em(9.0f);
+    const float fieldWidth = ui::em(24.0f);
+    const auto label = [&](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(labelWidth);
+        ImGui::SetNextItemWidth(fieldWidth);
+    };
+
+    ImGui::TextDisabled("Gera uma pasta com o executável do jogo, pronta para distribuir.");
+    ImGui::BeginDisabled(busy);
+
+    ImGui::SeparatorText("Jogo");
+    label("Nome");
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::InputText("##nome", &manifest.name);
+    ImGui::SetItemTooltip("Título da janela e nome do executável");
+    label("Cena inicial");
+    if (draft.scenes.empty()) {
+        ImGui::TextColored(theme::kWarning, "Salve uma cena no projeto primeiro.");
+    } else if (ImGui::BeginCombo("##cena", manifest.startScene.empty() ? "(escolha)" : manifest.startScene.c_str())) {
+        for (const std::string& scene : draft.scenes) {
+            if (ImGui::Selectable(scene.c_str(), scene == manifest.startScene)) {
+                manifest.startScene = scene;
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::SeparatorText("Tela");
+    label("Modo");
+    int mode = manifest.fullscreen ? 0 : 1;
+    if (ImGui::RadioButton("Tela cheia", mode == 0)) mode = 0;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Janela", mode == 1)) mode = 1;
+    manifest.fullscreen = mode == 0;
+    label("Tamanho da janela");
+    int size[2] = {manifest.width, manifest.height};
+    if (ImGui::InputInt2("##tamanho", size)) {
+        manifest.width = std::clamp(size[0], 320, 16384);
+        manifest.height = std::clamp(size[1], 240, 16384);
+    }
+    ImGui::SetItemTooltip("Usado fora da tela cheia. F11 ou Alt+Enter alternam durante o jogo.");
+    label("Sincronia vertical");
+    ImGui::Checkbox("##vsync", &manifest.vsync);
+    ImGui::SetItemTooltip("Limita os quadros à taxa do monitor e evita cortes na imagem");
+
+    ImGui::SeparatorText("Destino");
+    label("Pasta");
+    ImGui::SetNextItemWidth(fieldWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::InputText("##destino", &draft.output);
+    ImGui::SameLine();
+    if (ImGui::Button("...", {ImGui::GetFrameHeight(), 0})) {
+        ed.chooseExportFolder();
+    }
+    ImGui::SetItemTooltip("Escolher a pasta");
+    ImGui::EndDisabled();
+
+    // Conferências que dá para fazer antes de apertar o botão.
+    std::error_code ec;
+    const bool hasPlayer = std::filesystem::is_regular_file(Editor::playerExecutablePath(), ec);
+    if (!hasPlayer) {
+        ImGui::TextColored(theme::kError, "Player não encontrado ao lado do editor. Compile com IZI_BUILD_PLAYER.");
+    }
+    if (ed.isDirty() && !busy) {
+        ImGui::TextColored(theme::kWarning, "A cena aberta tem alterações: ela será salva antes.");
+    }
+
+    // Resultado da última exportação.
+    if (busy) {
+        ImGui::Spacing();
+        static constexpr const char* kDots[] = {"", ".", "..", "..."};
+        ImGui::TextColored(theme::kAccent, "Exportando%s", kDots[static_cast<int>(ImGui::GetTime() * 3.0) % 4]);
+    } else if (const auto& report = draft.report) {
+        ImGui::Spacing();
+        if (report->ok) {
+            ImGui::TextColored(theme::kSuccess, "Pronto: %zu arquivos, %.1f MB.", report->files,
+                               static_cast<double>(report->bytes) / (1024.0 * 1024.0));
+            ImGui::TextDisabled("%s", report->executable.filename().string().c_str());
+            if (!report->warnings.empty()) {
+                ImGui::TextColored(theme::kWarning, "%zu aviso(s):", report->warnings.size());
+                const float height = std::min(static_cast<float>(report->warnings.size()), 5.0f) *
+                                         ImGui::GetTextLineHeightWithSpacing() + ui::em(0.5f);
+                if (ImGui::BeginChild("##avisos", {labelWidth + fieldWidth, height}, ImGuiChildFlags_Borders)) {
+                    for (const std::string& warning : report->warnings) {
+                        ImGui::TextWrapped("%s", warning.c_str());
+                    }
+                }
+                ImGui::EndChild();
+            }
+            if (ImGui::Button("Abrir pasta", {ui::em(7.0f), 0})) {
+                ed.openInSystem(report->executable.parent_path());
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Jogar", {ui::em(7.0f), 0})) {
+                const std::string program = report->executable.string();
+                const char* args[] = {program.c_str(), nullptr};
+                if (SDL_Process* process = SDL_CreateProcess(args, false)) {
+                    SDL_DestroyProcess(process); // o jogo segue sozinho
+                } else {
+                    ed.notify(std::string("Não foi possível abrir o jogo: ") + SDL_GetError(), true);
+                }
+            }
+            ImGui::SetItemTooltip("Abre o jogo exportado, como um jogador abriria");
+        } else {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + labelWidth + fieldWidth);
+            ImGui::TextColored(theme::kError, "%s", report->error.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    const bool ready = !busy && hasPlayer && !manifest.startScene.empty() && !draft.output.empty();
+    ImGui::BeginDisabled(!ready);
+    ImGui::PushStyleColor(ImGuiCol_Button, theme::kAccent);
+    if (ImGui::Button("Exportar", {ui::em(7.0f), 0})) {
+        ed.startExport();
+    }
+    ImGui::PopStyleColor();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Fechar", {ui::em(7.0f), 0}) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !busy)) {
+        ImGui::CloseCurrentPopup();
     }
 }
 

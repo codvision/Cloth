@@ -40,7 +40,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT`, `Text` (busca sem acentos) |
 | `world/` | Convenções do mundo lateral: `DepthLayer`, `GameplayPlane` |
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
-| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz e caminhos relativos) |
+| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `GamePackage` (exportar o jogo) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `physics/` | `PhysicsWorld`: Box2D no plano de jogo (corpos, personagem, raycast) |
 | `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)) |
@@ -342,6 +342,29 @@ referência a uma entidade excluída dá um erro claro em vez de travar o jogo.
 No editor, `inspectScript` roda o script numa máquina Lua separada só para ler as
 `properties` e mostrá-las no inspetor.
 
+## Exportação do jogo
+
+`packageGame` (`asset/GamePackage.h`, no `izi::core`) monta a pasta do jogo. Ela só usa
+arquivos, então é testada sem tela (`test_package.cpp`). O que ela faz:
+
+1. Confere tudo antes de mexer em qualquer arquivo: projeto, cena inicial, player e
+   shaders. O destino não pode ser o projeto nem uma pasta que o contém. Uma pasta não
+   vazia só é aceita se tiver um `jogo.json`, isto é, se for uma exportação anterior.
+   Nesse caso, ela é limpa por inteiro.
+2. Copia o player com o nome do jogo (com permissão de execução no Linux), os `.spv` e o
+   conteúdo do projeto para `jogo/`. Ficam de fora as pastas de `project::isIgnoredFolder`
+   e a arte-fonte de `isSourceOnlyFile`.
+3. Grava o `jogo.json` (`GameManifest`) e abre cada cena para avisar dos modelos, sons e
+   scripts que faltam.
+
+O player, aberto sem argumentos, procura `jogo.json` ao lado do executável
+(`SDL_GetBasePath`). Se achar, usa `jogo/` como raiz do projeto, o título e o modo de tela
+do manifesto, e desliga os atalhos de desenvolvimento, como o R para recarregar.
+
+No editor, `Editor::startExport` roda `packageGame` numa `std::async`. O editor continua
+respondendo, e `finishExport` recolhe o resultado no começo de cada quadro. O player e os
+shaders são procurados ao lado do executável do editor.
+
 ## Renderização
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
@@ -438,5 +461,5 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 
 ### Fase 6: Produção
 - [ ] Profiler de CPU e GPU no editor
-- [ ] Empacotamento de builds do jogo
+- [x] Empacotamento de builds do jogo (Arquivo → Exportar jogo)
 - [x] Build para Windows 10/11 (MSVC, no CI)

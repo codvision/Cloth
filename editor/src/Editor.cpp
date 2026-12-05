@@ -11,9 +11,11 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <mutex>
 #include <vector>
@@ -126,6 +128,7 @@ void Editor::saveSettings() {
 // ---------------------------------------------------------------------------
 void Editor::beginFrame() {
     processDialogResults();
+    finishExport();
     for (const std::string& name : assets().checkForChanges()) {
         notify("Modelo atualizado: " + name);
     }
@@ -732,6 +735,11 @@ void Editor::showFileDialog(DialogKind kind) {
         SDL_ShowOpenFileDialog(onDialogResult<DialogKind::ImportModel>, request, window,
                                kImportFilters, static_cast<int>(std::size(kImportFilters)), nullptr, false);
         break;
+    case DialogKind::ExportFolder:
+        SDL_ShowOpenFolderDialog(onDialogResult<DialogKind::ExportFolder>, request, window,
+                                 exportDraft_.output.empty() ? where.c_str() : exportDraft_.output.c_str(),
+                                 false);
+        break;
     }
 }
 
@@ -742,7 +750,11 @@ void Editor::processDialogResults() {
         results.swap(mailbox_->results);
     }
     for (auto& result : results) {
-        if (result.failed) {
+        if (result.failed && result.kind == DialogKind::ExportFolder) {
+            // A janela de exportação já tem o campo de texto: basta avisar.
+            log::warn("Diálogo de pastas do sistema indisponível: {}", result.error);
+            notify("Digite o caminho da pasta de destino no campo", true);
+        } else if (result.failed) {
             // Sem diálogo nativo (ex.: falta o xdg-desktop-portal): usa a caixa do editor.
             log::warn("Diálogo de arquivos do sistema indisponível: {}", result.error);
             pathPrompt_.open = true;
@@ -765,6 +777,7 @@ void Editor::processDialogResults() {
             case DialogKind::OpenProject:
             case DialogKind::NewProject:  pathPrompt_.path = projectRoot().string(); break;
             case DialogKind::ImportModel: pathPrompt_.path.clear(); break;
+            case DialogKind::ExportFolder: break;
             }
         } else if (result.path) {
             handleDialogPath(result.kind, *result.path);
@@ -786,6 +799,7 @@ void Editor::handleDialogPath(DialogKind kind, const std::filesystem::path& path
     case DialogKind::OpenProject: setProjectRoot(path); break;
     case DialogKind::NewProject:  createProject(path); break;
     case DialogKind::ImportModel: importModelFrom(path); break;
+    case DialogKind::ExportFolder: exportDraft_.output = path.string(); break;
     }
 }
 
@@ -1140,6 +1154,178 @@ void Editor::notify(std::string text, bool error) {
     while (toasts_.size() > 4) {
         toasts_.pop_front();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Exportar o jogo
+// ---------------------------------------------------------------------------
+namespace {
+
+// O executável é de uma plataforma só: cada uma lembra a própria pasta de destino.
+#ifdef _WIN32
+constexpr const char* kPlatformSuffix = "windows";
+constexpr const char* kOutputKey = "outputWindows";
+#else
+constexpr const char* kPlatformSuffix = "linux";
+constexpr const char* kOutputKey = "outputLinux";
+#endif
+
+std::filesystem::path utf8Path(const std::string& text) {
+    return std::filesystem::path(reinterpret_cast<const char8_t*>(text.c_str()));
+}
+
+std::string utf8String(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+// Cenas do projeto (relativas), sem pastas ocultas, builds e exportações.
+std::vector<std::string> projectScenes(const std::filesystem::path& root) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> scenes;
+    std::error_code walk;
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, walk);
+         !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
+        std::error_code local;
+        const std::string name = it->path().filename().string();
+        if (it->is_directory(local)) {
+            if (project::isIgnoredFolder(name)) {
+                it.disable_recursion_pending();
+            }
+        } else if (it->path().extension() == SceneSerializer::kFileExtension) {
+            scenes.push_back(project::relativeAssetPath(root, it->path()));
+        }
+    }
+    std::sort(scenes.begin(), scenes.end());
+    return scenes;
+}
+
+} // namespace
+
+std::filesystem::path Editor::playerExecutablePath() {
+    const char* base = SDL_GetBasePath();
+#ifdef _WIN32
+    constexpr const char* kName = "iziengine-player.exe";
+#else
+    constexpr const char* kName = "iziengine-player";
+#endif
+    return utf8Path(std::string(base ? base : "") + kName);
+}
+
+std::filesystem::path Editor::shaderDirectory() {
+    const char* base = SDL_GetBasePath();
+    return utf8Path(std::string(base ? base : "") + "shaders");
+}
+
+void Editor::prepareExport() {
+    namespace fs = std::filesystem;
+    const fs::path& root = projectRoot();
+    ExportDraft draft;
+    draft.scenes = projectScenes(root);
+    const auto info = project::open(root);
+    draft.manifest.name = info && !info->name.empty() ? info->name : root.filename().string();
+
+    // O que foi usado da última vez fica no arquivo do projeto.
+    bool remembered = false;
+    if (const auto text = SceneSerializer::loadText(root / project::kProjectFileName)) {
+        const nlohmann::json j = nlohmann::json::parse(*text, nullptr, false);
+        if (j.is_object() && j.contains("export") && j["export"].is_object()) {
+            const nlohmann::json& saved = j["export"];
+            if (auto manifest = parseGameManifest(saved.dump())) {
+                draft.manifest = *manifest;
+                remembered = true;
+            }
+            if (saved.contains(kOutputKey) && saved[kOutputKey].is_string()) {
+                const fs::path output = utf8Path(saved[kOutputKey].get<std::string>());
+                draft.output = utf8String(output.is_absolute() ? output : root / output);
+            }
+        }
+    }
+    // Cena inicial: a lembrada, se ainda existir; senão a aberta; senão a primeira do projeto.
+    const auto known = [&](const std::string& scene) {
+        return std::find(draft.scenes.begin(), draft.scenes.end(), scene) != draft.scenes.end();
+    };
+    if (!remembered || !known(draft.manifest.startScene)) {
+        const std::string current = scenePath_.empty() ? std::string{} : project::relativeAssetPath(root, scenePath_);
+        draft.manifest.startScene = known(current) ? current
+                                    : draft.scenes.empty() ? std::string{} : draft.scenes.front();
+    }
+    if (draft.output.empty()) {
+        draft.output = utf8String(root / "exportar" /
+                                  utf8Path(executableName(draft.manifest.name) + "-" + kPlatformSuffix));
+    }
+    draft.report = exportDraft_.report; // o resultado anterior continua visível
+    exportDraft_ = std::move(draft);
+}
+
+void Editor::chooseExportFolder() {
+    showFileDialog(DialogKind::ExportFolder);
+}
+
+void Editor::startExport() {
+    namespace fs = std::filesystem;
+    if (isExporting()) {
+        return;
+    }
+    if (!isEditing()) {
+        notify("Pare a execução (F5) antes de exportar", true);
+        return;
+    }
+    // O jogo usa os arquivos do disco: a cena aberta precisa estar salva.
+    if (dirty_ && !scenePath_.empty() && !saveTo(scenePath_)) {
+        return;
+    }
+    const fs::path& root = projectRoot();
+
+    // Lembra as escolhas no arquivo do projeto (caminho relativo quando estiver dentro dele).
+    if (fs::exists(root / project::kProjectFileName)) {
+        nlohmann::json j = nlohmann::json::object();
+        if (const auto text = SceneSerializer::loadText(root / project::kProjectFileName)) {
+            j = nlohmann::json::parse(*text, nullptr, false);
+        }
+        if (j.is_object()) {
+            nlohmann::json saved = nlohmann::json::parse(toString(exportDraft_.manifest));
+            saved.erase("format");
+            saved.erase("version");
+            const std::string relative = project::relativeAssetPath(root, utf8Path(exportDraft_.output));
+            saved[kOutputKey] = relative.empty() ? exportDraft_.output : relative;
+            j["export"] = std::move(saved);
+            std::string error;
+            if (!SceneSerializer::saveText(j.dump(2) + "\n", root / project::kProjectFileName, &error)) {
+                log::warn("Não foi possível lembrar as opções de exportação: {}", error);
+            }
+        }
+    }
+
+    PackageOptions options;
+    options.projectRoot = root;
+    options.playerExecutable = playerExecutablePath();
+    options.shaderDir = shaderDirectory();
+    options.output = utf8Path(exportDraft_.output);
+    options.manifest = exportDraft_.manifest;
+    exportDraft_.report.reset();
+    log::info("Exportando '{}' para {}...", options.manifest.name, exportDraft_.output);
+    exportTask_ = std::async(std::launch::async, [options] { return packageGame(options); });
+}
+
+void Editor::finishExport() {
+    if (!exportTask_.valid() ||
+        exportTask_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    PackageReport report = exportTask_.get();
+    if (report.ok) {
+        for (const std::string& warning : report.warnings) {
+            log::warn("Exportação: {}", warning);
+        }
+        log::info("Jogo exportado: {} arquivos, {:.1f} MB em {}", report.files,
+                  static_cast<double>(report.bytes) / (1024.0 * 1024.0), exportDraft_.output);
+        notify(report.warnings.empty() ? "Jogo exportado" : "Jogo exportado, com avisos", !report.warnings.empty());
+    } else {
+        log::error("Exportação falhou: {}", report.error);
+        notify("A exportação falhou", true);
+    }
+    exportDraft_.report = std::move(report);
 }
 
 } // namespace izi::editor

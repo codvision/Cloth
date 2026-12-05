@@ -190,7 +190,7 @@ void AssetsPanel::scan(const fs::path& root) {
             continue;
         }
         const bool directory = entry.is_directory(ec);
-        if (!directory && name.ends_with(".tmp")) {
+        if ((directory && project::isIgnoredFolder(name)) || (!directory && name.ends_with(".tmp"))) {
             continue;
         }
         items_.push_back({entry.path(), name, directory});

@@ -5,6 +5,7 @@
 #include "izi/app/Application.h"
 #include "izi/app/Input.h"
 #include "izi/app/Layer.h"
+#include "izi/asset/GamePackage.h"
 #include "izi/asset/ModelLoader.h"
 #include "izi/audio/AudioClip.h"
 #include "izi/audio/AudioDevice.h"

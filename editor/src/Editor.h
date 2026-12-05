@@ -3,6 +3,7 @@
 #include "Settings.h"
 #include "UndoStack.h"
 
+#include <izi/asset/GamePackage.h>
 #include <izi/audio/SceneAudio.h>
 #include <izi/core/Log.h>
 #include <izi/scene/Scene.h>
@@ -12,9 +13,11 @@
 #include <unordered_map>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace izi {
 class Application;
@@ -182,7 +185,7 @@ public:
     enum class PendingChoice { Save, Discard, Cancel };
 
     // O que um diálogo de arquivo (do sistema ou do editor) está pedindo.
-    enum class DialogKind { OpenScene, SaveScene, OpenProject, NewProject, ImportModel };
+    enum class DialogKind { OpenScene, SaveScene, OpenProject, NewProject, ImportModel, ExportFolder };
 
     void newScene(bool demo);
     void openScene();
@@ -204,6 +207,25 @@ public:
     };
     PathPrompt& pathPrompt() { return pathPrompt_; }
     void submitPathPrompt();
+
+    // ---- Exportar o jogo -------------------------------------------------
+    // Rascunho da janela "Exportar jogo": preenchido com o que foi usado da última vez
+    // (guardado no arquivo do projeto) ou com padrões sensatos.
+    struct ExportDraft {
+        GameManifest manifest;
+        std::string output;               // pasta de destino
+        std::vector<std::string> scenes;  // cenas do projeto (relativas), para escolher a inicial
+        std::optional<PackageReport> report; // resultado da última exportação
+    };
+    ExportDraft& exportDraft() { return exportDraft_; }
+    void prepareExport();
+    void chooseExportFolder(); // diálogo do sistema; sem ele, digita-se o caminho
+    // Salva a cena aberta (se tiver alterações) e começa a exportação em segundo plano.
+    void startExport();
+    bool isExporting() const { return exportTask_.valid(); }
+    // Onde o editor encontra o player e os shaders compilados (ao lado do próprio executável).
+    static std::filesystem::path playerExecutablePath();
+    static std::filesystem::path shaderDirectory();
 
     // ---- Execução -------------------------------------------------------
     Mode mode() const { return mode_; }
@@ -284,6 +306,10 @@ private:
         ScriptInfo info;
     };
     std::unordered_map<std::string, CachedScript> scriptCache_;
+
+    ExportDraft exportDraft_;
+    std::future<PackageReport> exportTask_;
+    void finishExport();
 };
 
 } // namespace izi::editor

@@ -53,7 +53,7 @@ int Application::run() {
     int exitCode = 0;
     try {
         window_ = std::make_unique<Window>(
-            Window::Config{config_.title, config_.width, config_.height, config_.maximized});
+            Window::Config{config_.title, config_.width, config_.height, config_.maximized, config_.fullscreen});
         renderDevice_ = std::make_unique<RenderDevice>(*window_, config_.vsync);
         audio_ = std::make_unique<AudioDevice>();
         onInit();

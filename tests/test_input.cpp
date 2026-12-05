@@ -104,3 +104,37 @@ TEST_CASE("controle: analógico com zona morta, direcional e pulo") {
     }
     SDL_Quit();
 }
+
+TEST_CASE("teclado: toque rápido no mesmo quadro não se perde") {
+    Input input;
+    const auto key = [&](SDL_Scancode code, bool down, bool repeat = false) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = code;
+        event.key.down = down;
+        event.key.repeat = repeat;
+        input.handleEvent(event);
+    };
+
+    // Apertou e soltou antes do quadro seguinte (quadro lento, tecla rápida).
+    input.beginFrame();
+    key(SDL_SCANCODE_ESCAPE, true);
+    key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(input.pressed(SDL_SCANCODE_ESCAPE));
+    CHECK(input.released(SDL_SCANCODE_ESCAPE));
+    CHECK_FALSE(input.down(SDL_SCANCODE_ESCAPE));
+
+    // Vale só por um quadro.
+    input.beginFrame();
+    CHECK_FALSE(input.pressed(SDL_SCANCODE_ESCAPE));
+
+    // Segurar: a repetição automática do sistema não conta como novo aperto.
+    input.beginFrame();
+    key(SDL_SCANCODE_SPACE, true);
+    CHECK(input.pressed(SDL_SCANCODE_SPACE));
+    input.beginFrame();
+    key(SDL_SCANCODE_SPACE, true, true);
+    CHECK(input.down(SDL_SCANCODE_SPACE));
+    CHECK_FALSE(input.pressed(SDL_SCANCODE_SPACE));
+    CHECK(input.playerInput().jumpHeld);
+}

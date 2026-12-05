@@ -38,6 +38,7 @@ private:
     void buildDefaultLayout(unsigned int dockspaceId);
     void drawModals();
     void drawToasts();
+    void drawExportModal();
     void handleShortcuts();
 
     std::unique_ptr<Editor> editor_;
@@ -59,6 +60,7 @@ private:
     bool resetLayout_ = false;
     bool openShortcuts_ = false;
     bool openPreferences_ = false;
+    bool openExport_ = false;
     bool openAbout_ = false;
     bool showImGuiDemo_ = false;
 };

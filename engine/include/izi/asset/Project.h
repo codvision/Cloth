@@ -26,6 +26,10 @@ std::optional<Info> open(const std::filesystem::path& root);
 // Cria a estrutura de um projeto novo: arquivo de projeto + pastas cenas/, modelos/, texturas/.
 bool create(const std::filesystem::path& root, std::string_view name, std::string* error = nullptr);
 
+// Pastas do projeto que não são conteúdo: ocultas (".git"), "build" e "exportar" (jogos
+// exportados). Ficam fora da lista de assets e do jogo exportado.
+bool isIgnoredFolder(std::string_view folderName);
+
 // Caminho relativo à raiz, com "/", ou vazio se `path` estiver fora dela.
 std::string relativeAssetPath(const std::filesystem::path& root, const std::filesystem::path& path);
 

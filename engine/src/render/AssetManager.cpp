@@ -1,6 +1,7 @@
 #include "izi/render/AssetManager.h"
 
 #include "izi/asset/ModelLoader.h"
+#include "izi/asset/Project.h"
 #include "izi/core/Log.h"
 #include "izi/geometry/Primitives.h"
 
@@ -186,7 +187,7 @@ void AssetManager::refresh() {
             break;
         }
         const std::string filename = it->path().filename().string();
-        if (it->is_directory(ec) && (filename.starts_with(".") || filename == "build")) {
+        if (it->is_directory(ec) && project::isIgnoredFolder(filename)) {
             it.disable_recursion_pending();
             continue;
         }

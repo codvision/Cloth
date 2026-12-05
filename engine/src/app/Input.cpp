@@ -36,9 +36,10 @@ void Input::closeGamepads() {
 }
 
 void Input::beginFrame() {
-    previous_ = current_;
+    pressedKeys_.fill(false);
+    releasedKeys_.fill(false);
     for (Pad& pad : pads_) {
-        pad.previous = pad.current;
+        pad.pressed.fill(false);
     }
 }
 
@@ -51,8 +52,9 @@ void Input::handleEvent(const SDL_Event& event) {
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        if (event.key.scancode < SDL_SCANCODE_COUNT) {
+        if (event.key.scancode < SDL_SCANCODE_COUNT && !event.key.repeat) {
             current_[event.key.scancode] = event.key.down;
+            (event.key.down ? pressedKeys_ : releasedKeys_)[event.key.scancode] = true;
         }
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -87,6 +89,9 @@ void Input::handleEvent(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (Pad* pad = findPad(event.gbutton.which); pad && event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             pad->current[event.gbutton.button] = event.gbutton.down;
+            if (event.gbutton.down) {
+                pad->pressed[event.gbutton.button] = true;
+            }
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -113,7 +118,7 @@ bool Input::down(GamepadButton button) const {
 
 bool Input::pressed(GamepadButton button) const {
     return std::any_of(pads_.begin(), pads_.end(),
-                       [button](const Pad& p) { return p.current[button] && !p.previous[button]; });
+                       [button](const Pad& p) { return p.pressed[button]; });
 }
 
 float Input::axis(GamepadAxis axis) const {

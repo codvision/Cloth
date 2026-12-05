@@ -11,6 +11,9 @@ Window::Window(const Config& config) {
     if (config.maximized) {
         flags |= SDL_WINDOW_MAXIMIZED;
     }
+    if (config.fullscreen) {
+        flags |= SDL_WINDOW_FULLSCREEN; // sem modo definido: tela cheia "da área de trabalho"
+    }
     handle_ = SDL_CreateWindow(config.title.c_str(), config.width, config.height, flags);
     if (!handle_) {
         throw std::runtime_error(std::string("SDL_CreateWindow: ") + SDL_GetError());
@@ -34,6 +37,14 @@ float Window::contentScale() const {
 
 void Window::setTitle(const std::string& title) {
     SDL_SetWindowTitle(handle_, title.c_str());
+}
+
+void Window::setFullscreen(bool fullscreen) {
+    SDL_SetWindowFullscreen(handle_, fullscreen);
+}
+
+bool Window::isFullscreen() const {
+    return (SDL_GetWindowFlags(handle_) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
 } // namespace izi

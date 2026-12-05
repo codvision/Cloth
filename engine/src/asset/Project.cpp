@@ -21,6 +21,10 @@ std::filesystem::path findRoot(const std::filesystem::path& file) {
     return start;
 }
 
+bool isIgnoredFolder(std::string_view folderName) {
+    return folderName.starts_with('.') || folderName == "build" || folderName == "exportar";
+}
+
 std::optional<Info> open(const std::filesystem::path& root) {
     std::ifstream in(root / kProjectFileName);
     if (!in) {
@@ -47,6 +51,10 @@ bool create(const std::filesystem::path& root, std::string_view name, std::strin
             }
             return false;
         }
+    }
+    // Jogos exportados não vão para o controle de versão.
+    if (!std::filesystem::exists(root / ".gitignore", ec)) {
+        std::ofstream(root / ".gitignore") << "exportar/\n";
     }
     std::ofstream out(root / kProjectFileName);
     out << nlohmann::json{{"format", "izi-project"}, {"version", 1}, {"name", std::string(name)}}

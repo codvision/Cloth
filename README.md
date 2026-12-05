@@ -14,9 +14,9 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 |---|---|
 | **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 2D no plano de jogo (Box2D: rampas, caixas empurráveis, pilhas, bolas, plataformas móveis), scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
 | **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
-| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets (com prévia de sons). Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5) e salvar/abrir cenas. |
-| **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem, rampas, empurrar, pilhas), scripts, câmera, geometria, modelos glTF, animação, áudio. |
+| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets (com prévia de sons). Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5), salvar/abrir cenas e exportar o jogo pronto para distribuir. |
+| **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. É também o executável dos jogos exportados. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem, rampas, empurrar, pilhas), scripts, exportação, câmera, geometria, modelos glTF, animação, áudio. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
@@ -128,8 +128,10 @@ meu_jogo/
   cenas/      fases (.izscene)
   modelos/    glTF 2.0 (.glb ou .gltf com seus arquivos)
   prefabs/    grupos de entidades reutilizáveis (.izprefab)
+  scripts/    lógica de jogo em Lua (.lua)
   sons/       efeitos, ambientes e músicas (.wav ou .ogg)
   texturas/
+  exportar/   jogos exportados (fora do git: o projeto já vem com um .gitignore)
 ```
 
 - **Caminhos.** Os assets são referenciados pelo caminho relativo à raiz do projeto, como
@@ -151,6 +153,33 @@ meu_jogo/
   - **Sons do personagem** tocam pulo, pouso e passos sozinhos.
 - **Material.** No inspetor, cor, metálico e rugosidade multiplicam os valores do arquivo
   do modelo. Os predefinidos (pedra, madeira, ouro...) ajudam a começar.
+
+## Exportar o jogo
+
+**Arquivo → Exportar jogo...** (Ctrl+Shift+E) gera uma pasta pronta para entregar a
+quem vai jogar. Ninguém precisa instalar a engine:
+
+```
+exportar/Meu Jogo-linux/
+  Meu Jogo          executável (Meu Jogo.exe no Windows)
+  jogo.json         nome, cena inicial, tela cheia ou janela, tamanho, vsync
+  shaders/          shaders compilados
+  jogo/             conteúdo do projeto: cenas, modelos, sons, scripts, prefabs
+```
+
+- Escolha o nome, a cena inicial, tela cheia ou janela e a pasta de destino. As escolhas
+  ficam salvas no `projeto.izproject`.
+- A cena aberta é salva antes, se tiver alterações.
+- Não vão para o jogo: pastas ocultas (`.git`), `build/`, `exportar/` e arquivos de
+  trabalho como `.blend`, `.psd` e `.kra`.
+- Assets que as cenas usam mas não existem aparecem como avisos no fim.
+- Exportar de novo na mesma pasta substitui a exportação anterior. Uma pasta com outros
+  arquivos é recusada, para nada ser apagado por engano.
+- **Jogar** abre o jogo exportado como um jogador abriria. No jogo, F11 ou Alt+Enter
+  alternam a tela cheia, e Esc sai da tela cheia ou fecha.
+- O executável é da plataforma em que o editor roda. Exporte no Windows para gerar o
+  `.exe` e no Linux para o binário Linux.
+- Exporte com a engine compilada em **release**: o jogo fica menor e mais rápido.
 
 O layout das janelas e as preferências (**Editar → Preferências**) ficam salvos em
 `~/.local/share/IziEngine/Editor/`. As preferências guardam os arquivos e projetos recentes

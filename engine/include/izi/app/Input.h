@@ -17,7 +17,8 @@ using Key = SDL_Scancode;
 using GamepadButton = SDL_GamepadButton;
 using GamepadAxis = SDL_GamepadAxis;
 
-// Estado do teclado e dos controles. pressed/released valem por um quadro.
+// Estado do teclado e dos controles. pressed/released valem por um quadro e vêm dos
+// eventos: um toque rápido (apertar e soltar no mesmo quadro) não se perde.
 // Vários controles podem estar ligados ao mesmo tempo: as consultas de controle respondem
 // por qualquer um deles (bom para um jogo de um jogador).
 class Input {
@@ -33,8 +34,8 @@ public:
 
     // ---- Teclado
     bool down(Key key) const { return current_[key]; }
-    bool pressed(Key key) const { return current_[key] && !previous_[key]; }
-    bool released(Key key) const { return !current_[key] && previous_[key]; }
+    bool pressed(Key key) const { return pressedKeys_[key]; }
+    bool released(Key key) const { return releasedKeys_[key]; }
 
     // ---- Controles
     bool hasGamepad() const { return !pads_.empty(); }
@@ -56,13 +57,14 @@ private:
         SDL_JoystickID id = 0;
         SDL_Gamepad* gamepad = nullptr;
         std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> current{};
-        std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> previous{};
+        std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> pressed{};
         std::array<float, SDL_GAMEPAD_AXIS_COUNT> axes{};
     };
     Pad* findPad(SDL_JoystickID id);
 
     std::array<bool, SDL_SCANCODE_COUNT> current_{};
-    std::array<bool, SDL_SCANCODE_COUNT> previous_{};
+    std::array<bool, SDL_SCANCODE_COUNT> pressedKeys_{};
+    std::array<bool, SDL_SCANCODE_COUNT> releasedKeys_{};
     std::vector<Pad> pads_;
 };
 

@@ -19,6 +19,7 @@ struct AppConfig {
     int width = 1600;
     int height = 900;
     bool maximized = false;
+    bool fullscreen = false;
     bool vsync = true;
     double fixedUpdateHz = 60.0;
 };

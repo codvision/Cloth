@@ -607,6 +607,10 @@ bool SceneSerializer::saveText(const std::string& text, const std::filesystem::p
                                std::string* error) {
     std::filesystem::path temporary = path;
     temporary += ".tmp";
+    if (path.has_parent_path()) {
+        std::error_code folderError;
+        std::filesystem::create_directories(path.parent_path(), folderError);
+    }
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         if (!file) {
