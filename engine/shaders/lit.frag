@@ -35,7 +35,8 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     mat4 lightViewProj;
     vec4 pointLightCount;                      // x: quantidade
     vec4 pointPositionRange[MAX_POINT_LIGHTS]; // xyz: posição, w: alcance
-    vec4 pointRadiance[MAX_POINT_LIGHTS];      // rgb: cor * intensidade
+    vec4 pointRadiance[MAX_POINT_LIGHTS];      // rgb: cor * intensidade, w: 1 / (cos interno - cos externo)
+    vec4 pointSpot[MAX_POINT_LIGHTS];          // xyz: direção do cone, w: cos externo (< -1: luz pontual)
 } f;
 
 layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
@@ -170,7 +171,7 @@ void main() {
     float shadow = NdotL > 0.0 ? sunShadow(vWorldPos, n, NdotL) : 0.0;
     vec3 color = directLight(n, v, l, albedo, metallic, a, f0) * f.sunColor.rgb * shadow;
 
-    // Luzes pontuais.
+    // Luzes pontuais e spots.
     int pointCount = int(f.pointLightCount.x);
     for (int i = 0; i < pointCount; ++i) {
         vec3 toLight = f.pointPositionRange[i].xyz - vWorldPos;
@@ -180,8 +181,17 @@ void main() {
             continue;
         }
         vec3 pl = toLight / max(d, 1e-4);
+        float cone = 1.0;
+        if (f.pointSpot[i].w > -1.5) {
+            // Spot: cheia dentro do ângulo interno, some suavemente até o externo.
+            float t = clamp((dot(-pl, f.pointSpot[i].xyz) - f.pointSpot[i].w) * f.pointRadiance[i].w, 0.0, 1.0);
+            cone = t * t;
+            if (cone <= 0.0) {
+                continue;
+            }
+        }
         color += directLight(n, v, pl, albedo, metallic, a, f0) * f.pointRadiance[i].rgb *
-                 pointAttenuation(d, range);
+                 (pointAttenuation(d, range) * cone);
     }
 
     // Ambiente: céu/chão na normal (difuso) e na reflexão (especular).

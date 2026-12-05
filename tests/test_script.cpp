@@ -641,3 +641,29 @@ TEST_CASE("cena sem projeto: scripts não rodam e não derrubam nada") {
     run(scene, 2);
     CHECK_FALSE(scene.scripts());
 }
+
+TEST_CASE("script controla luz spot") {
+    FakeProject project;
+    project.write("scripts/holofote.lua", R"(
+local H = {}
+function H:start()
+    self.entity:setLight(50, 20)
+    self.entity:setSpot(25, 10)
+    local i, r = self.entity:light()
+    self.ok = (i == 50 and r == 20)
+end
+return H
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "Holofote", "scripts/holofote.lua");
+    e.add<SpotLightComponent>();
+    scene.beginPlay();
+    run(scene, 1);
+    const auto& spot = e.get<SpotLightComponent>();
+    CHECK(spot.intensity == doctest::Approx(50.0f));
+    CHECK(spot.range == doctest::Approx(20.0f));
+    CHECK(spot.outerAngle == doctest::Approx(25.0f));
+    CHECK(spot.innerAngle == doctest::Approx(10.0f));
+    CHECK(scene.scripts()->failedCount() == 0);
+}

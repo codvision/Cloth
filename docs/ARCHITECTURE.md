@@ -377,8 +377,11 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
 2. **Cena em HDR (RGBA16F).**
    - PBR metal/rugosidade: GGX, Smith, Schlick. Mapas de cor, metal/rugosidade, normal
      (tangentes do arquivo ou calculadas na importação), oclusão e emissão.
-   - Até 16 luzes pontuais por quadro: as que tocam a vista, priorizando as mais próximas
-     da câmera. A queda é pelo inverso do quadrado, suavizada até zero no alcance.
+   - Até 16 luzes locais por quadro, pontuais e spots juntas: as que tocam a vista,
+     priorizando as mais próximas da câmera. A queda é pelo inverso do quadrado,
+     suavizada até zero no alcance. O spot multiplica isso pelo cone: luz cheia até o
+     ângulo interno, caindo até zero no externo (`pointSpot.w` < −1 marca luz pontual).
+     O cone aponta para o −Y local da entidade.
    - Luz ambiente hemisférica. O reflexo especular usa o gradiente do céu e do chão, com a
      aproximação de BRDF do ambiente de Karis.
    - Névoa atmosférica que ganha a cor do sol na direção dele.
@@ -439,7 +442,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Sombras do sol ajustadas à câmera lateral
 - [ ] Sombras de luzes locais
 - [x] Luzes pontuais (até 16 por quadro)
-- [ ] Luzes spot, sombras de luzes locais, forward+ por clusters para muitas luzes
+- [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
+- [ ] Sombras de luzes locais, forward+ por clusters para muitas luzes
 - [ ] Image-based lighting
 - [ ] Neblina volumétrica e feixes de luz
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI

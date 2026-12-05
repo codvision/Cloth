@@ -593,6 +593,36 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         if (const auto* light = selected.tryGet<PointLightComponent>()) {
             drawRange(center, light->range, ui::color({light->color.r, light->color.g, light->color.b, 0.7f}), false);
         }
+        if (const auto* spot = selected.tryGet<SpotLightComponent>()) {
+            // Cone visto de lado: as duas bordas e o arco do alcance.
+            const glm::mat4 world = scene.worldMatrix(selected.handle());
+            glm::vec3 axis = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
+            axis = glm::length(axis) > 1e-5f ? glm::normalize(axis) : glm::vec3(0.0f, -1.0f, 0.0f);
+            const float base = std::atan2(axis.y, axis.x);
+            const ImU32 lineColor = ui::color({spot->color.r, spot->color.g, spot->color.b, 0.75f});
+            const auto edge = [&](float angle, float radius) {
+                return toScreen(center + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * radius, false);
+            };
+            const auto from = toScreen(center, false);
+            const float outer = glm::radians(spot->outerAngle);
+            const float inner = glm::radians(spot->innerAngle);
+            for (const float side : {-1.0f, 1.0f}) {
+                if (const auto to = edge(base + side * outer, spot->range); from && to) {
+                    dl->AddLine(*from, *to, lineColor, 1.5f);
+                }
+                if (const auto to = edge(base + side * inner, spot->range * 0.6f); from && to) {
+                    dl->AddLine(*from, *to, ui::color({spot->color.r, spot->color.g, spot->color.b, 0.4f}), 1.0f);
+                }
+            }
+            constexpr int kArc = 24;
+            for (int k = 0; k < kArc; ++k) {
+                const float a0 = base - outer + 2.0f * outer * static_cast<float>(k) / kArc;
+                const float a1 = base - outer + 2.0f * outer * static_cast<float>(k + 1) / kArc;
+                if (const auto p0 = edge(a0, spot->range), p1 = edge(a1, spot->range); p0 && p1) {
+                    dl->AddLine(*p0, *p1, lineColor, 1.5f);
+                }
+            }
+        }
         if (const auto* sound = selected.tryGet<AudioSourceComponent>(); sound && sound->spatial) {
             const ImVec4 teal{0.36f, 0.82f, 0.80f, 0.75f};
             drawRange(center, sound->minDistance, ui::color(teal), false);
@@ -603,11 +633,12 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
     for (entt::entity handle : scene.entities()) {
         Entity entity = scene.wrap(handle);
         const auto* light = entity.tryGet<PointLightComponent>();
+        const auto* spot = entity.tryGet<SpotLightComponent>();
         const bool camera = entity.has<SideCameraComponent>();
         const bool sound = entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>();
-        const bool empty = !light && !camera && !sound && !entity.has<MeshRendererComponent>() &&
+        const bool empty = !light && !spot && !camera && !sound && !entity.has<MeshRendererComponent>() &&
                            !entity.has<CharacterControllerComponent>();
-        if (!light && !camera && !sound && !empty) {
+        if (!light && !spot && !camera && !sound && !empty) {
             continue;
         }
         const auto center = toScreen(scene.worldPosition(handle));
@@ -626,6 +657,20 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             }
             dl->AddCircleFilled(*center, s * 0.32f, outline);
             dl->AddCircleFilled(*center, s * 0.25f, fill);
+        } else if (spot) {
+            // Holofote: cúpula (meio disco) com um leque de luz para onde aponta.
+            const glm::mat4 world = scene.worldMatrix(handle);
+            const glm::vec3 axis3 = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
+            const float angle = glm::length(axis3) > 1e-5f ? std::atan2(-axis3.y, axis3.x) : glm::half_pi<float>();
+            const ImU32 fill = ui::color({spot->color.r, spot->color.g, spot->color.b, 1.0f});
+            const ImVec2 dir{std::cos(angle), std::sin(angle)}; // y da tela cresce para baixo
+            const ImVec2 side{-dir.y, dir.x};
+            const ImVec2 tip = *center + dir * (s * 0.15f);
+            dl->AddTriangleFilled(tip, tip + dir * (s * 0.55f) + side * (s * 0.32f),
+                                  tip + dir * (s * 0.55f) - side * (s * 0.32f),
+                                  ui::color({spot->color.r, spot->color.g, spot->color.b, 0.55f}));
+            dl->AddCircleFilled(*center, s * 0.30f, outline);
+            dl->AddCircleFilled(*center, s * 0.23f, fill);
         } else if (sound) {
             dl->AddCircleFilled(*center, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.8f}));
             ui::drawIcon(dl, ui::Icon::Sound, *center + ImVec2(s * 0.05f, 0.0f), s * 0.7f,

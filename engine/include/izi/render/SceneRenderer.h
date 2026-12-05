@@ -68,10 +68,14 @@ private:
         int palette; // índice em palettes_ (malhas com skin), -1 = estática
     };
 
+    // Luz local: pontual ou spot (cosOuter < -1 = pontual).
     struct PointLight {
         glm::vec3 position;
         float range;
         glm::vec3 radiance; // cor * intensidade
+        glm::vec3 direction{0.0f, -1.0f, 0.0f};
+        float cosOuter = -2.0f;
+        float coneScale = 0.0f; // 1 / (cos interno - cos externo)
     };
 
     struct FrameTextures {

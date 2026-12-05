@@ -3841,6 +3841,61 @@
       },
       "id": "5e7a0c1d9b3f2a64",
       "name": "Vento"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "gameplay"
+        },
+        "meshRenderer": {
+          "castShadows": false,
+          "color": [
+            0.18,
+            0.18,
+            0.2,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            0.86,
+            0.66
+          ],
+          "emissiveIntensity": 3.0,
+          "mesh": "cylinder",
+          "metallic": 0.8,
+          "roughness": 0.35
+        },
+        "spotLight": {
+          "color": [
+            1.0,
+            0.84,
+            0.6
+          ],
+          "intensity": 45.0,
+          "range": 11.0,
+          "innerAngle": 16.0,
+          "outerAngle": 30.0
+        },
+        "transform": {
+          "position": [
+            9.6,
+            6.6,
+            -0.9
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            18.0
+          ],
+          "scale": [
+            0.5,
+            0.2,
+            0.5
+          ]
+        }
+      },
+      "id": "5c3e9a7d1f0b2648",
+      "name": "Holofote"
     }
   ],
   "environment": {

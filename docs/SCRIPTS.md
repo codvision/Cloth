@@ -96,7 +96,8 @@ Convenções:
 | `e:has("pointLight")` | Tem o componente? Use os nomes do arquivo de cena |
 | `e:color()`, `e:setColor(r, g, b [, a])` | Cor do material |
 | `e:emissive()`, `e:setEmissive(intensidade)` | Brilho próprio |
-| `e:light()`, `e:setLight(intensidade [, alcance])` | Luz pontual |
+| `e:light()`, `e:setLight(intensidade [, alcance])` | Luz pontual ou spot |
+| `e:setSpot(abertura [, centroCheio])` | Ângulos do cone de um spot, em graus a partir do centro |
 | `e:setVisible(bool)` | Mostra ou esconde a malha |
 | `e:playSound()`, `e:stopSound()` | Toca de novo ou para o componente Som da entidade |
 | `e:playAnimation(clipe [, laço])` | Toca um clipe do modelo (deixa de seguir o personagem) |

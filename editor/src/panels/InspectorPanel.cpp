@@ -189,6 +189,29 @@ void drawComponent(DrawContext& ctx, PointLightComponent& c) {
                         SceneRenderer::kMaxPointLights);
 }
 
+void drawComponent(DrawContext& ctx, SpotLightComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        ui::colorProperty(ed, "Cor", c.color, "Ajustar luz");
+        ui::floatProperty(ed, "Intensidade", c.intensity, 0.05f, 0.0f, 1000.0f, "Ajustar luz",
+                          "%.2f", "Brilho no centro do cone, a 1 m de distância.");
+        ui::floatProperty(ed, "Alcance", c.range, 0.05f, 0.1f, 100.0f, "Ajustar luz", "%.2f m",
+                          "Até onde a luz chega.");
+        if (ui::floatProperty(ed, "Abertura", c.outerAngle, 0.2f, 1.0f, 89.0f, "Ajustar luz", "%.1f°",
+                              "Metade da abertura do cone: a luz termina aqui.")) {
+            c.innerAngle = std::min(c.innerAngle, c.outerAngle - 0.5f);
+        }
+        if (ui::floatProperty(ed, "Centro cheio", c.innerAngle, 0.2f, 0.0f, 88.5f, "Ajustar luz", "%.1f°",
+                              "Até este ângulo a luz é cheia; daí até a abertura, ela some suavemente. "
+                              "Perto da abertura = borda dura.")) {
+            c.outerAngle = std::max(c.outerAngle, c.innerAngle + 0.5f);
+        }
+        clampSpotAngles(c.innerAngle, c.outerAngle);
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("Aponta para baixo da entidade: gire (Z) para inclinar o cone.");
+}
+
 // Combo com os clipes do modelo da entidade (ou campo de texto, se não houver modelo).
 void clipProperty(DrawContext& ctx, const char* label, std::string& value, const char* tooltip) {
     const GpuModel* model = nullptr;

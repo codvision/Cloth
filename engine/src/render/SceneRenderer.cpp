@@ -45,6 +45,7 @@ struct FrameUniforms {
     glm::vec4 pointLightCount; // x: quantidade
     glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
     glm::vec4 pointRadiance[SceneRenderer::kMaxPointLights];
+    glm::vec4 pointSpot[SceneRenderer::kMaxPointLights];
 };
 
 struct MaterialUniforms {
@@ -399,6 +400,26 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         }
         lights_.push_back({position, range, light.color * light.intensity});
     }
+    for (auto [e, light] : scene.registry().view<const SpotLightComponent>().each()) {
+        const float range = std::max(light.range, 0.01f);
+        if (light.intensity <= 0.0f) {
+            continue;
+        }
+        const glm::mat4 world = scene.worldMatrix(e);
+        const glm::vec3 position(world[3]);
+        if (!frustum.intersects(Aabb{position - glm::vec3(range), position + glm::vec3(range)})) {
+            continue;
+        }
+        float inner = light.innerAngle;
+        float outer = light.outerAngle;
+        clampSpotAngles(inner, outer);
+        PointLight spot{position, range, light.color * light.intensity};
+        const glm::vec3 down = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
+        spot.direction = glm::length(down) > 1e-5f ? glm::normalize(down) : glm::vec3(0.0f, -1.0f, 0.0f);
+        spot.cosOuter = std::cos(glm::radians(outer));
+        spot.coneScale = 1.0f / std::max(std::cos(glm::radians(inner)) - spot.cosOuter, 1e-4f);
+        lights_.push_back(spot);
+    }
     // Com mais luzes que o limite, ficam as mais próximas da câmera.
     if (lights_.size() > static_cast<std::size_t>(kMaxPointLights)) {
         const auto score = [&](const PointLight& l) {
@@ -706,10 +727,12 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
         {},
         {},
+        {},
     };
     for (std::size_t i = 0; i < lights_.size(); ++i) {
         frame.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
-        frame.pointRadiance[i] = glm::vec4(lights_[i].radiance, 0.0f);
+        frame.pointRadiance[i] = glm::vec4(lights_[i].radiance, lights_[i].coneScale);
+        frame.pointSpot[i] = glm::vec4(lights_[i].direction, lights_[i].cosOuter);
     }
 
     const Frustum frustum = Frustum::fromMatrix(viewProjection);

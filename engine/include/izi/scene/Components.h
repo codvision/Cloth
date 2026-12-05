@@ -119,6 +119,25 @@ struct PointLightComponent {
     float range = 8.0f;                   // metros; a luz some suavemente até zero aqui
 };
 
+// Luz spot (holofote, lanterna, poste com cúpula): ilumina um cone. Aponta para baixo
+// (-Y local) e gira com a entidade; a rotação Z inclina o cone no plano de jogo.
+struct SpotLightComponent {
+    static constexpr const char* kKey = "spotLight";
+    static constexpr const char* kLabel = "Luz spot";
+
+    glm::vec3 color{1.0f, 0.86f, 0.66f}; // linear
+    float intensity = 14.0f;              // como na luz pontual, no centro do cone
+    float range = 12.0f;                  // metros
+    float innerAngle = 18.0f;             // graus a partir do centro: brilho cheio até aqui
+    float outerAngle = 32.0f;             // graus: a luz some no limite do cone
+};
+
+// Ângulos de um spot já limitados (0 < interno < externo <= 89 graus).
+inline void clampSpotAngles(float& innerAngle, float& outerAngle) {
+    outerAngle = outerAngle < 1.0f ? 1.0f : (outerAngle > 89.0f ? 89.0f : outerAngle);
+    innerAngle = innerAngle < 0.0f ? 0.0f : (innerAngle > outerAngle - 0.5f ? outerAngle - 0.5f : innerAngle);
+}
+
 // Toca as animações do modelo da entidade (MeshRendererComponent com um modelo que tem
 // esqueleto). Com `followCharacter`, escolhe sozinho entre parado, correndo, pulando e
 // caindo, olhando o personagem da própria entidade ou de um pai (o caso comum: o
@@ -338,7 +357,7 @@ struct TypeList {};
 
 // Ordem = ordem de exibição no inspetor e no arquivo.
 using SerializableComponents =
-    TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent,
+    TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent, SpotLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxCollider2DComponent, CircleCollider2DComponent, RigidBody2DComponent,
              CharacterControllerComponent, SideCameraComponent, ScriptComponent>;

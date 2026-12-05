@@ -150,6 +150,22 @@ void read(const json& j, PointLightComponent& c) {
     read(j, "range", c.range);
 }
 
+void write(json& j, const SpotLightComponent& c) {
+    j["color"] = vec(c.color);
+    j["intensity"] = number(c.intensity);
+    j["range"] = number(c.range);
+    j["innerAngle"] = number(c.innerAngle);
+    j["outerAngle"] = number(c.outerAngle);
+}
+void read(const json& j, SpotLightComponent& c) {
+    read(j, "color", c.color);
+    read(j, "intensity", c.intensity);
+    read(j, "range", c.range);
+    read(j, "innerAngle", c.innerAngle);
+    read(j, "outerAngle", c.outerAngle);
+    clampSpotAngles(c.innerAngle, c.outerAngle);
+}
+
 void write(json& j, const AudioSourceComponent& c) {
     j["clip"] = c.clip;
     j["bus"] = audioBusKey(c.bus);

@@ -78,3 +78,37 @@ TEST_CASE("Salvar em arquivo e carregar de volta") {
 
     CHECK_FALSE(SceneSerializer::load(loaded, path, &error)); // não existe mais
 }
+
+TEST_CASE("Luz spot: ida e volta e ângulos sempre válidos") {
+    Scene scene;
+    Entity e = scene.createEntity("Holofote");
+    SpotLightComponent spot;
+    spot.intensity = 30.0f;
+    spot.innerAngle = 12.0f;
+    spot.outerAngle = 40.0f;
+    e.add<SpotLightComponent>(spot);
+
+    Scene loaded;
+    REQUIRE(SceneSerializer::fromString(loaded, SceneSerializer::toString(scene)));
+    const SpotLightComponent back = loaded.findByName("Holofote").get<SpotLightComponent>();
+    CHECK(back.intensity == doctest::Approx(30.0f));
+    CHECK(back.innerAngle == doctest::Approx(12.0f));
+    CHECK(back.outerAngle == doctest::Approx(40.0f));
+
+    // Arquivo editado à mão com ângulos impossíveis: o interno fica dentro do externo.
+    std::string text = SceneSerializer::toString(scene);
+    const auto replace = [&](const std::string& from, const std::string& to) {
+        text.replace(text.find(from), from.size(), to);
+    };
+    replace("\"innerAngle\": 12.0", "\"innerAngle\": 70.0");
+    replace("\"outerAngle\": 40.0", "\"outerAngle\": 120.0");
+    Scene fixed;
+    REQUIRE(SceneSerializer::fromString(fixed, text));
+    const SpotLightComponent clamped = fixed.findByName("Holofote").get<SpotLightComponent>();
+    CHECK(clamped.outerAngle == doctest::Approx(89.0f));
+    CHECK(clamped.innerAngle == doctest::Approx(70.0f));
+    float inner = 50.0f;
+    float outer = 20.0f;
+    clampSpotAngles(inner, outer);
+    CHECK(inner < outer);
+}

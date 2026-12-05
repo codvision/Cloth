@@ -316,15 +316,35 @@ int entitySetLight(lua_State* L) {
         light->intensity = std::max(checkFloat(L, 2), 0.0f);
         light->range = std::max(optFloat(L, 3, light->range), 0.01f);
     }
+    if (auto* spot = entity.tryGet<SpotLightComponent>()) {
+        spot->intensity = std::max(checkFloat(L, 2), 0.0f);
+        spot->range = std::max(optFloat(L, 3, spot->range), 0.01f);
+    }
     return 0;
 }
 
 int entityLight(lua_State* L) {
     const Entity entity = checkEntity(L, 1);
+    if (const auto* spot = entity.tryGet<SpotLightComponent>(); spot && !entity.has<PointLightComponent>()) {
+        lua_pushnumber(L, spot->intensity);
+        lua_pushnumber(L, spot->range);
+        return 2;
+    }
     const auto* light = entity.tryGet<PointLightComponent>();
     lua_pushnumber(L, light ? light->intensity : 0.0f);
     lua_pushnumber(L, light ? light->range : 0.0f);
     return 2;
+}
+
+// e:setSpot(abertura [, centroCheio]) em graus.
+int entitySetSpot(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* spot = entity.tryGet<SpotLightComponent>()) {
+        spot->outerAngle = checkFloat(L, 2);
+        spot->innerAngle = optFloat(L, 3, std::min(spot->innerAngle, spot->outerAngle - 0.5f));
+        clampSpotAngles(spot->innerAngle, spot->outerAngle);
+    }
+    return 0;
 }
 
 int entityEmissive(lua_State* L) {
@@ -716,6 +736,7 @@ void registerApi(lua_State* L) {
         {"setEmissive", entitySetEmissive},
         {"light", entityLight},
         {"setLight", entitySetLight},
+        {"setSpot", entitySetSpot},
         {"setVisible", entitySetVisible},
         {"playSound", entityPlaySound},
         {"stopSound", entityStopSound},

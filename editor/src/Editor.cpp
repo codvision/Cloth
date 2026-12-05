@@ -71,6 +71,7 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Sphere:               return "Esfera";
     case EntityPreset::Cylinder:             return "Cilindro";
     case EntityPreset::Lamp:                 return "Lâmpada";
+    case EntityPreset::Spotlight:            return "Holofote";
     case EntityPreset::Sound:                return "Som";
     case EntityPreset::PhysicsCrate:         return "Caixa física";
     case EntityPreset::PhysicsBall:          return "Bola física";
@@ -288,6 +289,21 @@ Entity Editor::buildPreset(EntityPreset preset) {
         renderer.emissiveIntensity = 8.0f;
         renderer.castShadows = false;
         e.add<PointLightComponent>();
+        break;
+    }
+    case EntityPreset::Spotlight: {
+        // Cúpula pequena e emissiva, apontando para baixo, um pouco atrás do plano de jogo.
+        layer(DepthLayer::Gameplay);
+        transform.position.y += 4.0f;
+        transform.position.z = planeZ - 0.8f;
+        transform.scale = {0.5f, 0.2f, 0.5f};
+        auto& renderer = mesh("cylinder", {0.18f, 0.18f, 0.2f, 1.0f});
+        renderer.metallic = 0.8f;
+        renderer.roughness = 0.35f;
+        renderer.emissive = {1.0f, 0.86f, 0.66f};
+        renderer.emissiveIntensity = 3.0f;
+        renderer.castShadows = false;
+        e.add<SpotLightComponent>();
         break;
     }
     case EntityPreset::PhysicsCrate: {

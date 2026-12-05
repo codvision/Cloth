@@ -44,12 +44,13 @@ enum class EntityPreset {
     PhysicsCrate,
     PhysicsBall,
     Ramp,
+    Spotlight,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
-    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Sound,
+    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
