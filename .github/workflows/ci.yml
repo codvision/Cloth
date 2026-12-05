@@ -29,6 +29,15 @@ jobs:
       - name: Testes do núcleo
         run: ctest --preset ci
 
+      - name: Pacote
+        run: cmake --install build/ci --component IziEngine --prefix dist/IziEngine
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IziEngine-linux-x64
+          path: dist/
+          retention-days: 30
+
   windows:
     runs-on: windows-2025
     steps:
@@ -50,3 +59,17 @@ jobs:
 
       - name: Testes do núcleo
         run: ctest --preset ci
+
+      # Pasta pronta para abrir: IziEngine.exe, player, shaders, fontes e a demo.
+      - name: Pacote
+        shell: pwsh
+        run: |
+          cmake --install build/ci --component IziEngine --prefix dist/IziEngine
+          if (-not (Test-Path dist/IziEngine/IziEngine.exe)) { throw "IziEngine.exe não foi gerado" }
+          Get-ChildItem dist/IziEngine
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IziEngine-windows-x64
+          path: dist/
+          retention-days: 30

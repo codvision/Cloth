@@ -23,6 +23,24 @@ camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
 *As capturas foram feitas num servidor sem GPU, com renderização por software (lavapipe).
 Por isso o FPS da barra de status é baixo e não representa o desempenho numa placa de vídeo.*
 
+## Baixar e abrir (sem compilar)
+
+A cada envio, o CI gera pacotes prontos na aba **Actions** do GitHub. Abra a execução
+mais recente e baixe em **Artifacts**:
+
+- **IziEngine-windows-x64**: descompacte e dê dois cliques em `IziEngine.exe`.
+- **IziEngine-linux-x64**: descompacte e rode `./iziengine-editor`.
+
+Não é preciso instalar nada, nem o Visual C++ Redistributable: a pasta abre de qualquer
+lugar. Na primeira vez, o editor abre a demo. É preciso uma placa de vídeo com Vulkan e o
+driver atualizado.
+
+Para gerar o mesmo pacote a partir de um build seu:
+
+```bash
+cmake --install build/release --component IziEngine --prefix dist/IziEngine
+```
+
 ## Compilar
 
 A IziEngine roda no **Linux** e no **Windows 10/11**, em placas **AMD**, NVIDIA e Intel.
@@ -68,8 +86,11 @@ cmake --preset release
 cmake --build --preset release
 ctest --preset release
 
-build\release\bin\iziengine-editor.exe exemplos\demo
+build\release\bin\IziEngine.exe exemplos\demo
 ```
+
+No Windows, o editor se chama `IziEngine.exe`, com ícone e versão. O runtime do C++ vai
+embutido (`/MT`), então ele abre num Windows recém-instalado.
 
 Também dá para abrir a pasta direto no Visual Studio (Arquivo → Abrir → Pasta): ele lê
 os presets do CMake. Para gerar uma solução `.sln`, use `cmake --preset vs2022`.
@@ -82,7 +103,8 @@ Opções do CMake: `IZI_BUILD_EDITOR`, `IZI_BUILD_PLAYER`, `IZI_BUILD_TESTS` (to
 `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga) e `IZI_BUILD_GLSLANG` (compila o glslang
 mesmo havendo um instalado).
 
-O CI compila e testa no Linux (GCC) e no Windows (MSVC) a cada envio.
+O CI compila e testa no Linux (GCC) e no Windows (MSVC) a cada envio, e publica os
+pacotes prontos. O ícone é gerado por `tools/gerar_icone.py`.
 
 ## Usando o editor
 

@@ -1,0 +1,40 @@
+IziEngine @PROJECT_VERSION@
+===========================
+
+Engine 3D realista para jogos de câmera lateral (2.5D).
+
+Para abrir
+----------
+  Windows: dê dois cliques em IziEngine.exe
+  Linux:   ./iziengine-editor
+
+Na primeira vez, o editor abre a demo (exemplos/demo). Aperte F5 para jogar a fase:
+A/D ou setas andam, Espaço pula, E é a ação. F5 de novo volta a editar.
+
+Para começar o seu jogo: Arquivo -> Novo projeto...
+Para gerar o jogo para os jogadores: Arquivo -> Exportar jogo... (Ctrl+Shift+E)
+
+Requisitos
+----------
+  - Windows 10 ou 11 (64 bits) ou Linux x64
+  - Placa de vídeo com Vulkan e driver atualizado:
+    AMD Radeon RX 400 ou mais nova, NVIDIA GTX 600 ou mais nova, Intel HD 500 ou mais nova
+  - Não é preciso instalar nada: a pasta pode ficar em qualquer lugar.
+
+Se a janela não abrir, atualize o driver de vídeo (AMD Software: Adrenalin Edition,
+NVIDIA ou Intel). As preferências do editor ficam em
+  Windows: %APPDATA%\IziEngine\Editor
+  Linux:   ~/.local/share/IziEngine/Editor
+
+O que tem nesta pasta
+---------------------
+  IziEngine.exe / iziengine-editor   o editor
+  iziengine-player                   roda jogos (é copiado para os jogos exportados)
+  shaders/, resources/               arquivos que a engine usa: não apague
+  exemplos/demo/                     projeto de exemplo
+
+Componentes de terceiros
+------------------------
+SDL 3 (zlib), Dear ImGui e ImGuizmo (MIT), Box2D (MIT), Lua 5.4 (MIT), EnTT (MIT),
+GLM (MIT), nlohmann/json (MIT), cgltf (MIT), stb (domínio público / MIT),
+glslang (BSD/Apache 2.0, só na compilação), fontes Roboto e Cousine (Apache 2.0).

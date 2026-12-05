@@ -18,7 +18,11 @@ add_executable(iziengine-editor
 target_include_directories(iziengine-editor PRIVATE src)
 target_link_libraries(iziengine-editor PRIVATE izi::engine izi_imgui)
 izi_set_warnings(iziengine-editor)
-izi_configure_executable(iziengine-editor GUI)
+if(WIN32)
+    # No Windows, quem abre a engine procura por "IziEngine.exe".
+    set_target_properties(iziengine-editor PROPERTIES OUTPUT_NAME IziEngine)
+endif()
+izi_configure_executable(iziengine-editor GUI DESCRIPTION "IziEngine Editor")
 
 # Fontes da interface (Roboto e Cousine, licença Apache 2.0, distribuídas com o Dear ImGui).
 add_custom_command(TARGET iziengine-editor POST_BUILD

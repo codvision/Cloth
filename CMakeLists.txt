@@ -44,3 +44,29 @@ if(IZI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# ---------------------------------------------------------------------------
+# Pacote para distribuir a engine:
+#   cmake --install build/release --component IziEngine --prefix <pasta>
+#   <pasta>/IziEngine.exe (Windows) ou iziengine-editor, iziengine-player, shaders/,
+#   resources/, exemplos/demo/ e LEIA-ME.txt. Tudo junto: abre de qualquer lugar.
+# ---------------------------------------------------------------------------
+set(IZI_INSTALL_TARGETS)
+if(IZI_BUILD_EDITOR)
+    list(APPEND IZI_INSTALL_TARGETS iziengine-editor)
+endif()
+if(IZI_BUILD_PLAYER)
+    list(APPEND IZI_INSTALL_TARGETS iziengine-player)
+endif()
+if(IZI_INSTALL_TARGETS)
+    install(TARGETS ${IZI_INSTALL_TARGETS} RUNTIME DESTINATION . COMPONENT IziEngine)
+    install(DIRECTORY ${IZI_BIN_DIR}/shaders DESTINATION . COMPONENT IziEngine)
+    if(IZI_BUILD_EDITOR)
+        install(DIRECTORY ${IZI_BIN_DIR}/resources DESTINATION . COMPONENT IziEngine)
+    endif()
+    install(DIRECTORY exemplos/demo DESTINATION exemplos COMPONENT IziEngine
+            PATTERN "exportar" EXCLUDE
+            PATTERN ".*" EXCLUDE)
+    configure_file(cmake/dist/LEIA-ME.txt ${CMAKE_BINARY_DIR}/LEIA-ME.txt @ONLY)
+    install(FILES ${CMAKE_BINARY_DIR}/LEIA-ME.txt DESTINATION . COMPONENT IziEngine)
+endif()

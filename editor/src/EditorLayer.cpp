@@ -48,11 +48,20 @@ void EditorLayer::onAttach() {
         } else {
             editor_->openScenePath(startPath_);
         }
-    } else if (const EditorSettings& settings = editor_->settings();
-               settings.reopenLastScene && !settings.recentScenes.empty()) {
+    } else {
+        // Sem argumento: a última cena; na primeira vez, a demo que vem com a engine
+        // (pacote do Windows/Linux: exemplos/ ao lado do executável).
+        const EditorSettings& settings = editor_->settings();
         std::error_code ec;
-        if (std::filesystem::exists(settings.recentScenes.front(), ec)) {
+        const char* base = SDL_GetBasePath();
+        const std::filesystem::path demo =
+            std::filesystem::path(reinterpret_cast<const char8_t*>(base ? base : "")) / "exemplos" /
+            "demo" / "cenas" / "demo.izscene";
+        if (settings.reopenLastScene && !settings.recentScenes.empty() &&
+            std::filesystem::exists(settings.recentScenes.front(), ec)) {
             editor_->openScenePath(settings.recentScenes.front());
+        } else if (settings.recentScenes.empty() && std::filesystem::exists(demo, ec)) {
+            editor_->openScenePath(demo);
         }
     }
     log::info("Editor pronto. Pressione F5 para jogar a cena.");
