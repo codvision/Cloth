@@ -28,3 +28,25 @@ jobs:
 
       - name: Testes do núcleo
         run: ctest --preset ci
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      # Compilador MSVC (Visual Studio 2022) no PATH, para o Ninja.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Sem Vulkan SDK de propósito: o glslang é compilado junto, como na máquina de
+      # quem só instalou o Visual Studio.
+      - name: Configurar
+        run: cmake --preset ci
+
+      - name: Compilar
+        # -k 0: mostra todos os erros de uma vez, não só o primeiro arquivo
+        run: cmake --build --preset ci -- -k 0
+
+      - name: Testes do núcleo
+        run: ctest --preset ci

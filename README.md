@@ -1,6 +1,6 @@
 # IziEngine
 
-Engine do estúdio para jogos **3D realistas com câmera lateral (2.5D)** no PC/Linux.
+Engine do estúdio para jogos **3D realistas com câmera lateral (2.5D)** no PC: Windows 10/11 e Linux.
 
 ![Editor da IziEngine](docs/img/editor.png)
 
@@ -25,6 +25,17 @@ Por isso o FPS da barra de status é baixo e não representa o desempenho numa p
 
 ## Compilar
 
+A IziEngine roda no **Linux** e no **Windows 10/11**, em placas **AMD**, NVIDIA e Intel.
+A renderização usa Vulkan (pelo SDL3 GPU), que essas placas suportam nos dois sistemas.
+Mantenha o driver de vídeo atualizado: AMD Software: Adrenalin Edition no Windows, Mesa
+(RADV) no Linux.
+
+As dependências (SDL3, GLM, EnTT, nlohmann/json, Box2D, Dear ImGui, ImGuizmo, cgltf,
+stb, doctest) são baixadas pelo CMake em versões fixas. O compilador de shaders
+(glslang) também é baixado e compilado se não estiver instalado.
+
+### Linux
+
 Requisitos (Ubuntu 24.04 ou equivalente):
 
 ```bash
@@ -32,12 +43,8 @@ sudo apt install build-essential cmake ninja-build git glslang-tools \
     libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
     libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
     libegl-dev libgl-dev libvulkan-dev libdbus-1-dev libudev-dev \
-    libasound2-dev libpulse-dev libpipewire-0.3-dev
+    libasound2-dev libpulse-dev libpipewire-0.3-dev mesa-vulkan-drivers
 ```
-
-Você precisa de um driver Vulkan (Mesa, NVIDIA ou AMD). As outras dependências
-(SDL3, GLM, EnTT, nlohmann/json, Box2D, Dear ImGui, ImGuizmo, cgltf, stb, doctest) são baixadas
-pelo CMake em versões fixas.
 
 ```bash
 cmake --preset release
@@ -48,10 +55,34 @@ ctest --preset release            # testes do núcleo
 ./build/release/bin/iziengine-player exemplos/demo/cenas/demo.izscene
 ```
 
+### Windows 10/11
+
+Requisitos: [Visual Studio 2022](https://visualstudio.microsoft.com/) com a carga de
+trabalho **Desenvolvimento para desktop com C++** (ela já traz CMake e Ninja) e o
+[Git](https://git-scm.com/). O Vulkan SDK não é necessário.
+
+Abra o **x64 Native Tools Command Prompt for VS 2022** na pasta da engine:
+
+```bat
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+
+build\release\bin\iziengine-editor.exe exemplos\demo
+```
+
+Também dá para abrir a pasta direto no Visual Studio (Arquivo → Abrir → Pasta): ele lê
+os presets do CMake. Para gerar uma solução `.sln`, use `cmake --preset vs2022`.
+
+### Opções
+
 O editor aceita uma pasta de projeto ou um arquivo `.izscene` como argumento.
 
-Opções do CMake: `IZI_BUILD_EDITOR`, `IZI_BUILD_PLAYER`, `IZI_BUILD_TESTS` (todas ligadas)
-e `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga).
+Opções do CMake: `IZI_BUILD_EDITOR`, `IZI_BUILD_PLAYER`, `IZI_BUILD_TESTS` (todas ligadas),
+`IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga) e `IZI_BUILD_GLSLANG` (compila o glslang
+mesmo havendo um instalado).
+
+O CI compila e testa no Linux (GCC) e no Windows (MSVC) a cada envio.
 
 ## Usando o editor
 

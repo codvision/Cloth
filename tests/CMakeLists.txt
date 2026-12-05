@@ -16,6 +16,7 @@ add_executable(izi_tests
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)
+izi_configure_executable(izi_tests)
 target_compile_definitions(izi_tests PRIVATE IZI_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/exemplos"
                                              IZI_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_test(NAME izi_tests COMMAND izi_tests)
@@ -27,4 +28,5 @@ add_executable(izi_engine_tests
 )
 target_link_libraries(izi_engine_tests PRIVATE izi::engine doctest::doctest)
 izi_set_warnings(izi_engine_tests)
+izi_configure_executable(izi_engine_tests)
 add_test(NAME izi_engine_tests COMMAND izi_engine_tests)

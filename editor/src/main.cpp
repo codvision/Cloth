@@ -8,6 +8,8 @@
 
 #include <izi/app/Application.h>
 
+#include <SDL3/SDL_main.h> // no Windows, cria o WinMain que chama o main()
+
 #include <filesystem>
 #include <string>
 

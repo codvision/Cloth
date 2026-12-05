@@ -154,7 +154,17 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
 }
 
 void revealInFileManager(const fs::path& path) {
-    const std::string url = "file://" + path.string();
+    // URL de arquivo com "/": file:///home/... no Linux, file:///C:/... no Windows.
+    // Espaços viram %20 (o gerenciador de arquivos do Linux exige; o Windows aceita).
+    const std::string generic = fs::absolute(path).generic_string();
+    std::string url = generic.starts_with('/') ? "file://" : "file:///";
+    for (const char c : generic) {
+        if (c == ' ') {
+            url += "%20";
+        } else {
+            url += c;
+        }
+    }
     SDL_OpenURL(url.c_str());
 }
 

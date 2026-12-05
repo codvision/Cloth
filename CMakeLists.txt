@@ -14,14 +14,18 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
 endif()
 
-# Executáveis, shaders e recursos ficam juntos em build/<preset>/bin.
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+# Executáveis, shaders e recursos ficam juntos em build/<preset>/bin. O "$<0:>" impede
+# que geradores multiconfiguração (Visual Studio) criem bin/Debug, bin/Release: assim os
+# shaders ficam sempre ao lado do executável.
+set(IZI_BIN_DIR ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${IZI_BIN_DIR}$<0:>)
 
 option(IZI_BUILD_EDITOR "Compila o editor (iziengine-editor)" ON)
 option(IZI_BUILD_PLAYER "Compila o player de jogos (iziengine-player)" ON)
 option(IZI_BUILD_TESTS "Compila os testes automatizados" ON)
 option(IZI_WARNINGS_AS_ERRORS "Trata avisos do compilador como erros" OFF)
 
+include(cmake/Platform.cmake)
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 include(cmake/Shaders.cmake)

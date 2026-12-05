@@ -1,0 +1,2 @@
+// Manifesto embutido para compiladores sem suporte a .manifest nas fontes (MinGW).
+1 24 "iziengine.manifest"
