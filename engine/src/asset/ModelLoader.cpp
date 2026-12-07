@@ -1,4 +1,5 @@
 #include "izi/asset/ModelLoader.h"
+#include "izi/world/Axes.h"
 
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -71,6 +72,12 @@ public:
             model.materials.push_back(readMaterial(data_->materials[i]));
         }
         readSkeleton();
+        // glTF é Y para cima; a engine é Z para cima. Malhas estáticas recebem a rotação
+        // nos vértices; as com skin, na raiz do esqueleto (as juntas continuam como no
+        // arquivo, então as animações não mudam).
+        if (!model.skeleton.empty()) {
+            model.skeleton.root = axes::yUpToZUp() * model.skeleton.root;
+        }
 
         // Cena padrão (ou a primeira); sem cenas, todos os nós raiz.
         const cgltf_scene* scene = data_->scene ? data_->scene
@@ -399,7 +406,7 @@ private:
             // isso, a primitiva é estática e recebe a transformação do nó.
             const bool skinned = skinNode && joints && weights && joints->count == positions->count &&
                                  weights->count == positions->count;
-            const glm::mat4 transform = skinned ? glm::mat4(1.0f) : nodeWorld;
+            const glm::mat4 transform = skinned ? glm::mat4(1.0f) : axes::yUpToZUp() * nodeWorld;
             const glm::mat3 linear{transform};
             const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
             const bool mirrored = glm::determinant(linear) < 0.0f;

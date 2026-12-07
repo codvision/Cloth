@@ -24,11 +24,6 @@ namespace izi::editor {
 
 namespace {
 
-DepthLayer layerOf(Entity entity) {
-    const auto* layer = entity.tryGet<LayerComponent>();
-    return layer ? layer->layer : DepthLayer::Gameplay;
-}
-
 // Interseção raio x caixa unitária [-0.5, 0.5]³ no espaço local (método das placas).
 std::optional<float> intersectBox(const glm::vec3& origin, const glm::vec3& direction,
                                   const Aabb& box) {
@@ -121,11 +116,11 @@ void ViewportPanel::draw(Editor& editor) {
     if (framedGeneration_ != editor.sceneGeneration()) {
         framedGeneration_ = editor.sceneGeneration();
         if (const auto start = editor.scene().activeCamera()) {
-            camera_.resetToSideView({start->position.x, start->position.y - 1.0f,
-                                     editor.scene().gameplayPlane().z},
-                                    false);
+            // Alvo à frente da câmera do jogo, onde a ação começa.
+            const glm::vec3 forward = -glm::vec3(glm::inverse(start->view)[2]);
+            camera_.resetToSideView(start->position + forward * 8.0f, false);
         } else {
-            camera_.resetToSideView({0.0f, 2.0f, 0.0f}, false);
+            camera_.resetToSideView({0.0f, 0.0f, 2.0f}, false);
         }
     }
     if (editor.consumeFocusRequest()) {
@@ -170,7 +165,7 @@ void ViewportPanel::draw(Editor& editor) {
         ImGui::GetWindowDrawList()->AddRect(origin, origin + size, ui::color(theme::kAccent), 0.0f, 0, 3.0f);
     }
 
-    // Novas entidades nascem no centro da vista, sobre o plano de jogo.
+    // Novas entidades nascem no centro da vista, no chão (z = 0).
     editor.setSpawnPoint(camera_.target());
     ImGui::End();
 }
@@ -215,17 +210,14 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
     ImGuizmo::SetDrawlist();
     ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
 
-    // Objetos do plano de jogo só se movem em X/Y e giram em Z: a jogabilidade é 2D.
-    const bool onPlane = tools.lockToGameplayPlane && layerOf(entity) == DepthLayer::Gameplay;
     ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
     float snap = tools.snapMove;
     const char* undoLabel = "Mover";
     switch (tools.gizmo) {
     case GizmoTool::Translate:
-        operation = onPlane ? ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y : ImGuizmo::TRANSLATE;
         break;
     case GizmoTool::Rotate:
-        operation = onPlane ? ImGuizmo::ROTATE_Z : ImGuizmo::ROTATE;
+        operation = ImGuizmo::ROTATE;
         snap = tools.snapRotate;
         undoLabel = "Girar";
         break;
@@ -299,10 +291,9 @@ Aabb ViewportPanel::localBounds(Editor& editor, const std::string& mesh) const {
 void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImVec2& mouse,
                               const ImVec2& origin, const ImVec2& size) {
     const Ray ray = mouseRay(mouse, origin, size);
-    const float planeZ = editor.scene().gameplayPlane().z;
     glm::vec3 point = editor.spawnPoint();
     if (std::abs(ray.direction.z) > 1e-4f) {
-        const float t = (planeZ - ray.origin.z) / ray.direction.z;
+        const float t = -ray.origin.z / ray.direction.z; // chão (z = 0)
         if (t > 0.0f) {
             point = ray.origin + ray.direction * t;
         }
@@ -323,8 +314,8 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
         return;
     }
     if (path.ends_with(SceneSerializer::kPrefabExtension)) {
-        // O prefab mantém a profundidade em que foi salvo; o ponto é onde o raio do mouse
-        // cruza essa profundidade (assim um poste de fundo pousa sob o cursor).
+        // O prefab mantém a altura em que foi salvo; o ponto é onde o raio do mouse cruza
+        // essa altura (assim uma lâmpada no alto pousa sob o cursor).
         const glm::vec3 fallback = point;
         editor.instantiatePrefab(path, [ray, fallback](const glm::vec3& saved) {
             if (std::abs(ray.direction.z) > 1e-4f) {
@@ -339,7 +330,7 @@ void ViewportPanel::dropAsset(Editor& editor, const std::string& path, const ImV
         return;
     }
     // Apoia a base do modelo no ponto solto.
-    point.y -= localBounds(editor, path).min.y;
+    point.z -= localBounds(editor, path).min.z;
     editor.createModelEntity(path, point);
 }
 
@@ -397,10 +388,11 @@ void ViewportPanel::focusOnSelection(Editor& editor) {
 }
 
 void ViewportPanel::drawGrid(Editor& editor, const ImVec2& origin, const ImVec2& size) {
-    const float planeZ = editor.scene().gameplayPlane().z;
+    (void)editor;
+    constexpr float planeZ = 0.0f; // a grade é o chão (XY, Z para cima)
     const glm::mat4 viewProjection = camera_.gizmoProjection(size.x / size.y) * camera_.view();
 
-    // Área do plano vista pela câmera: onde os raios dos cantos (e do centro) o cruzam.
+    // Área do chão vista pela câmera: onde os raios dos cantos (e do centro) o cruzam.
     glm::vec2 lo{std::numeric_limits<float>::max()};
     glm::vec2 hi{std::numeric_limits<float>::lowest()};
     int hits = 0;
@@ -419,7 +411,7 @@ void ViewportPanel::drawGrid(Editor& editor, const ImVec2& origin, const ImVec2&
         ++hits;
     }
     if (hits < 2) {
-        return; // olhando para longe do plano
+        return; // olhando para longe do chão
     }
     lo = glm::floor(glm::max(lo, glm::vec2(-500.0f))) - 1.0f;
     hi = glm::ceil(glm::min(hi, glm::vec2(500.0f))) + 1.0f;
@@ -494,7 +486,7 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
     const float s = ImGui::GetFontSize();
     const Entity selected = editor.selected();
 
-    // Alcances da seleção: círculos no plano XY da entidade (de frente para a vista lateral).
+    // Alcances da seleção: círculos no chão (XY) em volta da entidade.
     const auto drawRange = [&](const glm::vec3& center, float radius, ImU32 color, bool dashed) {
         constexpr int kSegments = 64;
         ImVec2 points[kSegments];
@@ -514,68 +506,151 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             dl->AddLine(points[i], points[(i + 1) % kSegments], color, 1.5f);
         }
     };
-    // Colisores 2D: contorno no plano XY, com a rotação em Z da entidade.
-    const auto drawCollider = [&](Entity entity, bool isSelected) {
-        const auto* box = entity.tryGet<BoxCollider2DComponent>();
-        const auto* circle = entity.tryGet<CircleCollider2DComponent>();
-        if (!box && !circle) {
-            return;
+    // Linhas 3D (arames de colisores, zonas e cones).
+    const auto line3 = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color, float width) {
+        const auto p0 = toScreen(a, false);
+        const auto p1 = toScreen(b, false);
+        if (p0 && p1) {
+            dl->AddLine(*p0, *p1, color, width);
         }
-        const glm::mat4 world = scene.worldMatrix(entity.handle());
-        const glm::vec3 position{world[3]};
-        const glm::vec2 axisX{world[0]};
-        const float angle = std::atan2(axisX.y, axisX.x);
-        const glm::vec2 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1]))};
-        const glm::vec2 right{std::cos(angle), std::sin(angle)};
-        const glm::vec2 up{-right.y, right.x};
-        ImVec4 tint{0.35f, 0.85f, 0.40f, 1.0f}; // estático
-        if (entity.has<CharacterControllerComponent>()) {
-            tint = {0.40f, 0.70f, 1.0f, 1.0f};
-        } else if (const auto* body = entity.tryGet<RigidBody2DComponent>()) {
-            tint = body->type == BodyType::Kinematic ? ImVec4{0.80f, 0.55f, 1.0f, 1.0f}
-                                                     : ImVec4{1.0f, 0.62f, 0.22f, 1.0f};
+    };
+    const auto circle3 = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, float radius,
+                             ImU32 color, float width, float from = 0.0f, float to = glm::two_pi<float>()) {
+        constexpr int kSegments = 32;
+        glm::vec3 previous = center + (u * std::cos(from) + v * std::sin(from)) * radius;
+        for (int i = 1; i <= kSegments; ++i) {
+            const float a = from + (to - from) * static_cast<float>(i) / kSegments;
+            const glm::vec3 next = center + (u * std::cos(a) + v * std::sin(a)) * radius;
+            line3(previous, next, color, width);
+            previous = next;
         }
-        const ImU32 color = ui::color(tint, isSelected ? 0.95f : 0.6f);
-        const float width = isSelected ? 2.0f : 1.25f;
-        const auto at = [&](glm::vec2 local) {
-            const glm::vec2 p = glm::vec2(position) + right * local.x + up * local.y;
-            return toScreen({p.x, p.y, position.z}, false);
-        };
-        if (box) {
-            const glm::vec2 half = box->size * scale * 0.5f;
-            const glm::vec2 offset = box->offset * scale;
-            const glm::vec2 local[] = {offset + glm::vec2(-half.x, -half.y), offset + glm::vec2(half.x, -half.y),
-                                       offset + glm::vec2(half.x, half.y), offset + glm::vec2(-half.x, half.y)};
-            ImVec2 points[4];
-            for (int i = 0; i < 4; ++i) {
-                const auto p = at(local[i]);
-                if (!p) {
-                    return;
+    };
+    // Caixa orientada: `axes` já com o tamanho (meias-arestas).
+    const auto box3 = [&](const glm::vec3& center, const glm::vec3 axes[3], ImU32 color, float width) {
+        for (int i = 0; i < 3; ++i) {
+            const glm::vec3& a = axes[i];
+            const glm::vec3& b = axes[(i + 1) % 3];
+            const glm::vec3& c = axes[(i + 2) % 3];
+            for (const float sb : {-1.0f, 1.0f}) {
+                for (const float sc : {-1.0f, 1.0f}) {
+                    line3(center - a + b * sb + c * sc, center + a + b * sb + c * sc, color, width);
                 }
-                points[i] = *p;
-            }
-            dl->AddPolyline(points, 4, color, ImDrawFlags_Closed, width);
-        }
-        if (circle) {
-            const float radius = circle->radius * std::max(scale.x, scale.y);
-            const glm::vec2 offset = circle->offset * scale;
-            constexpr int kSegments = 40;
-            ImVec2 points[kSegments];
-            for (int i = 0; i < kSegments; ++i) {
-                const float a = static_cast<float>(i) / kSegments * glm::two_pi<float>();
-                const auto p = at(offset + glm::vec2(std::cos(a), std::sin(a)) * radius);
-                if (!p) {
-                    return;
-                }
-                points[i] = *p;
-            }
-            dl->AddPolyline(points, kSegments, color, ImDrawFlags_Closed, width);
-            // Raio marcado: mostra a rotação da bola.
-            if (const auto c = at(offset), r = at(offset + glm::vec2(radius, 0.0f)); c && r) {
-                dl->AddLine(*c, *r, color, width);
             }
         }
     };
+    // Colisores 3D: arame com a pose e a escala da entidade.
+    const auto drawCollider = [&](Entity entity, bool isSelected) {
+        const auto* box = entity.tryGet<BoxColliderComponent>();
+        const auto* sphere = entity.tryGet<SphereColliderComponent>();
+        const auto* capsule = entity.tryGet<CapsuleColliderComponent>();
+        const bool character = entity.has<CharacterControllerComponent>();
+        if (!box && !sphere && !capsule && !character) {
+            return;
+        }
+        const glm::mat4 world = scene.worldMatrix(entity.handle());
+        const glm::vec3 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
+                              glm::length(glm::vec3(world[2]))};
+        glm::vec3 axis[3];
+        for (int i = 0; i < 3; ++i) {
+            axis[i] = scale[i] > 1e-6f ? glm::vec3(world[i]) / scale[i] : glm::vec3(0.0f);
+        }
+        const auto at = [&](const glm::vec3& local) {
+            return glm::vec3(world[3]) + axis[0] * local.x + axis[1] * local.y + axis[2] * local.z;
+        };
+        ImVec4 tint{0.35f, 0.85f, 0.40f, 1.0f}; // estático
+        if (character) {
+            tint = {0.40f, 0.70f, 1.0f, 1.0f};
+        } else if (const auto* body = entity.tryGet<RigidBodyComponent>()) {
+            tint = body->type == BodyType::Kinematic ? ImVec4{0.80f, 0.55f, 1.0f, 1.0f}
+                   : body->type == BodyType::Dynamic ? ImVec4{1.0f, 0.62f, 0.22f, 1.0f}
+                                                     : tint;
+        }
+        const ImU32 color = ui::color(tint, isSelected ? 0.95f : 0.55f);
+        const float width = isSelected ? 2.0f : 1.2f;
+        if (box) {
+            const glm::vec3 half = glm::abs(box->size * scale) * 0.5f;
+            const glm::vec3 axes[3] = {axis[0] * half.x, axis[1] * half.y, axis[2] * half.z};
+            box3(at(box->offset * scale), axes, color, width);
+        }
+        if (sphere) {
+            const float radius = std::abs(sphere->radius) * std::max({scale.x, scale.y, scale.z});
+            const glm::vec3 c = at(sphere->offset * scale);
+            circle3(c, axis[0], axis[1], radius, color, width);
+            circle3(c, axis[0], axis[2], radius, color, width);
+            circle3(c, axis[1], axis[2], radius, color, width);
+        }
+        if (capsule || character) {
+            // Personagem sem cápsula usa a padrão (0,3 x 1,7 m, origem nos pés).
+            CapsuleColliderComponent shape;
+            shape.offset = {0.0f, 0.0f, 0.85f};
+            if (capsule) {
+                shape = *capsule;
+            }
+            const float radius = std::abs(shape.radius) * std::max(scale.x, scale.y);
+            const float half = std::max(std::abs(shape.height) * scale.z * 0.5f - radius, 0.0f);
+            const glm::vec3 c = at(shape.offset * scale);
+            const glm::vec3 top = c + axis[2] * half;
+            const glm::vec3 bottom = c - axis[2] * half;
+            circle3(top, axis[0], axis[1], radius, color, width);
+            circle3(bottom, axis[0], axis[1], radius, color, width);
+            for (const glm::vec3& side : {axis[0], -axis[0], axis[1], -axis[1]}) {
+                line3(top + side * radius, bottom + side * radius, color, width);
+            }
+            const float pi = glm::pi<float>();
+            circle3(top, axis[0], axis[2], radius, color, width, 0.0f, pi);
+            circle3(top, axis[1], axis[2], radius, color, width, 0.0f, pi);
+            circle3(bottom, axis[0], axis[2], radius, color, width, pi, 2.0f * pi);
+            circle3(bottom, axis[1], axis[2], radius, color, width, pi, 2.0f * pi);
+        }
+    };
+    // Zonas de câmera: caixa (sem escala), e a posição da câmera fixa ou o trilho.
+    const auto drawCameraZone = [&](Entity entity, bool isSelected) {
+        const auto* zone = entity.tryGet<CameraZoneComponent>();
+        if (!zone) {
+            return;
+        }
+        glm::mat4 world = scene.worldMatrix(entity.handle());
+        for (int i = 0; i < 3; ++i) {
+            const float length = glm::length(glm::vec3(world[i]));
+            world[i] = length > 1e-6f ? world[i] / length : world[i];
+        }
+        const auto at = [&](const glm::vec3& local) { return glm::vec3(world * glm::vec4(local, 1.0f)); };
+        const ImU32 color = ui::color({0.95f, 0.80f, 0.30f, 1.0f}, isSelected ? 0.9f : 0.3f);
+        const glm::vec3 half = glm::abs(zone->size) * 0.5f;
+        const glm::vec3 axes[3] = {glm::vec3(world[0]) * half.x, glm::vec3(world[1]) * half.y,
+                                   glm::vec3(world[2]) * half.z};
+        box3(glm::vec3(world[3]), axes, color, isSelected ? 1.8f : 1.0f);
+        if (!isSelected) {
+            return;
+        }
+        const ImU32 rail = ui::color({0.55f, 0.75f, 1.0f, 0.95f});
+        if (zone->mode == CameraMode::Fixed) {
+            const glm::vec3 eye = at(zone->fixedPosition);
+            line3(eye, glm::vec3(world[3]), ui::color({0.55f, 0.75f, 1.0f, 0.5f}), 1.0f);
+            if (const auto p = toScreen(eye)) {
+                dl->AddCircleFilled(*p, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.85f}));
+                ui::drawIcon(dl, ui::Icon::Camera, *p, s * 0.8f, rail);
+            }
+        } else if (zone->mode == CameraMode::Rail) {
+            const glm::vec3 a = at(zone->railStart);
+            const glm::vec3 b = at(zone->railEnd);
+            line3(a, b, rail, 2.5f);
+            for (const glm::vec3& end : {a, b}) {
+                if (const auto p = toScreen(end)) {
+                    dl->AddCircleFilled(*p, s * 0.22f, rail);
+                }
+            }
+        }
+    };
+    for (entt::entity handle : scene.entities()) {
+        Entity entity = scene.wrap(handle);
+        if (entity != selected) {
+            drawCameraZone(entity, false);
+        }
+    }
+    if (selected) {
+        drawCameraZone(selected, true);
+    }
     if (editor.tools().showColliders) {
         for (entt::entity handle : scene.entities()) {
             Entity entity = scene.wrap(handle);
@@ -594,33 +669,25 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             drawRange(center, light->range, ui::color({light->color.r, light->color.g, light->color.b, 0.7f}), false);
         }
         if (const auto* spot = selected.tryGet<SpotLightComponent>()) {
-            // Cone visto de lado: as duas bordas e o arco do alcance.
+            // Cone 3D: aponta para -Z local; borda externa, interna e quatro linhas.
             const glm::mat4 world = scene.worldMatrix(selected.handle());
-            glm::vec3 axis = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
-            axis = glm::length(axis) > 1e-5f ? glm::normalize(axis) : glm::vec3(0.0f, -1.0f, 0.0f);
-            const float base = std::atan2(axis.y, axis.x);
+            glm::vec3 axis = glm::vec3(world * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+            axis = glm::length(axis) > 1e-5f ? glm::normalize(axis) : glm::vec3(0.0f, 0.0f, -1.0f);
+            const glm::vec3 u = glm::normalize(glm::cross(axis, std::abs(axis.z) > 0.9f ? glm::vec3(1, 0, 0)
+                                                                                     : glm::vec3(0, 0, 1)));
+            const glm::vec3 v = glm::cross(axis, u);
             const ImU32 lineColor = ui::color({spot->color.r, spot->color.g, spot->color.b, 0.75f});
-            const auto edge = [&](float angle, float radius) {
-                return toScreen(center + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * radius, false);
-            };
-            const auto from = toScreen(center, false);
+            const ImU32 innerColor = ui::color({spot->color.r, spot->color.g, spot->color.b, 0.4f});
             const float outer = glm::radians(spot->outerAngle);
             const float inner = glm::radians(spot->innerAngle);
-            for (const float side : {-1.0f, 1.0f}) {
-                if (const auto to = edge(base + side * outer, spot->range); from && to) {
-                    dl->AddLine(*from, *to, lineColor, 1.5f);
-                }
-                if (const auto to = edge(base + side * inner, spot->range * 0.6f); from && to) {
-                    dl->AddLine(*from, *to, ui::color({spot->color.r, spot->color.g, spot->color.b, 0.4f}), 1.0f);
-                }
-            }
-            constexpr int kArc = 24;
-            for (int k = 0; k < kArc; ++k) {
-                const float a0 = base - outer + 2.0f * outer * static_cast<float>(k) / kArc;
-                const float a1 = base - outer + 2.0f * outer * static_cast<float>(k + 1) / kArc;
-                if (const auto p0 = edge(a0, spot->range), p1 = edge(a1, spot->range); p0 && p1) {
-                    dl->AddLine(*p0, *p1, lineColor, 1.5f);
-                }
+            const glm::vec3 end = center + axis * (spot->range * std::cos(outer));
+            const float radius = spot->range * std::sin(outer);
+            circle3(end, u, v, radius, lineColor, 1.5f);
+            const float innerLength = spot->range * 0.6f;
+            circle3(center + axis * (innerLength * std::cos(inner)), u, v, innerLength * std::sin(inner), innerColor,
+                    1.0f);
+            for (const glm::vec3& side : {u, -u, v, -v}) {
+                line3(center, end + side * radius, lineColor, 1.5f);
             }
         }
         if (const auto* sound = selected.tryGet<AudioSourceComponent>(); sound && sound->spatial) {
@@ -634,10 +701,10 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         Entity entity = scene.wrap(handle);
         const auto* light = entity.tryGet<PointLightComponent>();
         const auto* spot = entity.tryGet<SpotLightComponent>();
-        const bool camera = entity.has<SideCameraComponent>();
+        const bool camera = entity.has<CameraComponent>();
         const bool sound = entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>();
         const bool empty = !light && !spot && !camera && !sound && !entity.has<MeshRendererComponent>() &&
-                           !entity.has<CharacterControllerComponent>();
+                           !entity.has<CharacterControllerComponent>() && !entity.has<CameraZoneComponent>();
         if (!light && !spot && !camera && !sound && !empty) {
             continue;
         }
@@ -660,8 +727,14 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         } else if (spot) {
             // Holofote: cúpula (meio disco) com um leque de luz para onde aponta.
             const glm::mat4 world = scene.worldMatrix(handle);
-            const glm::vec3 axis3 = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
-            const float angle = glm::length(axis3) > 1e-5f ? std::atan2(-axis3.y, axis3.x) : glm::half_pi<float>();
+            // Direção na tela: projeta um ponto um pouco à frente do cone.
+            const glm::vec3 axis3 = glm::vec3(world * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+            float angle = glm::half_pi<float>();
+            const glm::vec3 base = glm::vec3(world[3]);
+            if (const auto ahead = toScreen(base + glm::normalize(axis3) * 0.5f, false);
+                ahead && glm::length(axis3) > 1e-5f) {
+                angle = std::atan2(ahead->y - center->y, ahead->x - center->x);
+            }
             const ImU32 fill = ui::color({spot->color.r, spot->color.g, spot->color.b, 1.0f});
             const ImVec2 dir{std::cos(angle), std::sin(angle)}; // y da tela cresce para baixo
             const ImVec2 side{-dir.y, dir.x};
@@ -737,18 +810,13 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
             tools.snap = !tools.snap;
         }
         ImGui::SameLine();
-        if (ui::iconButton("##grade", ui::Icon::Grid, tools.showGrid, "Mostrar a grade do plano de jogo")) {
+        if (ui::iconButton("##grade", ui::Icon::Grid, tools.showGrid, "Mostrar a grade do chão")) {
             tools.showGrid = !tools.showGrid;
         }
         ImGui::SameLine();
         if (ui::iconButton("##colisores", ui::Icon::Collider, tools.showColliders,
-                           "Mostrar todos os colisores\nVerde: estático · Laranja: dinâmico · Azul: personagem")) {
+                           "Mostrar todos os colisores\nVerde: estático · Laranja: dinâmico · Roxo: cinemático · Azul: personagem")) {
             tools.showColliders = !tools.showColliders;
-        }
-        ImGui::SameLine();
-        if (ui::iconButton("##plano", ui::Icon::Plane, tools.lockToGameplayPlane,
-                           "Travar no plano de jogo\nObjetos da camada de jogo só se movem em X/Y")) {
-            tools.lockToGameplayPlane = !tools.lockToGameplayPlane;
         }
         ImGui::EndChild();
     }
@@ -784,7 +852,7 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
     // ---- Dicas (rodapé)
     const char* hint = editor.mode() == Mode::Edit
                            ? "Clique: selecionar   Botão direito: girar vista   Meio ou Shift+direito: mover vista   Roda: zoom"
-                           : (focused_ ? "A/D ou analógico: andar   Espaço ou A/Cruz: pular   F5: parar"
+                           : (focused_ ? "WASD ou analógico: andar (W entra na cena)   Espaço ou A/Cruz: pular   F5: parar"
                                        : "Clique na cena para controlar o personagem");
     const ImVec2 hintSize = ImGui::CalcTextSize(hint);
     const ImVec2 hintPos{origin.x + pad, origin.y + size.y - hintSize.y - pad};

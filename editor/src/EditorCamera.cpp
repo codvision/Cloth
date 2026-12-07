@@ -27,7 +27,8 @@ void EditorCamera::resetToSideView(const glm::vec3& target, bool animate) {
 glm::vec3 EditorCamera::offsetDirection() const {
     const float yaw = glm::radians(yawDegrees_);
     const float pitch = glm::radians(pitchDegrees_);
-    return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+    // Z para cima; yaw 0 = câmera em -Y (na frente da cena), olhando para +Y.
+    return {std::sin(yaw) * std::cos(pitch), -std::cos(yaw) * std::cos(pitch), std::sin(pitch)};
 }
 
 void EditorCamera::orbit(glm::vec2 delta) {
@@ -38,7 +39,7 @@ void EditorCamera::orbit(glm::vec2 delta) {
 void EditorCamera::pan(glm::vec2 delta, float viewportHeight) {
     animating_ = false;
     const glm::vec3 forward = -offsetDirection();
-    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
+    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 0, 1)));
     const glm::vec3 up = glm::cross(right, forward);
     // Converte pixels em metros na distância do alvo: o ponto sob o mouse acompanha o mouse.
     const float metersPerPixel = 2.0f * distance_ * std::tan(glm::radians(fovDegrees_) * 0.5f) /
@@ -75,7 +76,7 @@ glm::vec3 EditorCamera::position() const {
 }
 
 glm::mat4 EditorCamera::view() const {
-    return glm::lookAt(position(), target_, glm::vec3(0.0f, 1.0f, 0.0f));
+    return glm::lookAt(position(), target_, glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
 glm::mat4 EditorCamera::gizmoProjection(float aspect) const {

@@ -19,7 +19,7 @@ class Scene;
 // Carregar é atômico: se o arquivo tiver erro, a cena atual não é alterada.
 class SceneSerializer {
 public:
-    static constexpr int kFormatVersion = 1;
+    static constexpr int kFormatVersion = 2; // 2: Z para cima e física 3D (a 1 é convertida ao ler)
     static constexpr const char* kFileExtension = ".izscene";
     static constexpr const char* kPrefabExtension = ".izprefab";
     static constexpr const char* kFormatName = "izi-scene";

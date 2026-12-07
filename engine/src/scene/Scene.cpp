@@ -5,6 +5,8 @@
 #include "izi/script/ScriptRuntime.h"
 
 #include <glm/common.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -86,7 +88,7 @@ Entity Scene::duplicateEntity(Entity source) {
             registry_.emplace_or_replace<ParentComponent>(
                 copies[i], ParentComponent{it != remap.end() ? it->second : parent->parent});
         }
-        if (auto* camera = registry_.try_get<SideCameraComponent>(copies[i])) {
+        if (auto* camera = registry_.try_get<CameraComponent>(copies[i])) {
             if (const auto it = remap.find(camera->target); it != remap.end()) {
                 camera->target = it->second;
             }
@@ -223,7 +225,6 @@ void Scene::clear() {
     index_.clear();
     name_ = "Sem título";
     environment_ = {};
-    plane_ = {};
     physicsSettings_ = {};
     scripts_.reset();
     physics_.reset();
@@ -255,19 +256,19 @@ void Scene::prepareRuntimeState() {
     for (auto [e, transform, controller] :
          registry_.view<TransformComponent, CharacterControllerComponent>(entt::exclude<CharacterStateComponent>)
              .each()) {
-        transform.position = plane_.project(transform.position);
         CharacterStateComponent state;
         state.spawn = transform.position;
+        state.yaw = transform.rotation.z;
         registry_.emplace<CharacterStateComponent>(e, state);
-        registry_.emplace_or_replace<InterpolationComponent>(
-            e, InterpolationComponent{transform.position, transform.position});
+        InterpolationComponent interpolation;
+        interpolation.previous = interpolation.render = transform.position;
+        interpolation.rotation = true;
+        interpolation.previousRotation = interpolation.renderRotation = glm::quat(glm::radians(transform.rotation));
+        registry_.emplace_or_replace<InterpolationComponent>(e, interpolation);
     }
 
-    for (auto [e, transform, animator] :
-         registry_.view<TransformComponent, AnimatorComponent>(entt::exclude<AnimatorStateComponent>).each()) {
-        AnimatorStateComponent state;
-        state.yaw = transform.rotation.y;
-        registry_.emplace<AnimatorStateComponent>(e, state);
+    for (auto e : registry_.view<AnimatorComponent>(entt::exclude<AnimatorStateComponent>)) {
+        registry_.emplace<AnimatorStateComponent>(e);
     }
 
     for (auto e : registry_.view<AudioSourceComponent>(entt::exclude<AudioSourceStateComponent>)) {
@@ -277,11 +278,12 @@ void Scene::prepareRuntimeState() {
         registry_.emplace<CharacterAudioStateComponent>(e);
     }
 
-    for (auto [e, camera] : registry_.view<SideCameraComponent>(entt::exclude<SideCameraStateComponent>).each()) {
-        SideCamera sideCamera(camera.settings, plane_.z);
-        const entt::entity target = handleOf(camera.target);
-        sideCamera.snapTo(target != entt::null ? worldPosition(target) : glm::vec3(0.0f));
-        registry_.emplace<SideCameraStateComponent>(e, sideCamera);
+    for (auto [e, camera] : registry_.view<CameraComponent>(entt::exclude<CameraStateComponent>).each()) {
+        CameraStateComponent state;
+        const CameraTarget target = systems::cameraTarget(*this, handleOf(camera.target));
+        state.zone = handleOf(camera.target) != entt::null ? systems::findCameraZone(*this, target.position) : entt::null;
+        state.rig.reset(systems::cameraShot(*this, camera, state.zone), camera.follow, target);
+        registry_.emplace<CameraStateComponent>(e, state);
     }
 }
 
@@ -307,7 +309,7 @@ void Scene::endPlay() {
     soundRequests_.clear();
     playing_ = false;
     physics_.reset();
-    registry_.clear<CharacterStateComponent, InterpolationComponent, SideCameraStateComponent,
+    registry_.clear<CharacterStateComponent, InterpolationComponent, CameraStateComponent,
                     AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent>();
 }
 
@@ -328,7 +330,9 @@ void Scene::fixedUpdate(float dt) {
     for (auto [e, transform, interpolation] :
          registry_.view<TransformComponent, InterpolationComponent>().each()) {
         interpolation.previous = transform.position;
-        interpolation.previousAngle = transform.rotation.z;
+        if (interpolation.rotation) {
+            interpolation.previousRotation = glm::quat(glm::radians(transform.rotation));
+        }
     }
     if (scripts_) {
         scripts_->update(*this, dt); // antes da física: o que o script mexe já vale neste passo
@@ -346,31 +350,70 @@ void Scene::lateUpdate(float dt, float alpha) {
     for (auto [e, transform, interpolation] :
          registry_.view<TransformComponent, InterpolationComponent>().each()) {
         interpolation.render = glm::mix(interpolation.previous, transform.position, alpha);
-        interpolation.renderAngle = glm::mix(interpolation.previousAngle, transform.rotation.z, alpha);
-    }
-    systems::updateSideCameras(*this, dt);
-}
-
-std::optional<CameraData> Scene::activeCamera() const {
-    entt::entity chosen = entt::null;
-    for (entt::entity handle : order_) { // segue a ordem da cena: resultado determinístico
-        const auto* camera = registry_.try_get<SideCameraComponent>(handle);
-        if (camera && camera->primary) {
-            chosen = handle;
-            break;
+        if (interpolation.rotation) {
+            interpolation.renderRotation =
+                glm::slerp(interpolation.previousRotation, glm::quat(glm::radians(transform.rotation)), alpha);
         }
     }
+    systems::updateCameras(*this, dt);
+}
+
+namespace {
+entt::entity primaryCamera(const entt::registry& registry, const std::vector<entt::entity>& order) {
+    for (entt::entity handle : order) { // segue a ordem da cena: resultado determinístico
+        const auto* camera = registry.try_get<CameraComponent>(handle);
+        if (camera && camera->primary) {
+            return handle;
+        }
+    }
+    return entt::null;
+}
+} // namespace
+
+std::optional<CameraData> Scene::activeCamera() const {
+    const entt::entity chosen = primaryCamera(registry_, order_);
     if (chosen == entt::null) {
         return std::nullopt;
     }
-    if (const auto* state = registry_.try_get<SideCameraStateComponent>(chosen)) {
-        return state->camera.data();
+    if (const auto* state = registry_.try_get<CameraStateComponent>(chosen)) {
+        return state->rig.data();
     }
-    const auto& camera = registry_.get<SideCameraComponent>(chosen);
-    SideCamera preview(camera.settings, plane_.z);
+    // Prévia (editor): a tomada em que o jogo começaria.
+    const auto& camera = registry_.get<CameraComponent>(chosen);
     const entt::entity target = handleOf(camera.target);
-    preview.snapTo(target != entt::null ? worldPosition(target) : glm::vec3(0.0f));
+    const CameraTarget focus = systems::cameraTarget(*this, target);
+    const entt::entity zone = target != entt::null ? systems::findCameraZone(*this, focus.position) : entt::null;
+    CameraFollow follow = camera.follow;
+    follow.handheld = 0.0f;
+    CameraRig preview;
+    preview.reset(systems::cameraShot(*this, camera, zone), follow, focus);
     return preview.data();
+}
+
+std::optional<float> Scene::cameraYaw() const {
+    const entt::entity chosen = primaryCamera(registry_, order_);
+    if (chosen == entt::null) {
+        return std::nullopt;
+    }
+    if (const auto* state = registry_.try_get<CameraStateComponent>(chosen)) {
+        return state->rig.controlYaw();
+    }
+    return registry_.get<CameraComponent>(chosen).framing.yaw;
+}
+
+std::optional<glm::vec3> Scene::cameraFocus() const {
+    const entt::entity chosen = primaryCamera(registry_, order_);
+    if (chosen == entt::null) {
+        return std::nullopt;
+    }
+    if (const auto* state = registry_.try_get<CameraStateComponent>(chosen)) {
+        return state->rig.focus();
+    }
+    const entt::entity target = handleOf(registry_.get<CameraComponent>(chosen).target);
+    if (target == entt::null) {
+        return std::nullopt;
+    }
+    return worldPosition(target);
 }
 
 glm::mat4 Scene::localMatrix(entt::entity handle, bool interpolated) const {
@@ -378,7 +421,8 @@ glm::mat4 Scene::localMatrix(entt::entity handle, bool interpolated) const {
     if (const auto* interpolation = registry_.try_get<InterpolationComponent>(handle); interpolation && interpolated) {
         transform.position = interpolation->render;
         if (interpolation->rotation) {
-            transform.rotation.z = interpolation->renderAngle;
+            return glm::translate(glm::mat4(1.0f), transform.position) * glm::mat4_cast(interpolation->renderRotation) *
+                   glm::scale(glm::mat4(1.0f), transform.scale);
         }
     }
     return transform.matrix();
@@ -404,7 +448,6 @@ void Scene::swap(Scene& other) noexcept {
     swap(index_, other.index_);
     swap(name_, other.name_);
     swap(environment_, other.environment_);
-    swap(plane_, other.plane_);
     swap(physicsSettings_, other.physicsSettings_);
     swap(physics_, other.physics_);
     swap(scripts_, other.scripts_);

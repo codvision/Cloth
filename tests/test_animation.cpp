@@ -5,6 +5,8 @@
 #include "izi/scene/Systems.h"
 
 #include <doctest/doctest.h>
+
+#include <izi/world/Axes.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <filesystem>
@@ -53,8 +55,9 @@ TEST_CASE("boneco: esqueleto, skin e clipes importados") {
         CHECK(part.joints.size() == part.mesh.vertices.size());
     }
     const Aabb box = model->bounds();
-    CHECK(box.min.y < 0.05f);
-    CHECK(box.max.y > 1.7f);
+    // O boneco do glTF (Y para cima) fica em pé no Z da engine.
+    CHECK(box.min.z < 0.05f);
+    CHECK(box.max.z > 1.7f);
 
     REQUIRE(model->animations.size() == 4);
     CHECK(findClip(model->animations, "run") >= 0);
@@ -63,14 +66,14 @@ TEST_CASE("boneco: esqueleto, skin e clipes importados") {
           doctest::Approx(0.7f));
 }
 
-TEST_CASE("pose de descanso gera matrizes de skin identidade") {
+TEST_CASE("pose de descanso gera só a rotação Y para cima -> Z para cima") {
     const auto model = loadModel(kBoneco);
     REQUIRE(model);
     std::vector<glm::mat4> skin;
     computeSkinMatrices(model->skeleton, model->skeleton.restPose(), skin);
     REQUIRE(skin.size() == 11);
     for (const glm::mat4& m : skin) {
-        CHECK(nearMatrix(m, glm::mat4(1.0f)));
+        CHECK(nearMatrix(m, axes::yUpToZUp()));
     }
 }
 
@@ -116,12 +119,12 @@ TEST_CASE("findClip entende nomes com prefixo do Blender") {
     CHECK(findClip(clips, "") == -1);
 }
 
-TEST_CASE("animador segue o personagem pai: clipe, transição e direção") {
+TEST_CASE("animador segue o personagem pai: clipe e transição") {
     using namespace izi;
     Scene scene;
     Entity player = scene.createEntity("Jogador");
     player.add<CharacterControllerComponent>();
-    player.add<BoxCollider2DComponent>();
+    player.add<CapsuleColliderComponent>();
     Entity body = scene.createEntity("Boneco");
     body.add<AnimatorComponent>();
     REQUIRE(scene.setParent(body, player));
@@ -135,8 +138,7 @@ TEST_CASE("animador segue o personagem pai: clipe, transição e direção") {
     CHECK(state.clip == "idle");
     CHECK(state.blend == doctest::Approx(1.0f)); // primeiro clipe entra sem transição
 
-    character.velocity = {-5.0f, 0.0f, 0.0f};
-    character.moveInput = -1.0f;
+    character.velocity = {-3.0f, 4.0f, 0.0f}; // correndo na diagonal: vale a velocidade no chão
     systems::updateAnimators(scene, 1.0f / 60.0f);
     CHECK(state.clip == "run");
     CHECK(state.previousClip == "idle");
@@ -145,14 +147,13 @@ TEST_CASE("animador segue o personagem pai: clipe, transição e direção") {
         systems::updateAnimators(scene, 1.0f / 60.0f);
     }
     CHECK(state.blend == doctest::Approx(1.0f));
-    CHECK(body.get<TransformComponent>().rotation.y == doctest::Approx(-90.0f));
 
     character.grounded = false;
-    character.velocity = {0.0f, 4.0f, 0.0f};
+    character.velocity = {0.0f, 0.0f, 4.0f};
     systems::updateAnimators(scene, 1.0f / 60.0f);
     CHECK(state.clip == "jump");
     CHECK_FALSE(state.loop);
-    character.velocity = {0.0f, -4.0f, 0.0f};
+    character.velocity = {0.0f, 0.0f, -4.0f};
     systems::updateAnimators(scene, 1.0f / 60.0f);
     CHECK(state.clip == "fall");
 

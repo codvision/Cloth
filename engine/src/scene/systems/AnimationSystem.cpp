@@ -1,6 +1,9 @@
 #include "izi/scene/Scene.h"
 #include "izi/scene/Systems.h"
 
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -34,30 +37,24 @@ Choice chooseClip(const AnimatorComponent& animator, const CharacterStateCompone
     if (!animator.followCharacter || !character) {
         return {&animator.clip, 1.0f, animator.loop};
     }
-    const float speedX = std::abs(character->velocity.x);
+    const float speed = glm::length(glm::vec2(character->velocity));
     if (!character->grounded) {
-        return character->velocity.y > 0.0f ? Choice{&animator.jumpClip, 1.0f, false}
+        return character->velocity.z > 0.0f ? Choice{&animator.jumpClip, 1.0f, false}
                                              : Choice{&animator.fallClip, 1.0f, true};
     }
-    if (speedX > 0.3f) {
-        const float runSpeed = controller ? std::max(controller->runSpeed, 0.1f) : 6.0f;
-        return {&animator.runClip, std::clamp(speedX / runSpeed, 0.5f, 1.5f), true};
+    if (speed > 0.3f) {
+        const float runSpeed = controller ? std::max(controller->runSpeed, 0.1f) : 5.0f;
+        return {&animator.runClip, std::clamp(speed / runSpeed, 0.5f, 1.5f), true};
     }
     return {&animator.idleClip, 1.0f, true};
-}
-
-float approachAngle(float current, float target, float maxStep) {
-    float delta = std::fmod(target - current + 540.0f, 360.0f) - 180.0f;
-    delta = std::clamp(delta, -maxStep, maxStep);
-    return current + delta;
 }
 
 } // namespace
 
 void updateAnimators(Scene& scene, float dt) {
     entt::registry& registry = scene.registry();
-    for (auto [e, animator, state, transform] :
-         registry.view<AnimatorComponent, AnimatorStateComponent, TransformComponent>().each()) {
+    for (auto [e, animator, state] :
+         registry.view<AnimatorComponent, AnimatorStateComponent>().each()) {
         const CharacterControllerComponent* controller = nullptr;
         const CharacterStateComponent* character = findCharacter(scene, e, &controller);
         const Choice choice = chooseClip(animator, character, controller);
@@ -78,17 +75,6 @@ void updateAnimators(Scene& scene, float dt) {
         state.previousTime += step;
         if (state.blend < 1.0f) {
             state.blend = std::min(1.0f, state.blend + dt / std::max(animator.crossfade, 1e-3f));
-        }
-
-        // Vira o modelo para o lado do movimento (+90° = olhando para +X).
-        if (animator.faceMovement && character) {
-            const float vx = character->velocity.x;
-            if (std::abs(character->moveInput) > 0.1f || std::abs(vx) > 0.5f) {
-                const float direction = std::abs(character->moveInput) > 0.1f ? character->moveInput : vx;
-                const float target = direction > 0.0f ? 90.0f : -90.0f;
-                state.yaw = approachAngle(state.yaw, target, 900.0f * dt);
-            }
-            transform.rotation.y = state.yaw;
         }
     }
 }

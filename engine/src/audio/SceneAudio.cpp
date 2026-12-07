@@ -11,7 +11,7 @@ namespace izi {
 
 namespace {
 
-// Largura (m) do plano de jogo que vai de um lado ao outro do estéreo: perto da metade
+// Largura lateral (m) do cenário que vai de um lado ao outro do estéreo: perto da metade
 // da largura visível numa câmera lateral típica.
 constexpr float kPanWidth = 9.0f;
 constexpr float kMaxPan = 0.8f; // nunca só num ouvido: soa artificial
@@ -49,25 +49,29 @@ float SceneAudio::attenuation(float distance, float minDistance, float maxDistan
     return (1.0f - x) * (1.0f - x); // cai rápido no começo e some sem degrau no fim
 }
 
-glm::vec3 SceneAudio::listenerPosition(const CameraData& camera, float gameplayZ) {
+SceneAudio::Listener SceneAudio::listenerFor(const CameraData& camera, float distance) {
     const glm::mat4 world = glm::inverse(camera.view);
     const glm::vec3 forward = -glm::vec3(world[2]);
-    if (std::abs(forward.z) > 0.05f) {
-        const float t = (gameplayZ - camera.position.z) / forward.z;
-        if (t > 0.0f) {
-            return camera.position + forward * t;
-        }
+    Listener listener;
+    listener.position = camera.position + forward * distance;
+    glm::vec3 right = glm::vec3(world[0]);
+    right.z = 0.0f;
+    if (glm::length(right) > 1e-4f) {
+        listener.right = glm::normalize(right);
     }
-    return {camera.position.x, camera.position.y, gameplayZ};
+    return listener;
 }
 
-SceneAudio::Spatial SceneAudio::spatialize(const glm::vec3& source, const glm::vec3& listener,
-                                           float minDistance, float maxDistance) {
-    glm::vec3 delta = source - listener;
-    delta.z *= 0.5f; // profundidade pesa menos: o fundo não pode sumir só por estar atrás
+SceneAudio::Spatial SceneAudio::spatialize(const glm::vec3& source, const Listener& listener, float minDistance,
+                                           float maxDistance) {
+    const glm::vec3 delta = source - listener.position;
+    const glm::vec3 ahead = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), listener.right); // para dentro da cena
+    const float lateral = glm::dot(delta, listener.right);
+    const float depth = glm::dot(delta, ahead) * 0.5f; // profundidade pesa menos: o fundo não some só por estar atrás
+    const float height = delta.z;
     Spatial result;
-    result.gain = attenuation(glm::length(delta), minDistance, maxDistance);
-    result.pan = std::clamp(delta.x / kPanWidth, -1.0f, 1.0f) * kMaxPan;
+    result.gain = attenuation(std::sqrt(lateral * lateral + depth * depth + height * height), minDistance, maxDistance);
+    result.pan = std::clamp(lateral / kPanWidth, -1.0f, 1.0f) * kMaxPan;
     return result;
 }
 
@@ -114,9 +118,11 @@ void SceneAudio::update(Scene& scene, float dt) {
         return;
     }
     active_ = true;
-    const float planeZ = scene.gameplayPlane().z;
     if (const auto camera = scene.activeCamera()) {
-        listener_ = listenerPosition(*camera, planeZ);
+        listener_ = listenerFor(*camera, 8.0f);
+        if (const auto focus = scene.cameraFocus()) {
+            listener_.position = *focus; // quem a câmera acompanha é quem "ouve"
+        }
     }
 
     entt::registry& registry = scene.registry();
@@ -200,7 +206,7 @@ void SceneAudio::update(Scene& scene, float dt) {
             state.initialized = true;
             state.jumps = character->jumps;
             state.landings = character->landings;
-            state.lastX = position.x;
+            state.lastPosition = glm::vec2(position);
             continue;
         }
         if (character->jumps != state.jumps) {
@@ -213,9 +219,9 @@ void SceneAudio::update(Scene& scene, float dt) {
             playOneShot(sounds.landClip, position, sounds.volume * strength, sounds.pitchVariation);
             state.stepTravel = sounds.stepDistance * 0.5f; // o próximo passo vem logo depois
         }
-        const float moved = std::abs(position.x - state.lastX);
-        state.lastX = position.x;
-        if (character->grounded && std::abs(character->velocity.x) > 0.5f && moved < 2.0f) {
+        const float moved = glm::distance(glm::vec2(position), state.lastPosition);
+        state.lastPosition = glm::vec2(position);
+        if (character->grounded && glm::length(glm::vec2(character->velocity)) > 0.5f && moved < 2.0f) {
             state.stepTravel += moved;
             if (state.stepTravel >= sounds.stepDistance) {
                 state.stepTravel = std::fmod(state.stepTravel, std::max(sounds.stepDistance, 0.1f));

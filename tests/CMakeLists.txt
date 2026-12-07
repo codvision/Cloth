@@ -15,6 +15,7 @@ add_executable(izi_tests
     test_physics.cpp
     test_script.cpp
     test_package.cpp
+    test_demo.cpp
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)

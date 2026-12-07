@@ -7,7 +7,6 @@
 #include "izi/scene/Environment.h"
 #include "izi/scene/PlayerInput.h"
 #include "izi/script/ScriptRuntime.h"
-#include "izi/world/GameplayPlane.h"
 
 #include <entt/entity/registry.hpp>
 #include <glm/mat4x4.hpp>
@@ -73,8 +72,6 @@ public:
     const std::string& name() const { return name_; }
     Environment& environment() { return environment_; }
     const Environment& environment() const { return environment_; }
-    GameplayPlane& gameplayPlane() { return plane_; }
-    const GameplayPlane& gameplayPlane() const { return plane_; }
     PhysicsSettings& physicsSettings() { return physicsSettings_; }
     const PhysicsSettings& physicsSettings() const { return physicsSettings_; }
 
@@ -97,6 +94,11 @@ public:
     // Câmera principal da cena. Fora do modo de jogo, mostra uma prévia
     // do enquadramento inicial.
     std::optional<CameraData> activeCamera() const;
+    // Ângulo horizontal da tomada atual da câmera principal (graus em Z, 0 = +Y): a
+    // entrada do jogador é relativa a ele (CameraRig::controlYaw). nullopt sem câmera.
+    std::optional<float> cameraYaw() const;
+    // Ponto que a câmera principal acompanha (o ouvinte do áudio). nullopt sem câmera.
+    std::optional<glm::vec3> cameraFocus() const;
 
     // Matriz/posição para desenhar (já interpoladas durante o jogo e com os pais aplicados).
     // Com interpolated = false: o estado da simulação no último passo fixo (física).
@@ -119,7 +121,6 @@ private:
     std::unordered_map<UUID, entt::entity> index_;
     std::string name_ = "Sem título";
     Environment environment_;
-    GameplayPlane plane_;
     PhysicsSettings physicsSettings_;
     std::unique_ptr<PhysicsWorld> physics_;
     std::unique_ptr<ScriptRuntime> scripts_;

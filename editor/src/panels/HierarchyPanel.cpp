@@ -40,8 +40,13 @@ void createMenuItems(Editor& editor) {
 // Ícone pequeno que diz o "tipo" da entidade.
 void entityGlyph(Entity entity, ImVec2 center, float size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (entity.has<SideCameraComponent>()) {
+    if (entity.has<CameraComponent>()) {
         ui::drawIcon(dl, ui::Icon::Camera, center, size, ui::color({0.55f, 0.75f, 1.0f, 1.0f}));
+    } else if (entity.has<CameraZoneComponent>()) {
+        const float r = size * 0.34f;
+        dl->AddRect({center.x - r, center.y - r * 0.75f}, {center.x + r, center.y + r * 0.75f},
+                    ui::color({0.95f, 0.80f, 0.30f, 1.0f}), 2.0f, 0, 1.5f);
+        ui::drawIcon(dl, ui::Icon::Camera, center, size * 0.5f, ui::color({0.95f, 0.80f, 0.30f, 1.0f}));
     } else if (entity.has<CharacterControllerComponent>()) {
         dl->AddCircleFilled({center.x, center.y - size * 0.2f}, size * 0.22f, ui::color(theme::kAccent));
         dl->AddRectFilled({center.x - size * 0.25f, center.y + size * 0.05f},

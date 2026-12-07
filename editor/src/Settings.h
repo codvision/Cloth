@@ -16,12 +16,11 @@ struct EditorSettings {
     std::vector<std::filesystem::path> recentProjects;
 
     bool reopenLastScene = true; // ao abrir o editor sem argumentos
-    bool showGrid = true;        // grade do plano de jogo no viewport
+    bool showGrid = true;        // grade do chão (z = 0) no viewport
     bool showColliders = false;  // contorno de todos os colisores 2D
 
     // Ferramentas
     bool snap = false;
-    bool lockToGameplayPlane = true;
     float snapMove = 0.5f;    // metros
     float snapRotate = 15.0f; // graus
     float snapScale = 0.25f;

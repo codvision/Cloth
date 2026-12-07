@@ -5,7 +5,7 @@
 //   - com um jogo.json ao lado do executável (jogo exportado pelo editor), abre o jogo;
 //   - senão, roda a cena de demonstração.
 //
-//   A/D ou setas: andar   Espaço/W/↑: pular   E: ação   F11 ou Alt+Enter: tela cheia
+//   WASD ou setas: andar (W/↑ entra na cena)   Espaço: pular   E: ação   F11/Alt+Enter: tela cheia
 //   R: reiniciar (só no modo de desenvolvimento)   Esc: sai da tela cheia / sai do jogo
 
 #include <izi/Izi.h>

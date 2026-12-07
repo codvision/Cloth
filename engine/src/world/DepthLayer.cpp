@@ -15,7 +15,7 @@ const char* depthLayerKey(DepthLayer layer) {
 const char* depthLayerLabel(DepthLayer layer) {
     switch (layer) {
     case DepthLayer::Foreground: return "Primeiro plano";
-    case DepthLayer::Gameplay:   return "Plano de jogo";
+    case DepthLayer::Gameplay:   return "Área de jogo";
     case DepthLayer::Background: return "Fundo";
     case DepthLayer::Far:        return "Horizonte";
     }

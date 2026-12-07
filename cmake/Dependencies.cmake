@@ -50,17 +50,30 @@ FetchContent_Declare(stb
     GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
     SOURCE_SUBDIR _sem_cmake)
 
-# --- Box2D v3: física 2D no plano de jogo (corpos, colisores, mover do personagem)
-set(BOX2D_SAMPLES OFF CACHE BOOL "" FORCE)
-set(BOX2D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
-set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
-set(BOX2D_VALIDATE OFF CACHE BOOL "" FORCE)
-set(BOX2D_PROFILE OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(box2d
-    GIT_REPOSITORY https://github.com/erincatto/box2d.git
-    GIT_TAG v3.2.0
+# --- Jolt Physics: física 3D (corpos rígidos, colisores, personagem com rampas e degraus)
+# Só SSE4.2 (sem AVX): o jogo abre em CPUs AMD e Intel mais antigas também.
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY ON CACHE BOOL "" FORCE) # igual ao /MT da engine
+set(USE_SSE4_1 ON CACHE BOOL "" FORCE)
+set(USE_SSE4_2 ON CACHE BOOL "" FORCE)
+foreach(_izi_jolt_isa USE_AVX USE_AVX2 USE_AVX512 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD)
+    set(${_izi_jolt_isa} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(JoltPhysics
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG v5.4.0
     GIT_SHALLOW TRUE
+    SOURCE_SUBDIR Build
     SYSTEM)
 
 # Lua 5.4: linguagem dos scripts de jogo. O repositório oficial não tem CMake; montamos a
@@ -72,7 +85,7 @@ FetchContent_Declare(lua
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR _sem_cmake)
 
-FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb box2d lua)
+FetchContent_MakeAvailable(SDL3 glm EnTT nlohmann_json cgltf stb JoltPhysics lua)
 
 set(_izi_lua_sources lapi lauxlib lbaselib lcode lcorolib lctype ldblib ldebug ldo ldump
     lfunc lgc linit liolib llex lmathlib lmem loadlib lobject lopcodes loslib lparser

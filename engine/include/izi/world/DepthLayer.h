@@ -5,18 +5,16 @@
 #include <optional>
 #include <string_view>
 
-// Convenção de coordenadas da IziEngine (destra, Y para cima, 1 unidade = 1 metro):
-//   +X = direita na tela, +Y = cima, +Z = em direção à câmera.
-//   O plano de jogo fica em z = 0; a câmera lateral fica em +Z olhando para -Z.
+// Convenção de eixos: veja izi/world/Axes.h (Z para cima, Y profundidade).
 
 namespace izi {
 
-// Papel de um objeto na composição em profundidade.
-// Só a camada Gameplay participa da colisão do personagem; as demais são cenário 3D.
+// Papel de um objeto na composição da cena (organização, filtros e foco no editor).
+// Não muda a física: qualquer colisor colide, em qualquer camada.
 enum class DepthLayer : std::uint8_t {
-    Foreground, // entre a câmera e o plano de jogo (silhuetas, colunas, folhagem)
+    Foreground, // entre a câmera e a ação (silhuetas, colunas, folhagem)
     Gameplay,   // onde o jogador e os objetos interativos vivem
-    Background, // cenário próximo atrás do plano
+    Background, // cenário próximo atrás da ação
     Far,        // horizonte, montanhas
 };
 

@@ -86,9 +86,11 @@ TEST_CASE("glTF com nós aninhados aplica as transformações") {
     const Aabb box = model->bounds();
     CHECK(box.min.x == doctest::Approx(20.0f));
     CHECK(box.max.x == doctest::Approx(22.0f));
-    CHECK(box.max.y == doctest::Approx(2.0f));
-    // Sem NORMAL no arquivo: normais calculadas (+Z para este triângulo anti-horário).
-    CHECK(model->parts[0].mesh.vertices[0].normal.z == doctest::Approx(1.0f));
+    // Y do glTF vira Z (altura) na engine; +Z do glTF (para a câmera) vira -Y.
+    CHECK(box.max.z == doctest::Approx(2.0f));
+    CHECK(box.max.y == doctest::Approx(0.0f));
+    // Sem NORMAL no arquivo: normais calculadas (+Z do glTF -> -Y).
+    CHECK(model->parts[0].mesh.vertices[0].normal.y == doctest::Approx(-1.0f));
 }
 
 TEST_CASE("projeto: raiz e caminhos relativos") {

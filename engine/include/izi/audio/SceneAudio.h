@@ -37,14 +37,19 @@ public:
 
     // Volume de 0 a 1 pela distância: cheio até `minDistance`, zero em `maxDistance`.
     static float attenuation(float distance, float minDistance, float maxDistance);
-    // Ponto que "ouve": onde o olhar da câmera encontra o plano de jogo.
-    static glm::vec3 listenerPosition(const CameraData& camera, float gameplayZ);
+    // Ouvinte: um ponto `distance` à frente da câmera (sem foco conhecido), com a direita
+    // da tela como lado direito.
+    struct Listener {
+        glm::vec3 position{0.0f};
+        glm::vec3 right{1.0f, 0.0f, 0.0f}; // horizontal
+    };
+    static Listener listenerFor(const CameraData& camera, float distance);
 
     struct Spatial {
         float gain = 1.0f;
         float pan = 0.0f;
     };
-    static Spatial spatialize(const glm::vec3& source, const glm::vec3& listener, float minDistance,
+    static Spatial spatialize(const glm::vec3& source, const Listener& listener, float minDistance,
                               float maxDistance);
 
 private:
@@ -55,7 +60,7 @@ private:
     ClipLoader loader_;
     std::vector<VoiceId> voices_; // tudo o que esta cena começou a tocar
     std::vector<std::pair<entt::entity, VoiceId>> sourceVoices_; // sons de entidades
-    glm::vec3 listener_{0.0f};
+    Listener listener_;
     std::uint32_t seed_ = 0x9E3779B9u;
     bool active_ = false;
 };

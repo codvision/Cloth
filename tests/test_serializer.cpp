@@ -12,7 +12,7 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     Scene original;
     buildDemoScene(original);
     original.environment().fogDensity = 0.07f;
-    original.gameplayPlane().z = 1.5f;
+    original.physicsSettings().gravity = {0.0f, 1.0f, -12.0f};
 
     const std::string text = SceneSerializer::toString(original);
     Scene loaded;
@@ -22,7 +22,8 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     CHECK(loaded.entityCount() == original.entityCount());
     CHECK(loaded.name() == original.name());
     CHECK(loaded.environment().fogDensity == doctest::Approx(0.07f));
-    CHECK(loaded.gameplayPlane().z == doctest::Approx(1.5f));
+    CHECK(loaded.physicsSettings().gravity.z == doctest::Approx(-12.0f));
+    CHECK(loaded.physicsSettings().gravity.y == doctest::Approx(1.0f));
 
     // Serializar de novo deve dar exatamente o mesmo texto (arquivos estáveis no git).
     CHECK(SceneSerializer::toString(loaded) == text);
@@ -30,7 +31,9 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     Entity player = loaded.findByName("Jogador");
     REQUIRE(player);
     CHECK(player.has<CharacterControllerComponent>());
-    CHECK(loaded.findByName("Câmera").get<SideCameraComponent>().target == player.id());
+    CHECK(player.has<CapsuleColliderComponent>());
+    CHECK(loaded.findByName("Câmera").get<CameraComponent>().target == player.id());
+    CHECK(loaded.registry().view<CameraZoneComponent>().size() == 3);
 }
 
 TEST_CASE("Arquivo inválido não altera a cena atual") {

@@ -12,10 +12,10 @@ MeshData cube();
 // Esfera de diâmetro 1 centrada na origem.
 MeshData sphere(int segments = 32, int rings = 16);
 
-// Plano 1x1 no XZ, virado para +Y.
+// Plano 1x1 no XY (chão), virado para +Z.
 MeshData plane();
 
-// Cilindro de diâmetro 1 e altura 1 (eixo Y), centrado na origem.
+// Cilindro de diâmetro 1 e altura 1 (em pé no eixo Z), centrado na origem.
 MeshData cylinder(int segments = 32);
 
 // Nomes das primitivas embutidas ("cube", "sphere", "plane", "cylinder").

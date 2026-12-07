@@ -45,12 +45,13 @@ enum class EntityPreset {
     PhysicsBall,
     Ramp,
     Spotlight,
+    CameraZone,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
-    EntityPreset::Camera,    EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
+    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
@@ -58,9 +59,8 @@ const char* presetLabel(EntityPreset preset);
 struct ToolSettings {
     GizmoTool gizmo = GizmoTool::Translate;
     bool snap = false;
-    bool lockToGameplayPlane = true; // objetos do plano de jogo só se movem em X/Y
     bool gameCameraInPlay = true;    // no modo de jogo, mostra a câmera do jogo
-    bool showGrid = true;            // grade do plano de jogo
+    bool showGrid = true;            // grade do chão (z = 0)
     bool showColliders = false;      // contorno de todos os colisores (a seleção sempre mostra)
     float snapMove = 0.5f;
     float snapRotate = 15.0f;
@@ -294,7 +294,7 @@ private:
     std::string playSnapshot_;
     bool stepRequested_ = false;
 
-    glm::vec3 spawnPoint_{0.0f, 2.0f, 0.0f};
+    glm::vec3 spawnPoint_{0.0f, 0.0f, 0.0f};
     std::deque<Toast> toasts_;
     std::shared_ptr<log::MemorySink> logSink_;
 

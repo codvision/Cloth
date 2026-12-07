@@ -8,14 +8,14 @@
 namespace izi::editor {
 
 // Câmera livre do editor: gira ao redor de um ponto, move no plano da tela e aproxima.
-// A vista padrão é lateral, olhando para o plano de jogo.
+// Z para cima. A vista padrão é lateral: da frente da cena (-Y), olhando para +Y.
 class EditorCamera {
 public:
     static constexpr float kSideViewDistance = 16.0f;
 
     EditorCamera();
 
-    void resetToSideView(const glm::vec3& target = {0.0f, 2.0f, 0.0f}, bool animate = true);
+    void resetToSideView(const glm::vec3& target = {0.0f, 0.0f, 2.0f}, bool animate = true);
     void orbit(glm::vec2 deltaPixels);
     void pan(glm::vec2 deltaPixels, float viewportHeight);
     void zoom(float wheelSteps);
@@ -31,9 +31,9 @@ public:
 private:
     glm::vec3 offsetDirection() const;
 
-    glm::vec3 target_{0.0f, 2.0f, 0.0f};
+    glm::vec3 target_{0.0f, 0.0f, 2.0f};
     float distance_ = kSideViewDistance;
-    float yawDegrees_ = 0.0f;   // 0 = vista lateral (câmera em +Z)
+    float yawDegrees_ = 0.0f;   // 0 = vista lateral (câmera em -Y)
     float pitchDegrees_ = 6.0f; // positivo = câmera acima do alvo
     float fovDegrees_ = 40.0f;
 

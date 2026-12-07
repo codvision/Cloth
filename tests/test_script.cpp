@@ -357,13 +357,13 @@ TEST_CASE("instantiate cria um prefab a partir do script") {
     FakeProject project;
     Scene source;
     Entity crate = source.createEntity("Caixote");
-    crate.add<BoxCollider2DComponent>();
+    crate.add<BoxColliderComponent>();
     const entt::entity roots[] = {crate.handle()};
     project.files["prefabs/caixote.izprefab"] = SceneSerializer::entitiesToString(source, roots);
     project.write("scripts/factory.lua", R"(
 local F = {}
 function F:start()
-    self.made = scene.instantiate("prefabs/caixote.izprefab", 3, 4)
+    self.made = scene.instantiate("prefabs/caixote.izprefab", 3, 4, 5)
 end
 return F
 )");
@@ -374,9 +374,10 @@ return F
     run(scene, 1);
     Entity made = scene.findByName("Caixote");
     REQUIRE(made);
-    CHECK(made.has<BoxCollider2DComponent>());
+    CHECK(made.has<BoxColliderComponent>());
     CHECK(made.get<TransformComponent>().position.x == doctest::Approx(3.0f));
     CHECK(made.get<TransformComponent>().position.y == doctest::Approx(4.0f));
+    CHECK(made.get<TransformComponent>().position.z == doctest::Approx(5.0f));
 }
 
 TEST_CASE("física pelo script: velocidade, impulso e raycast") {
@@ -385,35 +386,38 @@ TEST_CASE("física pelo script: velocidade, impulso e raycast") {
 local K = {}
 function K:update(dt)
     if not self.kicked then
-        self.entity:applyImpulse(0, 200) -- 20 kg: +10 m/s
+        self.entity:applyImpulse(0, 0, 200) -- 20 kg: +10 m/s para cima
         self.kicked = true
     end
-    local vx, vy = self.entity:velocity()
-    self.maxVy = math.max(self.maxVy or 0, vy)
-    local hit = scene.raycast(-5, 0.5, 5, 0.5)
-    if hit then self.hitName = hit.entity:name() end
+    local vx, vy, vz = self.entity:velocity()
+    self.maxVz = math.max(self.maxVz or 0, vz)
+    local hit = scene.raycast(-5, 0, 0.5, 5, 0, 0.5)
+    if hit and hit.entity:name() == "Parede" and hit.nx < -0.9 and math.abs(hit.x - 2.5) < 0.01 then
+        scene.find("Parede"):setName("Parede achada")
+    end
 end
 return K
 )");
     Scene scene;
     scene.setScriptLoader(project.loader());
     Entity floor = scene.createEntity("Chão");
-    floor.get<TransformComponent>().position = {0, -0.5f, 0};
-    floor.get<TransformComponent>().scale = {40, 1, 1};
-    floor.add<BoxCollider2DComponent>();
+    floor.get<TransformComponent>().position = {0, 0, -0.5f};
+    floor.get<TransformComponent>().scale = {40, 40, 1};
+    floor.add<BoxColliderComponent>();
     Entity wall = scene.createEntity("Parede");
-    wall.get<TransformComponent>().position = {3, 2, 0};
-    wall.get<TransformComponent>().scale = {1, 4, 1};
-    wall.add<BoxCollider2DComponent>();
-    Entity ball = addScripted(scene, "Bola", "scripts/kick.lua", {0, 0.5f, 0});
-    ball.add<CircleCollider2DComponent>();
-    RigidBody2DComponent body;
+    wall.get<TransformComponent>().position = {3, 0, 2};
+    wall.get<TransformComponent>().scale = {1, 4, 4};
+    wall.add<BoxColliderComponent>();
+    Entity ball = addScripted(scene, "Bola", "scripts/kick.lua", {0, 0, 0.5f});
+    ball.add<SphereColliderComponent>();
+    RigidBodyComponent body;
     body.mass = 20.0f;
-    ball.add<RigidBody2DComponent>(body);
+    ball.add<RigidBodyComponent>(body);
     scene.beginPlay();
     run(scene, 20);
-    CHECK(ball.get<TransformComponent>().position.y > 2.0f);
+    CHECK(ball.get<TransformComponent>().position.z > 2.0f);
     CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(wall.name() == "Parede achada");
 }
 
 TEST_CASE("trampolim lança o personagem mesmo apoiado no chão") {
@@ -424,7 +428,7 @@ function S:update(dt)
     local player = scene.find("Jogador")
     if player:grounded() and not self.used then
         local vx = player:velocity()
-        player:setVelocity(vx, 15)
+        player:setVelocity(vx, 0, 15)
         self.used = true
     end
 end
@@ -433,22 +437,22 @@ return S
     Scene scene;
     scene.setScriptLoader(project.loader());
     Entity floor = scene.createEntity("Chão");
-    floor.get<TransformComponent>().position = {0, -0.5f, 0};
-    floor.get<TransformComponent>().scale = {40, 1, 1};
-    floor.add<BoxCollider2DComponent>();
+    floor.get<TransformComponent>().position = {0, 0, -0.5f};
+    floor.get<TransformComponent>().scale = {40, 40, 1};
+    floor.add<BoxColliderComponent>();
     Entity player = scene.createEntity("Jogador");
-    player.get<TransformComponent>().position = {0, 0.85f, 0};
-    player.get<TransformComponent>().scale = {0.7f, 1.7f, 0.7f};
-    player.add<BoxCollider2DComponent>();
+    CapsuleColliderComponent capsule;
+    capsule.offset = {0, 0, 0.85f};
+    player.add<CapsuleColliderComponent>(capsule);
     player.add<CharacterControllerComponent>();
     addScripted(scene, "Mola", "scripts/spring.lua");
     scene.beginPlay();
     float peak = 0.0f;
     for (int i = 0; i < 90; ++i) {
         run(scene, 1);
-        peak = std::max(peak, player.get<TransformComponent>().position.y);
+        peak = std::max(peak, player.get<TransformComponent>().position.z);
     }
-    CHECK(peak > 3.0f); // 15 m/s com gravidade 38: ~3 m acima do chão
+    CHECK(peak > 3.0f); // 15 m/s com gravidade 30: ~3,7 m acima do chão
 }
 
 TEST_CASE("entrada: apertar entre passos fixos não se perde") {

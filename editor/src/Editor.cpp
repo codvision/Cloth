@@ -78,7 +78,8 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Ramp:                 return "Rampa";
     case EntityPreset::Platform:             return "Plataforma";
     case EntityPreset::Character:            return "Personagem";
-    case EntityPreset::Camera:               return "Câmera lateral";
+    case EntityPreset::Camera:               return "Câmera";
+    case EntityPreset::CameraZone:           return "Zona de câmera";
     case EntityPreset::Backdrop:             return "Cenário de fundo";
     case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
     }
@@ -93,7 +94,6 @@ Editor::Editor(Application& app)
 
     settings_ = EditorSettings::load();
     tools_.snap = settings_.snap;
-    tools_.lockToGameplayPlane = settings_.lockToGameplayPlane;
     tools_.showGrid = settings_.showGrid;
     tools_.showColliders = settings_.showColliders;
     tools_.snapMove = settings_.snapMove;
@@ -115,7 +115,6 @@ Editor::~Editor() {
 
 void Editor::saveSettings() {
     settings_.snap = tools_.snap;
-    settings_.lockToGameplayPlane = tools_.lockToGameplayPlane;
     settings_.showGrid = tools_.showGrid;
     settings_.showColliders = tools_.showColliders;
     settings_.snapMove = tools_.snapMove;
@@ -249,12 +248,12 @@ void Editor::redo() {
 // Entidades
 // ---------------------------------------------------------------------------
 Entity Editor::buildPreset(EntityPreset preset) {
-    const float planeZ = scene_.gameplayPlane().z;
-    const glm::vec3 onPlane{spawnPoint_.x, spawnPoint_.y, planeZ};
+    // Z para cima: os objetos nascem no chão (z = 0), sob o centro da vista.
+    const glm::vec3 ground{spawnPoint_.x, spawnPoint_.y, 0.0f};
 
     Entity e = scene_.createEntity(presetLabel(preset));
     auto& transform = e.get<TransformComponent>();
-    transform.position = onPlane;
+    transform.position = ground;
 
     auto mesh = [&](const char* name, glm::vec4 color) -> MeshRendererComponent& {
         MeshRendererComponent renderer;
@@ -263,26 +262,37 @@ Entity Editor::buildPreset(EntityPreset preset) {
         return e.add<MeshRendererComponent>(renderer);
     };
     auto layer = [&](DepthLayer l) { e.add<LayerComponent>(LayerComponent{l}); };
+    auto firstCharacter = [&] {
+        for (auto [handle, controller] : scene_.registry().view<CharacterControllerComponent>().each()) {
+            return scene_.registry().get<IdComponent>(handle).id;
+        }
+        return UUID::null();
+    };
 
     switch (preset) {
     case EntityPreset::Empty:
         break;
     case EntityPreset::Cube:
         layer(DepthLayer::Gameplay);
+        transform.position.z = 0.5f;
         mesh("cube", {0.70f, 0.68f, 0.64f, 1.0f});
-        e.add<BoxCollider2DComponent>();
+        e.add<BoxColliderComponent>();
         break;
     case EntityPreset::Sphere:
         layer(DepthLayer::Gameplay);
+        transform.position.z = 0.5f;
         mesh("sphere", {0.70f, 0.68f, 0.64f, 1.0f});
+        e.add<SphereColliderComponent>();
         break;
     case EntityPreset::Cylinder:
         layer(DepthLayer::Gameplay);
+        transform.position.z = 0.5f;
         mesh("cylinder", {0.70f, 0.68f, 0.64f, 1.0f});
+        e.add<CapsuleColliderComponent>(CapsuleColliderComponent{0.5f, 1.0f, glm::vec3(0.0f), 0.6f, 0.0f});
         break;
     case EntityPreset::Lamp: {
-        layer(DepthLayer::Background);
-        transform.position.z = planeZ - 1.5f;
+        layer(DepthLayer::Gameplay);
+        transform.position.z = 3.0f;
         transform.scale = glm::vec3(0.45f);
         auto& renderer = mesh("sphere", {1.0f, 0.85f, 0.6f, 1.0f});
         renderer.emissive = {1.0f, 0.72f, 0.4f};
@@ -292,11 +302,10 @@ Entity Editor::buildPreset(EntityPreset preset) {
         break;
     }
     case EntityPreset::Spotlight: {
-        // Cúpula pequena e emissiva, apontando para baixo, um pouco atrás do plano de jogo.
+        // Cúpula pequena e emissiva no alto, apontando para baixo (-Z local).
         layer(DepthLayer::Gameplay);
-        transform.position.y += 4.0f;
-        transform.position.z = planeZ - 0.8f;
-        transform.scale = {0.5f, 0.2f, 0.5f};
+        transform.position.z = 4.0f;
+        transform.scale = {0.5f, 0.5f, 0.2f};
         auto& renderer = mesh("cylinder", {0.18f, 0.18f, 0.2f, 1.0f});
         renderer.metallic = 0.8f;
         renderer.roughness = 0.35f;
@@ -310,11 +319,11 @@ Entity Editor::buildPreset(EntityPreset preset) {
         layer(DepthLayer::Gameplay);
         auto& renderer = mesh("cube", {0.42f, 0.27f, 0.15f, 1.0f});
         renderer.roughness = 0.7f;
-        e.add<BoxCollider2DComponent>();
-        RigidBody2DComponent body;
+        e.add<BoxColliderComponent>();
+        RigidBodyComponent body;
         body.mass = 25.0f;
-        e.add<RigidBody2DComponent>(body);
-        transform.position.y += 1.0f; // cai no lugar
+        e.add<RigidBodyComponent>(body);
+        transform.position.z = 1.5f; // cai no lugar
         break;
     }
     case EntityPreset::PhysicsBall: {
@@ -322,24 +331,27 @@ Entity Editor::buildPreset(EntityPreset preset) {
         transform.scale = glm::vec3(0.8f);
         auto& renderer = mesh("sphere", {0.80f, 0.22f, 0.12f, 1.0f});
         renderer.roughness = 0.4f;
-        CircleCollider2DComponent circle;
-        circle.restitution = 0.5f;
-        e.add<CircleCollider2DComponent>(circle);
-        RigidBody2DComponent body;
+        SphereColliderComponent sphere;
+        sphere.restitution = 0.5f;
+        e.add<SphereColliderComponent>(sphere);
+        RigidBodyComponent body;
         body.mass = 4.0f;
-        e.add<RigidBody2DComponent>(body);
-        transform.position.y += 1.5f;
+        e.add<RigidBodyComponent>(body);
+        transform.position.z = 2.0f;
         break;
     }
     case EntityPreset::Ramp:
+        // Sobe para +X (gire em Z para apontar para outro lado).
         layer(DepthLayer::Gameplay);
-        transform.scale = {6.0f, 0.4f, 2.5f};
-        transform.rotation.z = 20.0f;
+        transform.scale = {6.0f, 2.5f, 0.4f};
+        transform.rotation.y = -20.0f;
+        transform.position.z = 0.8f;
         mesh("cube", {0.45f, 0.43f, 0.40f, 1.0f}).roughness = 0.85f;
-        e.add<BoxCollider2DComponent>();
+        e.add<BoxColliderComponent>();
         break;
     case EntityPreset::Sound: {
         layer(DepthLayer::Gameplay);
+        transform.position.z = 1.0f;
         AudioSourceComponent source;
         const auto& files = assets().audioFiles();
         if (!files.empty()) {
@@ -350,40 +362,55 @@ Entity Editor::buildPreset(EntityPreset preset) {
     }
     case EntityPreset::Platform:
         layer(DepthLayer::Gameplay);
-        transform.scale = {4.0f, 0.5f, 2.5f};
+        transform.scale = {4.0f, 2.5f, 0.5f};
+        transform.position.z = 2.0f;
         mesh("cube", {0.45f, 0.43f, 0.40f, 1.0f});
-        e.add<BoxCollider2DComponent>();
+        e.add<BoxColliderComponent>();
         break;
-    case EntityPreset::Character:
+    case EntityPreset::Character: {
+        // Raiz nos pés com a cápsula; o corpo é um filho (troque por um modelo animado).
         layer(DepthLayer::Gameplay);
-        transform.scale = {0.7f, 1.7f, 0.7f};
-        mesh("cube", {0.75f, 0.12f, 0.08f, 1.0f});
-        e.add<BoxCollider2DComponent>();
+        CapsuleColliderComponent capsule;
+        capsule.offset = {0.0f, 0.0f, 0.85f};
+        e.add<CapsuleColliderComponent>(capsule);
         e.add<CharacterControllerComponent>();
+        Entity body = scene_.createEntity("Corpo");
+        auto& bodyTransform = body.get<TransformComponent>();
+        bodyTransform.position = ground + glm::vec3(0.0f, 0.0f, 0.85f);
+        bodyTransform.scale = {0.6f, 0.45f, 1.7f};
+        MeshRendererComponent renderer;
+        renderer.color = {0.75f, 0.12f, 0.08f, 1.0f};
+        body.add<MeshRendererComponent>(renderer);
+        body.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        scene_.setParent(body, e);
         break;
+    }
     case EntityPreset::Camera: {
-        SideCameraComponent camera;
-        for (auto [handle, controller] :
-             scene_.registry().view<CharacterControllerComponent>().each()) {
-            camera.target = scene_.registry().get<IdComponent>(handle).id;
-            break;
-        }
-        e.add<SideCameraComponent>(camera);
-        transform.position = onPlane + glm::vec3(0.0f, 2.0f, camera.settings.distance);
+        CameraComponent camera;
+        camera.target = firstCharacter();
+        e.add<CameraComponent>(camera);
+        break;
+    }
+    case EntityPreset::CameraZone: {
+        CameraZoneComponent zone;
+        zone.framing.distance = 6.0f;
+        zone.framing.pitch = 18.0f;
+        e.add<CameraZoneComponent>(zone);
+        transform.position.z = zone.size.z * 0.5f - 1.0f;
         break;
     }
     case EntityPreset::Backdrop:
         layer(DepthLayer::Background);
-        transform.position.z = planeZ - 15.0f;
-        transform.scale = {4.0f, 10.0f, 4.0f};
-        transform.position.y = 2.0f;
+        transform.position.y += 15.0f;
+        transform.scale = {4.0f, 4.0f, 10.0f};
+        transform.position.z = 5.0f;
         mesh("cube", {0.42f, 0.43f, 0.46f, 1.0f});
         break;
     case EntityPreset::ForegroundSilhouette:
         layer(DepthLayer::Foreground);
-        transform.position.z = planeZ + 5.0f;
-        transform.scale = {0.9f, 12.0f, 0.9f};
-        transform.position.y = 4.0f;
+        transform.position.y -= 6.0f;
+        transform.scale = {0.9f, 0.9f, 12.0f};
+        transform.position.z = 4.0f;
         mesh("cube", {0.05f, 0.05f, 0.06f, 1.0f});
         break;
     }

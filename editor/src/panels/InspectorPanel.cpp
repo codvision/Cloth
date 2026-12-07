@@ -64,7 +64,7 @@ void drawComponent(DrawContext& ctx, TransformComponent& c) {
 
 void drawComponent(DrawContext& ctx, LayerComponent& c) {
     if (ui::beginProperties("props")) {
-        ui::propertyRow("Camada", "Só o plano de jogo colide com o personagem.");
+        ui::propertyRow("Camada", "Organiza a cena (filtros e foco no editor). Não muda a colisão.");
         if (ImGui::BeginCombo("##camada", depthLayerLabel(c.layer))) {
             for (DepthLayer layer : kAllDepthLayers) {
                 if (ImGui::Selectable(depthLayerLabel(layer), layer == c.layer) && layer != c.layer) {
@@ -366,8 +366,6 @@ void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
             clipProperty(ctx, "Correndo", c.runClip, "A velocidade do clipe acompanha a do personagem.");
             clipProperty(ctx, "Pulando", c.jumpClip, "Toca uma vez e segura a última pose.");
             clipProperty(ctx, "Caindo", c.fallClip, nullptr);
-            ui::checkboxProperty(ed, "Virar ao andar", c.faceMovement, "Ajustar animação",
-                                 "Gira o modelo em Y para o lado do movimento.");
         } else {
             clipProperty(ctx, "Clipe", c.clip, "Mostrado também no editor (primeiro quadro).");
             ui::checkboxProperty(ed, "Repetir", c.loop, "Ajustar animação");
@@ -388,42 +386,57 @@ void surfaceProperties(Editor& ed, float& friction, float& restitution) {
 }
 
 void colliderHint(const Entity& entity) {
-    const auto* layer = entity.tryGet<LayerComponent>();
-    if (layer && layer->layer != DepthLayer::Gameplay) {
-        ImGui::TextColored(theme::kWarning, "Fora do plano de jogo: este colisor não colide.");
-    } else if (!entity.has<RigidBody2DComponent>() && !entity.has<CharacterControllerComponent>()) {
+    if (!entity.has<RigidBodyComponent>() && !entity.has<CharacterControllerComponent>()) {
         ImGui::TextDisabled("Parte fixa do cenário. Adicione \"Corpo físico\" para cair e ser empurrado.");
     }
 }
 
-void drawComponent(DrawContext& ctx, BoxCollider2DComponent& c) {
+void drawComponent(DrawContext& ctx, BoxColliderComponent& c) {
     if (ui::beginProperties("props")) {
-        ui::vec2Property(ctx.editor, "Tamanho", c.size, 0.01f, "Ajustar colisor");
-        ui::vec2Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        ui::vec3Property(ctx.editor, "Tamanho", c.size, 0.01f, "Ajustar colisor");
+        ui::vec3Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        surfaceProperties(ctx.editor, c.friction, c.restitution);
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("Em unidades locais: multiplicado pela escala e girado com a entidade.");
+    colliderHint(ctx.entity);
+}
+
+void drawComponent(DrawContext& ctx, SphereColliderComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::floatProperty(ctx.editor, "Raio", c.radius, 0.005f, 0.01f, 100.0f, "Ajustar colisor", "%.3f");
+        ui::vec3Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
+        surfaceProperties(ctx.editor, c.friction, c.restitution);
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("O raio é multiplicado pela maior escala.");
+    colliderHint(ctx.entity);
+}
+
+void drawComponent(DrawContext& ctx, CapsuleColliderComponent& c) {
+    if (ui::beginProperties("props")) {
+        ui::floatProperty(ctx.editor, "Raio", c.radius, 0.005f, 0.01f, 100.0f, "Ajustar colisor", "%.3f");
+        ui::floatProperty(ctx.editor, "Altura", c.height, 0.01f, 0.02f, 200.0f, "Ajustar colisor", "%.2f m",
+                          "Altura total, com as pontas arredondadas.");
+        ui::vec3Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
         if (!ctx.entity.has<CharacterControllerComponent>()) {
             surfaceProperties(ctx.editor, c.friction, c.restitution);
         }
         ui::endProperties();
     }
-    ImGui::TextDisabled("Em unidades locais (multiplicado pela escala). Gire em Z para rampas.");
-    colliderHint(ctx.entity);
-}
-
-void drawComponent(DrawContext& ctx, CircleCollider2DComponent& c) {
-    if (ui::beginProperties("props")) {
-        ui::floatProperty(ctx.editor, "Raio", c.radius, 0.005f, 0.01f, 100.0f, "Ajustar colisor", "%.3f");
-        ui::vec2Property(ctx.editor, "Deslocamento", c.offset, 0.01f, "Ajustar colisor");
-        surfaceProperties(ctx.editor, c.friction, c.restitution);
-        ui::endProperties();
+    if (ctx.entity.has<CharacterControllerComponent>()) {
+        ImGui::TextDisabled("Corpo do personagem. Deslocamento Z = metade da altura deixa a origem nos pés.");
+    } else {
+        ImGui::TextDisabled("Em pé (eixo Z). Postes, troncos, barris.");
+        colliderHint(ctx.entity);
     }
-    ImGui::TextDisabled("O raio é multiplicado pela maior escala entre X e Y.");
-    colliderHint(ctx.entity);
 }
 
-void drawComponent(DrawContext& ctx, RigidBody2DComponent& c) {
+void drawComponent(DrawContext& ctx, RigidBodyComponent& c) {
     Editor& ed = ctx.editor;
-    if (!ctx.entity.has<BoxCollider2DComponent>() && !ctx.entity.has<CircleCollider2DComponent>()) {
-        ImGui::TextColored(theme::kWarning, "Sem colisor: adicione um colisor caixa ou círculo.");
+    const Entity& e = ctx.entity;
+    if (!e.has<BoxColliderComponent>() && !e.has<SphereColliderComponent>() && !e.has<CapsuleColliderComponent>()) {
+        ImGui::TextColored(theme::kWarning, "Sem colisor: adicione um colisor caixa, esfera ou cápsula.");
     }
     if (ui::beginProperties("props")) {
         ui::propertyRow("Tipo", "Dinâmico cai e é empurrado. Cinemático segue a transformação e "
@@ -440,11 +453,14 @@ void drawComponent(DrawContext& ctx, RigidBody2DComponent& c) {
             ui::floatProperty(ed, "Massa", c.mass, 0.1f, 0.01f, 100000.0f, "Ajustar corpo", "%.1f kg",
                               "O personagem tem 70 kg: objetos bem mais pesados quase não se movem.");
             ui::floatProperty(ed, "Escala da gravidade", c.gravityScale, 0.01f, -10.0f, 10.0f, "Ajustar corpo", "%.2f");
-            ui::floatProperty(ed, "Amortecimento", c.linearDamping, 0.01f, 0.0f, 100.0f, "Ajustar corpo", "%.2f",
+            ui::floatProperty(ed, "Amortecimento", c.linearDamping, 0.01f, 0.0f, 1.0f, "Ajustar corpo", "%.2f",
                               "Freio no movimento (como ar ou água).");
-            ui::floatProperty(ed, "Amort. de giro", c.angularDamping, 0.01f, 0.0f, 100.0f, "Ajustar corpo", "%.2f");
-            ui::checkboxProperty(ed, "Sem rotação", c.fixedRotation, "Ajustar corpo",
+            ui::floatProperty(ed, "Amort. de giro", c.angularDamping, 0.01f, 0.0f, 1.0f, "Ajustar corpo", "%.2f");
+            ui::checkboxProperty(ed, "Sem rotação", c.lockRotation, "Ajustar corpo",
                                  "Não gira: caixas que só deslizam quando empurradas.");
+            ui::checkboxProperty(ed, "Travar profundidade", c.lockDepth, "Ajustar corpo",
+                                 "Fica no plano X/Z: não anda em Y nem tomba para os lados. "
+                                 "Para quebra-cabeças de vista lateral.");
             ui::checkboxProperty(ed, "Rápido (bala)", c.bullet, "Ajustar corpo",
                                  "Para objetos pequenos e rápidos não atravessarem paredes finas.");
         }
@@ -456,8 +472,11 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
     Editor& ed = ctx.editor;
     if (ui::beginProperties("props")) {
         ui::checkboxProperty(ed, "Jogador", c.playerControlled, "Ajustar personagem",
-                             "Recebe os comandos do teclado/controle.");
+                             "Recebe os comandos do teclado/controle (relativos à câmera).");
         ui::endProperties();
+    }
+    if (!ctx.entity.has<CapsuleColliderComponent>()) {
+        ImGui::TextDisabled("Sem \"Colisor cápsula\": usa uma de 0,3 x 1,7 m com a origem nos pés.");
     }
     ImGui::SeparatorText("Movimento");
     if (ui::beginProperties("movimento")) {
@@ -466,8 +485,15 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
         ui::floatProperty(ed, "Acel. no ar", c.airAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
         ui::floatProperty(ed, "Rampa máxima", c.maxSlope, 0.5f, 0.0f, 89.0f, "Ajustar personagem", "%.0f°",
                           "Rampas até esta inclinação são chão; mais íngremes são parede.");
+        ui::floatProperty(ed, "Degrau", c.stepHeight, 0.01f, 0.0f, 2.0f, "Ajustar personagem", "%.2f m",
+                          "Sobe degraus até esta altura sem pular.");
         ui::floatProperty(ed, "Massa", c.mass, 0.5f, 1.0f, 10000.0f, "Ajustar personagem", "%.0f kg",
                           "Força para empurrar objetos e peso sobre eles.");
+        ui::checkboxProperty(ed, "Virar ao andar", c.faceMovement, "Ajustar personagem",
+                             "Gira a entidade (em Z) para onde anda. Modelos olham para -Y na rotação 0.");
+        if (c.faceMovement) {
+            ui::floatProperty(ed, "Giro", c.turnSpeed, 5.0f, 10.0f, 5000.0f, "Ajustar personagem", "%.0f°/s");
+        }
         ui::endProperties();
     }
     ImGui::SeparatorText("Pulo");
@@ -481,15 +507,45 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
                           "Tempo em que ainda dá para pular depois de sair da borda.");
         ui::floatProperty(ed, "Buffer de pulo", c.jumpBufferTime, 0.005f, 0.0f, 1.0f, "Ajustar personagem", "%.3f s",
                           "Um pulo apertado pouco antes de tocar o chão ainda vale.");
-        ui::floatProperty(ed, "Altura de morte", c.killY, 0.1f, -1000.0f, 1000.0f, "Ajustar personagem", "%.1f m",
-                          "Abaixo desta altura o personagem volta ao ponto inicial.");
+        ui::floatProperty(ed, "Altura de morte", c.killZ, 0.1f, -1000.0f, 1000.0f, "Ajustar personagem", "%.1f m",
+                          "Abaixo desta altura (Z) o personagem volta ao ponto inicial.");
         ui::endProperties();
     }
 }
 
-void drawComponent(DrawContext& ctx, SideCameraComponent& c) {
+// Enquadramento de uma tomada (câmera ou zona).
+void framingProperties(Editor& ed, CameraFraming& f, bool follow, const char* undo) {
+    if (follow) {
+        ui::floatProperty(ed, "Distância", f.distance, 0.05f, 0.5f, 200.0f, undo, "%.2f m",
+                          "Da câmera até o ponto mirado. Mais longe = personagem pequeno no cenário.");
+    }
+    ui::sliderProperty(ed, "Direção", f.yaw, -180.0f, 180.0f, undo, "%.0f°",
+                       "0° = vista lateral (olhando para +Y). Gire para ângulos diagonais.");
+    if (follow) {
+        ui::sliderProperty(ed, "Inclinação", f.pitch, -60.0f, 85.0f, undo, "%.0f°",
+                           "Positivo = olha de cima. Ângulos baixos dão escala e opressão.");
+    }
+    ui::sliderProperty(ed, "Campo de visão", f.fov, 10.0f, 100.0f, undo, "%.0f°",
+                       "Menor = teleobjetiva (achata a profundidade); maior = grande angular.");
+    ui::floatProperty(ed, "Mirar acima", f.aimHeight, 0.02f, -10.0f, 20.0f, undo, "%.2f m",
+                      "Altura do ponto mirado acima dos pés do alvo.");
+    if (follow) {
+        ui::vec2Property(ed, "Composição", f.offset, 0.02f, undo);
+        ImGui::SetItemTooltip("Desloca a câmera (m): X para a direita deixa o alvo à esquerda da tela.");
+        ui::sliderProperty(ed, "Acompanhar fundo", f.depthFollow, 0.0f, 1.0f, undo, "%.2f",
+                           "Quanto a câmera anda junto quando o alvo entra na cena. 0 = parada "
+                           "(o personagem diminui ao se afastar); 1 = acompanha tudo.");
+        ui::sliderProperty(ed, "Mira no alvo", f.aimInfluence, 0.0f, 1.0f, undo, "%.2f",
+                           "Quanto a câmera gira para olhar o alvo. 0 = ângulo fixo.");
+    }
+    ui::floatProperty(ed, "Antecipação", f.lookAhead, 0.05f, 0.0f, 20.0f, undo, "%.2f m",
+                      "Quanto a câmera se adianta para o lado em que o alvo corre.");
+}
+
+void drawComponent(DrawContext& ctx, CameraComponent& c) {
     Editor& ed = ctx.editor;
     Scene& scene = ed.scene();
+    constexpr const char* kUndo = "Ajustar câmera";
     if (ui::beginProperties("props")) {
         ui::propertyRow("Alvo", "Entidade que a câmera segue.");
         Entity target = scene.findById(c.target);
@@ -511,28 +567,78 @@ void drawComponent(DrawContext& ctx, SideCameraComponent& c) {
             }
             ImGui::EndCombo();
         }
-        ui::checkboxProperty(ed, "Principal", c.primary, "Ajustar câmera",
-                             "A primeira câmera principal da cena é usada no jogo.");
+        ui::checkboxProperty(ed, "Principal", c.primary, kUndo, "A primeira câmera principal da cena é usada no jogo.");
         ui::endProperties();
     }
-    SideCameraSettings& s = c.settings;
     ImGui::SeparatorText("Enquadramento");
     if (ui::beginProperties("enquadramento")) {
-        ui::floatProperty(ed, "Distância", s.distance, 0.05f, 1.0f, 200.0f, "Ajustar câmera", "%.2f m");
-        ui::floatProperty(ed, "Altura", s.height, 0.05f, -50.0f, 50.0f, "Ajustar câmera", "%.2f m");
-        ui::floatProperty(ed, "Mirar acima", s.lookAtHeight, 0.05f, -50.0f, 50.0f, "Ajustar câmera", "%.2f m");
-        ui::sliderProperty(ed, "Campo de visão", s.fovYDegrees, 10.0f, 100.0f, "Ajustar câmera", "%.0f°");
+        framingProperties(ed, c.framing, true, kUndo);
         ui::endProperties();
     }
+    ImGui::TextDisabled("Vale fora das zonas de câmera.");
+    CameraFollow& f = c.follow;
     ImGui::SeparatorText("Seguimento");
     if (ui::beginProperties("seguimento")) {
-        ui::floatProperty(ed, "Antecipação", s.lookAhead, 0.05f, 0.0f, 20.0f, "Ajustar câmera", "%.2f m",
-                          "Quanto a câmera se adianta na direção em que o personagem anda.");
-        ui::floatProperty(ed, "Resposta horiz.", s.followSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f",
+        ui::vec2Property(ed, "Zona morta", f.deadZone, 0.02f, kUndo);
+        ImGui::SetItemTooltip("Metros (lado, altura) em que o alvo anda sem a câmera mexer.");
+        ui::floatProperty(ed, "Resposta lateral", f.lateralSharpness, 0.05f, 0.1f, 50.0f, kUndo, "%.2f",
                           "Maior = segue mais rígido.");
-        ui::floatProperty(ed, "Resposta vert.", s.verticalSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f",
-                          "Menor = menos tremida nos pulos.");
-        ui::floatProperty(ed, "Resp. antecip.", s.lookAheadSharpness, 0.05f, 0.1f, 50.0f, "Ajustar câmera", "%.2f");
+        ui::floatProperty(ed, "Resposta vertical", f.verticalSharpness, 0.05f, 0.1f, 50.0f, kUndo, "%.2f",
+                          "No ar, a câmera só sobe se o alvo sair da zona morta: pulos não sacodem.");
+        ui::floatProperty(ed, "Resposta fundo", f.depthSharpness, 0.05f, 0.1f, 50.0f, kUndo, "%.2f");
+        ui::floatProperty(ed, "Resposta giro", f.rotationSharpness, 0.05f, 0.1f, 50.0f, kUndo, "%.2f");
+        ui::floatProperty(ed, "Resp. antecipação", f.lookAheadSharpness, 0.05f, 0.1f, 50.0f, kUndo, "%.2f");
+        ui::endProperties();
+    }
+    ImGui::SeparatorText("Lente");
+    if (ui::beginProperties("lente")) {
+        ui::sliderProperty(ed, "Câmera na mão", f.handheld, 0.0f, 3.0f, kUndo, "%.2f°",
+                           "Balanço sutil, como alguém segurando a câmera. 0 = tripé.");
+        ui::sliderProperty(ed, "Ritmo do balanço", f.handheldSpeed, 0.05f, 2.0f, kUndo, "%.2f Hz");
+        ui::sliderProperty(ed, "Inclinação lateral", f.roll, -30.0f, 30.0f, kUndo, "%.1f°",
+                           "Ângulo holandês: tensão e desconforto.");
+        ui::floatProperty(ed, "Corte perto", f.nearZ, 0.01f, 0.01f, 10.0f, kUndo, "%.2f m");
+        ui::floatProperty(ed, "Corte longe", f.farZ, 1.0f, 10.0f, 10000.0f, kUndo, "%.0f m");
+        ui::endProperties();
+    }
+}
+
+void drawComponent(DrawContext& ctx, CameraZoneComponent& c) {
+    Editor& ed = ctx.editor;
+    constexpr const char* kUndo = "Ajustar zona de câmera";
+    if (ui::beginProperties("props")) {
+        ui::vec3Property(ed, "Tamanho", c.size, 0.05f, kUndo);
+        float priority = static_cast<float>(c.priority);
+        if (ui::floatProperty(ed, "Prioridade", priority, 0.05f, -100.0f, 100.0f, kUndo, "%.0f",
+                              "Com zonas sobrepostas, vale a de maior prioridade.")) {
+            c.priority = static_cast<int>(std::lround(priority));
+        }
+        ui::floatProperty(ed, "Mistura", c.blendTime, 0.01f, 0.0f, 10.0f, kUndo, "%.2f s",
+                          "Tempo da transição suave ao entrar (e ao sair) da zona. 0 = corte seco.");
+        ui::propertyRow("Modo", "Seguir: acompanha o alvo. Fixa: parada num ponto, só gira. "
+                                "Trilho: corre num segmento, como um carrinho de filmagem.");
+        if (ImGui::BeginCombo("##modo", cameraModeLabel(c.mode))) {
+            for (const CameraMode mode : {CameraMode::Follow, CameraMode::Fixed, CameraMode::Rail}) {
+                if (ImGui::Selectable(cameraModeLabel(mode), mode == c.mode) && mode != c.mode) {
+                    ed.execute("Mudar modo da zona", [&] { c.mode = mode; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (c.mode == CameraMode::Fixed) {
+            ui::vec3Property(ed, "Posição da câmera", c.fixedPosition, 0.05f, kUndo);
+        } else if (c.mode == CameraMode::Rail) {
+            ui::vec3Property(ed, "Trilho: início", c.railStart, 0.05f, kUndo);
+            ui::vec3Property(ed, "Trilho: fim", c.railEnd, 0.05f, kUndo);
+        }
+        ui::endProperties();
+    }
+    if (c.mode != CameraMode::Follow) {
+        ImGui::TextDisabled("Pontos locais à zona (giram com ela).");
+    }
+    ImGui::SeparatorText("Enquadramento");
+    if (ui::beginProperties("enquadramento")) {
+        framingProperties(ed, c.framing, c.mode == CameraMode::Follow, kUndo);
         ui::endProperties();
     }
 }

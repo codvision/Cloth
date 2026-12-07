@@ -21,10 +21,10 @@ void main() {
     vec3 dir = normalize(far.xyz / far.w - s.cameraPosition.xyz);
     vec3 towardSun = normalize(-s.sunDirection.xyz);
 
-    float up = max(dir.y, 0.0);
+    float up = max(dir.z, 0.0); // Z para cima
     vec3 color = mix(s.horizonColor.rgb, s.zenithColor.rgb, pow(up, 0.55));
-    if (dir.y < 0.0) {
-        color = s.horizonColor.rgb * mix(1.0, 0.85, min(-dir.y * 4.0, 1.0));
+    if (dir.z < 0.0) {
+        color = s.horizonColor.rgb * mix(1.0, 0.85, min(-dir.z * 4.0, 1.0));
     }
     color = atmosphereColor(dir, color, towardSun, s.sunColor.rgb, s.horizonColor.w);
 

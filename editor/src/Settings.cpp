@@ -91,7 +91,6 @@ EditorSettings EditorSettings::load() {
     read(j, "volume", settings.volume);
     read(j, "muted", settings.muted);
     read(j, "snap", settings.snap);
-    read(j, "lockToGameplayPlane", settings.lockToGameplayPlane);
     read(j, "snapMove", settings.snapMove);
     read(j, "snapRotate", settings.snapRotate);
     read(j, "snapScale", settings.snapScale);
@@ -118,7 +117,6 @@ void EditorSettings::save() const {
     j["volume"] = volume;
     j["muted"] = muted;
     j["snap"] = snap;
-    j["lockToGameplayPlane"] = lockToGameplayPlane;
     j["snapMove"] = snapMove;
     j["snapRotate"] = snapRotate;
     j["snapScale"] = snapScale;

@@ -23,7 +23,7 @@ add_library(izi_core STATIC
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp
-    src/scene/SideCamera.cpp
+    src/scene/CameraRig.cpp
     src/scene/systems/AnimationSystem.cpp
     src/scene/systems/CameraSystem.cpp
     src/scene/systems/CharacterSystem.cpp
@@ -31,7 +31,7 @@ add_library(izi_core STATIC
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
 target_link_libraries(izi_core PUBLIC glm::glm EnTT::EnTT nlohmann_json::nlohmann_json
-                               PRIVATE izi_thirdparty box2d::box2d izi_lua)
+                               PRIVATE izi_thirdparty Jolt izi_lua)
 # Profundidade em [0, 1] (convenção Vulkan/D3D12) em toda a engine.
 target_compile_definitions(izi_core PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL)
 izi_set_warnings(izi_core STRICT)

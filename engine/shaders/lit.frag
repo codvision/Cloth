@@ -74,16 +74,16 @@ vec3 environmentBRDF(vec3 f0, float roughness, float NdotV) {
 }
 
 vec3 hemisphere(vec3 dir) {
-    return mix(f.groundAmbient.rgb, f.skyAmbient.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+    return mix(f.groundAmbient.rgb, f.skyAmbient.rgb, clamp(dir.z * 0.5 + 0.5, 0.0, 1.0)); // Z para cima
 }
 
 // O que uma superfície lisa reflete numa direção: o céu (horizonte -> zênite) ou o chão.
 vec3 environmentRadiance(vec3 dir) {
     vec3 horizon = f.fogColor.rgb;
-    if (dir.y >= 0.0) {
-        return mix(horizon, f.skyZenith.rgb, pow(dir.y, 0.55));
+    if (dir.z >= 0.0) {
+        return mix(horizon, f.skyZenith.rgb, pow(dir.z, 0.55));
     }
-    return mix(horizon, f.groundRadiance.rgb, min(-dir.y * 3.0, 1.0));
+    return mix(horizon, f.groundRadiance.rgb, min(-dir.z * 3.0, 1.0));
 }
 
 // Resposta de uma luz direcional (difuso + especular) já multiplicada por N.L.

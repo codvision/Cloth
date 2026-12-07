@@ -165,20 +165,29 @@ TEST_CASE("som posicional: atenuação e lado") {
     CHECK(middle > 0.0f);
     CHECK(middle < 0.5f);
 
-    const auto right = SceneAudio::spatialize({5.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f, 20.0f);
-    const auto left = SceneAudio::spatialize({-5.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f, 20.0f);
+    const SceneAudio::Listener origin; // direita = +X
+    const auto right = SceneAudio::spatialize({5.0f, 0.0f, 0.0f}, origin, 1.0f, 20.0f);
+    const auto left = SceneAudio::spatialize({-5.0f, 0.0f, 0.0f}, origin, 1.0f, 20.0f);
     CHECK(right.pan > 0.2f);
     CHECK(left.pan == doctest::Approx(-right.pan));
     CHECK(right.gain == doctest::Approx(left.gain));
+    // Profundidade (Y) pesa menos que o lado: o fundo não some só por estar atrás.
+    const auto deep = SceneAudio::spatialize({0.0f, 10.0f, 0.0f}, origin, 1.0f, 20.0f);
+    const auto side = SceneAudio::spatialize({10.0f, 0.0f, 0.0f}, origin, 1.0f, 20.0f);
+    CHECK(deep.gain > side.gain);
+    CHECK(deep.pan == doctest::Approx(0.0f));
 
-    // A câmera olha para -Z a partir de z = 14: ouve no plano de jogo (z = 0).
+    // Câmera olhando para +Y (vista lateral): ouve à frente, com a direita da tela = +X.
     CameraData camera;
-    camera.position = {3.0f, 2.0f, 14.0f};
-    camera.view = glm::lookAt(camera.position, glm::vec3(3.0f, 1.0f, 0.0f), glm::vec3(0, 1, 0));
-    const glm::vec3 listener = SceneAudio::listenerPosition(camera, 0.0f);
-    CHECK(listener.x == doctest::Approx(3.0f));
-    CHECK(listener.y == doctest::Approx(1.0f));
-    CHECK(listener.z == doctest::Approx(0.0f));
+    camera.position = {3.0f, -8.0f, 2.0f};
+    camera.view = glm::lookAt(camera.position, glm::vec3(3.0f, 0.0f, 1.0f), glm::vec3(0, 0, 1));
+    const SceneAudio::Listener listener = SceneAudio::listenerFor(camera, 8.0f);
+    CHECK(listener.position.x == doctest::Approx(3.0f));
+    CHECK(listener.position.y > -1.0f);
+    CHECK(listener.right.x == doctest::Approx(1.0f));
+    // Câmera virada (olhando para -X): a direita da tela passa a ser +Y.
+    camera.view = glm::lookAt(glm::vec3(0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0, 0, 1));
+    CHECK(SceneAudio::listenerFor(camera, 8.0f).right.y == doctest::Approx(1.0f));
 }
 
 TEST_CASE("SceneAudio toca as fontes no jogo e para tudo ao sair") {
@@ -227,7 +236,7 @@ TEST_CASE("sons do personagem seguem pulo, pouso e passos") {
 
     Scene scene;
     Entity player = scene.createEntity("Jogador");
-    player.add<BoxCollider2DComponent>();
+    player.add<CapsuleColliderComponent>();
     player.add<CharacterControllerComponent>();
     CharacterAudioComponent sounds;
     sounds.jumpClip = "pulo";

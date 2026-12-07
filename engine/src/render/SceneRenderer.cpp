@@ -414,8 +414,8 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         float outer = light.outerAngle;
         clampSpotAngles(inner, outer);
         PointLight spot{position, range, light.color * light.intensity};
-        const glm::vec3 down = glm::vec3(world * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f));
-        spot.direction = glm::length(down) > 1e-5f ? glm::normalize(down) : glm::vec3(0.0f, -1.0f, 0.0f);
+        const glm::vec3 down = glm::vec3(world * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)); // -Z local
+        spot.direction = glm::length(down) > 1e-5f ? glm::normalize(down) : glm::vec3(0.0f, 0.0f, -1.0f);
         spot.cosOuter = std::cos(glm::radians(outer));
         spot.coneScale = 1.0f / std::max(std::cos(glm::radians(inner)) - spot.cosOuter, 1e-4f);
         lights_.push_back(spot);
@@ -577,7 +577,7 @@ glm::mat4 SceneRenderer::computeLightViewProjection(const Environment& env,
     radius = std::ceil(radius * 4.0f) / 4.0f;
 
     const glm::vec3 dir = glm::normalize(env.sunDirection());
-    const glm::vec3 up = std::abs(dir.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    const glm::vec3 up = std::abs(dir.z) > 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
     const glm::mat4 lightView = glm::lookAt(center - dir * radius, center, up);
 
     // Profundidade: tudo que projeta sombra dentro da área, mesmo atrás do "olho" da luz.
@@ -708,7 +708,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     const float radius = std::max(env.shadowDistance, 1.0f);
     const float texelWorld = 2.0f * radius / static_cast<float>(kShadowMapSize);
     // Chão genérico (albedo ~0.25) iluminado pelo sol e pelo céu: o que metais refletem embaixo.
-    const float sunHeight = std::max(-env.sunDirection().y, 0.0f);
+    const float sunHeight = std::max(-env.sunDirection().z, 0.0f);
     const glm::vec3 groundRadiance =
         env.groundColor * 0.25f * (sunColor * sunHeight + env.skyColor * env.skyIntensity);
     FrameUniforms frame{

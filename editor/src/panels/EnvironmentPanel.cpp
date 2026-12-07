@@ -18,8 +18,6 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
 
     if (ui::beginProperties("cena")) {
         ui::textProperty(editor, "Nome da cena", scene.name(), "Renomear cena");
-        ui::floatProperty(editor, "Plano de jogo Z", scene.gameplayPlane().z, 0.05f, -100.0f, 100.0f, kUndo,
-                          "%.2f m", "Profundidade onde o jogador e a colisão acontecem.");
         ui::endProperties();
     }
 
@@ -81,7 +79,7 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
     ImGui::SeparatorText("Física");
     if (ui::beginProperties("fisica")) {
         PhysicsSettings& physics = scene.physicsSettings();
-        if (ui::floatProperty(editor, "Gravidade", physics.gravity.y, 0.1f, -200.0f, 200.0f, kUndo, "%.1f m/s²",
+        if (ui::floatProperty(editor, "Gravidade (Z)", physics.gravity.z, 0.1f, -200.0f, 200.0f, kUndo, "%.1f m/s²",
                               "Para corpos físicos (caixas, bolas). Personagens usam a gravidade "
                               "do componente Personagem.")) {
             if (PhysicsWorld* world = scene.physics()) {
@@ -89,8 +87,8 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
             }
         }
         float steps = static_cast<float>(physics.subSteps);
-        if (ui::floatProperty(editor, "Subpassos", steps, 0.05f, 1.0f, 16.0f, kUndo, "%.0f",
-                              "Mais subpassos deixam pilhas de caixas mais estáveis, com mais custo.")) {
+        if (ui::floatProperty(editor, "Subpassos", steps, 0.05f, 1.0f, 8.0f, kUndo, "%.0f",
+                              "Passos de colisão por quadro: objetos muito rápidos colidem melhor, com mais custo.")) {
             physics.subSteps = static_cast<int>(std::lround(steps));
         }
         ui::endProperties();

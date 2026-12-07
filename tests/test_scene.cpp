@@ -55,7 +55,7 @@ TEST_CASE("Cena de demonstração tem jogador e câmera apontando para ele") {
     Entity camera = scene.findByName("Câmera");
     REQUIRE(player);
     REQUIRE(camera);
-    CHECK(camera.get<SideCameraComponent>().target == player.id());
+    CHECK(camera.get<CameraComponent>().target == player.id());
     CHECK(scene.activeCamera().has_value());
 }
 

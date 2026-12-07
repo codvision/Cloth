@@ -1,13 +1,16 @@
-// Movimento de plataforma do personagem: aceleração, pulo (coyote time, buffer, altura
-// variável) e gravidade. A colisão fica com o PhysicsWorld (mover do Box2D).
+// Movimento do personagem em 3D: anda livre no chão (X e Y, relativo à câmera), pula e
+// cai em Z (coyote time, buffer, altura variável) e vira para onde anda. A colisão fica
+// com o PhysicsWorld (CharacterVirtual da Jolt).
 
 #include "izi/physics/PhysicsWorld.h"
+#include "izi/scene/CameraRig.h"
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
 #include "izi/scene/Systems.h"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,21 +19,62 @@ namespace izi::systems {
 
 namespace {
 
-float approach(float value, float target, float step) {
-    return value < target ? std::min(value + step, target) : std::max(value - step, target);
+constexpr float kInputYawSpeed = 60.0f; // graus/s: a base da entrada segue a câmera aos poucos
+
+// Diferença angular em (-180, 180].
+float angleDelta(float from, float to) {
+    return std::remainder(to - from, 360.0f);
+}
+
+float approachAngle(float current, float target, float maxStep) {
+    return current + std::clamp(angleDelta(current, target), -maxStep, maxStep);
+}
+
+glm::vec2 approach(glm::vec2 value, glm::vec2 target, float step) {
+    const glm::vec2 delta = target - value;
+    const float length = glm::length(delta);
+    return length <= step || length < 1e-6f ? target : value + delta * (step / length);
+}
+
+CharacterCapsule capsuleOf(const entt::registry& registry, entt::entity e, const TransformComponent& transform) {
+    CharacterCapsule capsule;
+    const glm::vec3 scale = glm::abs(transform.scale);
+    if (const auto* collider = registry.try_get<CapsuleColliderComponent>(e)) {
+        capsule.radius = std::abs(collider->radius) * std::max(scale.x, scale.y);
+        capsule.height = std::abs(collider->height) * scale.z;
+        capsule.offset = collider->offset * scale;
+    } else {
+        capsule.radius *= std::max(scale.x, scale.y);
+        capsule.height *= scale.z;
+        capsule.offset *= scale;
+    }
+    return capsule;
 }
 
 } // namespace
 
 void updateCharacterInput(Scene& scene, float dt, const PlayerInput& input) {
     auto& registry = scene.registry();
-    for (auto [e, controller, state] :
-         registry.view<CharacterControllerComponent, CharacterStateComponent>().each()) {
+    const float cameraYaw = scene.cameraYaw().value_or(0.0f);
+    for (auto [e, controller, state] : registry.view<CharacterControllerComponent, CharacterStateComponent>().each()) {
         state.jumpBuffer = std::max(state.jumpBuffer - dt, 0.0f);
         if (!controller.playerControlled) {
             continue;
         }
-        state.moveInput = std::clamp(input.moveX, -1.0f, 1.0f);
+        glm::vec2 move{input.moveX, input.moveY};
+        const float length = glm::length(move);
+        if (length > 1.0f) {
+            move /= length;
+        }
+        state.moveInput = move;
+        // Parado, a entrada adota o ângulo da câmera na hora. Andando, acompanha devagar:
+        // uma troca de tomada não muda de repente a direção de quem segura o direcional.
+        if (!state.inputYawReady || length < 0.1f) {
+            state.inputYaw = cameraYaw;
+            state.inputYawReady = true;
+        } else {
+            state.inputYaw = approachAngle(state.inputYaw, cameraYaw, kInputYawSpeed * dt);
+        }
         state.jumpHeld = input.jumpHeld;
         if (input.jumpPressed) {
             state.jumpBuffer = controller.jumpBufferTime;
@@ -44,20 +88,25 @@ void stepCharacters(Scene& scene, float dt) {
         return;
     }
     auto& registry = scene.registry();
-    const float planeZ = scene.gameplayPlane().z;
-    auto characters = registry.view<TransformComponent, BoxCollider2DComponent,
-                                    CharacterControllerComponent, CharacterStateComponent>();
-    for (auto [e, transform, collider, controller, state] : characters.each()) {
-        // --- velocidade
-        const float acceleration =
-            state.grounded ? controller.groundAcceleration : controller.airAcceleration;
-        state.velocity.x = approach(state.velocity.x, state.moveInput * controller.runSpeed,
-                                    acceleration * dt);
+    auto characters = registry.view<TransformComponent, CharacterControllerComponent, CharacterStateComponent>();
+    for (auto [e, transform, controller, state] : characters.each()) {
+        // --- direção desejada (no mundo), a partir da entrada relativa à câmera
+        const glm::vec3 right = cameraRight(state.inputYaw);
+        const glm::vec2 right2{right.x, right.y};
+        const glm::vec2 ahead2{-right.y, right.x};
+        const glm::vec2 wish = (right2 * state.moveInput.x + ahead2 * state.moveInput.y) * controller.runSpeed;
 
+        // --- velocidade no chão (vetorial: curvas suaves, sem patinar nas diagonais)
+        const float acceleration = state.grounded ? controller.groundAcceleration : controller.airAcceleration;
+        const glm::vec2 horizontal = approach(glm::vec2(state.velocity), wish, acceleration * dt);
+        state.velocity.x = horizontal.x;
+        state.velocity.y = horizontal.y;
+
+        // --- pulo
         state.coyote = state.grounded ? controller.coyoteTime : std::max(state.coyote - dt, 0.0f);
         bool jumped = false;
         if (state.jumpBuffer > 0.0f && state.coyote > 0.0f) {
-            state.velocity.y = controller.jumpSpeed;
+            state.velocity.z = controller.jumpSpeed;
             ++state.jumps;
             state.jumpBuffer = 0.0f;
             state.coyote = 0.0f;
@@ -70,34 +119,44 @@ void stepCharacters(Scene& scene, float dt) {
             jumped = true;
         }
 
+        // --- gravidade
         if (state.grounded && !jumped) {
-            state.velocity.y = 0.0f; // apoiado: a gravidade não acumula (nem escorrega em rampas)
+            state.velocity.z = 0.0f; // apoiado: a gravidade não acumula (nem escorrega em rampas)
         } else {
             // Soltar o botão no meio da subida aumenta a gravidade: pulo de altura variável.
-            const bool rising = state.velocity.y > 0.0f;
+            const bool rising = state.velocity.z > 0.0f;
             if (!rising) {
                 state.launched = false;
             }
             const float gravity = (rising && !state.jumpHeld && !state.launched)
                                       ? controller.gravity * controller.jumpCutMultiplier
                                       : controller.gravity;
-            state.velocity.y = std::max(state.velocity.y - gravity * dt, -controller.maxFallSpeed);
+            state.velocity.z = std::max(state.velocity.z - gravity * dt, -controller.maxFallSpeed);
         }
 
-        // --- movimento com colisão (mover do Box2D: paredes, rampas, objetos)
-        const glm::vec2 scale{transform.scale};
-        const glm::vec2 offset = collider.offset * scale;
-        const glm::vec2 halfSize = glm::abs(collider.size * scale) * 0.5f;
-        glm::vec2 center = glm::vec2(transform.position) + offset;
-        physics->moveCharacter(scene, e, controller, state, center, halfSize, jumped, dt);
-        transform.position = glm::vec3(center - offset, planeZ);
+        // --- movimento com colisão (paredes, rampas, degraus, objetos, plataformas)
+        physics->moveCharacter(e, controller, state, transform.position, capsuleOf(registry, e, transform), jumped,
+                               dt);
+
+        // --- vira para onde anda (o modelo, filho ou na própria entidade, gira junto)
+        if (controller.faceMovement) {
+            const bool steering = glm::length(state.moveInput) > 0.1f;
+            const glm::vec2 direction = steering ? wish : glm::vec2(state.velocity);
+            if (glm::length(direction) > (steering ? 1e-3f : 0.5f)) {
+                // Modelos olham para -Y (para a câmera) na rotação 0.
+                const float target = glm::degrees(std::atan2(direction.x, -direction.y));
+                state.yaw = approachAngle(state.yaw, target, std::max(controller.turnSpeed, 1.0f) * dt);
+            }
+            transform.rotation.z = state.yaw;
+        }
 
         // --- caiu do mundo: volta ao início sem interpolar (teleporte)
-        if (transform.position.y < controller.killY) {
+        if (transform.position.z < controller.killZ) {
             transform.position = state.spawn;
             state.velocity = glm::vec3(0.0f);
             state.grounded = false;
-            physics->teleportCharacter(e, glm::vec2(state.spawn) + offset);
+            ++state.respawns;
+            physics->teleportCharacter(e, state.spawn);
             if (auto* interpolation = registry.try_get<InterpolationComponent>(e)) {
                 interpolation->previous = transform.position;
                 interpolation->render = transform.position;

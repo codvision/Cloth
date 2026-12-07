@@ -38,8 +38,9 @@ struct Environment {
     glm::vec3 sunDirection() const {
         const float az = glm::radians(sunAzimuthDegrees);
         const float el = glm::radians(sunElevationDegrees);
-        const glm::vec3 towardSun{std::cos(el) * std::sin(az), std::sin(el),
-                                  std::cos(el) * std::cos(az)};
+        // Z para cima; azimute 0 = sol atrás da câmera lateral (-Y), 90 = à direita (+X).
+        const glm::vec3 towardSun{std::cos(el) * std::sin(az), -std::cos(el) * std::cos(az),
+                                  std::sin(el)};
         return -towardSun;
     }
 };

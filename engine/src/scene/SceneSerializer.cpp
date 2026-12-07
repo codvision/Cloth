@@ -3,9 +3,13 @@
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
 
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -59,6 +63,12 @@ void read(const json& j, const char* key, bool& out) {
 void read(const json& j, const char* key, std::string& out) {
     if (const auto it = j.find(key); it != j.end() && it->is_string()) {
         out = it->get<std::string>();
+    }
+}
+
+void read(const json& j, const char* key, int& out) {
+    if (const auto it = j.find(key); it != j.end() && it->is_number()) {
+        out = static_cast<int>(it->get<double>());
     }
 }
 
@@ -120,7 +130,6 @@ void write(json& j, const AnimatorComponent& c) {
     j["loop"] = c.loop;
     j["crossfade"] = number(c.crossfade);
     j["followCharacter"] = c.followCharacter;
-    j["faceMovement"] = c.faceMovement;
     j["idleClip"] = c.idleClip;
     j["runClip"] = c.runClip;
     j["jumpClip"] = c.jumpClip;
@@ -132,7 +141,6 @@ void read(const json& j, AnimatorComponent& c) {
     read(j, "loop", c.loop);
     read(j, "crossfade", c.crossfade);
     read(j, "followCharacter", c.followCharacter);
-    read(j, "faceMovement", c.faceMovement);
     read(j, "idleClip", c.idleClip);
     read(j, "runClip", c.runClip);
     read(j, "jumpClip", c.jumpClip);
@@ -212,42 +220,58 @@ void read(const json& j, CharacterAudioComponent& c) {
     read(j, "pitchVariation", c.pitchVariation);
 }
 
-void write(json& j, const BoxCollider2DComponent& c) {
+void write(json& j, const BoxColliderComponent& c) {
     j["size"] = vec(c.size);
     j["offset"] = vec(c.offset);
     j["friction"] = number(c.friction);
     j["restitution"] = number(c.restitution);
 }
-void read(const json& j, BoxCollider2DComponent& c) {
+void read(const json& j, BoxColliderComponent& c) {
     read(j, "size", c.size);
     read(j, "offset", c.offset);
     read(j, "friction", c.friction);
     read(j, "restitution", c.restitution);
 }
 
-void write(json& j, const CircleCollider2DComponent& c) {
+void write(json& j, const SphereColliderComponent& c) {
     j["radius"] = number(c.radius);
     j["offset"] = vec(c.offset);
     j["friction"] = number(c.friction);
     j["restitution"] = number(c.restitution);
 }
-void read(const json& j, CircleCollider2DComponent& c) {
+void read(const json& j, SphereColliderComponent& c) {
     read(j, "radius", c.radius);
     read(j, "offset", c.offset);
     read(j, "friction", c.friction);
     read(j, "restitution", c.restitution);
 }
 
-void write(json& j, const RigidBody2DComponent& c) {
+void write(json& j, const CapsuleColliderComponent& c) {
+    j["radius"] = number(c.radius);
+    j["height"] = number(c.height);
+    j["offset"] = vec(c.offset);
+    j["friction"] = number(c.friction);
+    j["restitution"] = number(c.restitution);
+}
+void read(const json& j, CapsuleColliderComponent& c) {
+    read(j, "radius", c.radius);
+    read(j, "height", c.height);
+    read(j, "offset", c.offset);
+    read(j, "friction", c.friction);
+    read(j, "restitution", c.restitution);
+}
+
+void write(json& j, const RigidBodyComponent& c) {
     j["type"] = bodyTypeKey(c.type);
     j["mass"] = number(c.mass);
     j["gravityScale"] = number(c.gravityScale);
     j["linearDamping"] = number(c.linearDamping);
     j["angularDamping"] = number(c.angularDamping);
-    j["fixedRotation"] = c.fixedRotation;
+    j["lockRotation"] = c.lockRotation;
+    j["lockDepth"] = c.lockDepth;
     j["bullet"] = c.bullet;
 }
-void read(const json& j, RigidBody2DComponent& c) {
+void read(const json& j, RigidBodyComponent& c) {
     std::string type;
     read(j, "type", type);
     for (const BodyType candidate : {BodyType::Static, BodyType::Dynamic, BodyType::Kinematic}) {
@@ -259,7 +283,8 @@ void read(const json& j, RigidBody2DComponent& c) {
     read(j, "gravityScale", c.gravityScale);
     read(j, "linearDamping", c.linearDamping);
     read(j, "angularDamping", c.angularDamping);
-    read(j, "fixedRotation", c.fixedRotation);
+    read(j, "lockRotation", c.lockRotation);
+    read(j, "lockDepth", c.lockDepth);
     read(j, "bullet", c.bullet);
 }
 
@@ -274,9 +299,12 @@ void write(json& j, const CharacterControllerComponent& c) {
     j["jumpCutMultiplier"] = number(c.jumpCutMultiplier);
     j["coyoteTime"] = number(c.coyoteTime);
     j["jumpBufferTime"] = number(c.jumpBufferTime);
-    j["killY"] = number(c.killY);
+    j["killZ"] = number(c.killZ);
     j["maxSlope"] = number(c.maxSlope);
+    j["stepHeight"] = number(c.stepHeight);
     j["mass"] = number(c.mass);
+    j["faceMovement"] = c.faceMovement;
+    j["turnSpeed"] = number(c.turnSpeed);
 }
 void read(const json& j, CharacterControllerComponent& c) {
     read(j, "playerControlled", c.playerControlled);
@@ -289,43 +317,250 @@ void read(const json& j, CharacterControllerComponent& c) {
     read(j, "jumpCutMultiplier", c.jumpCutMultiplier);
     read(j, "coyoteTime", c.coyoteTime);
     read(j, "jumpBufferTime", c.jumpBufferTime);
-    read(j, "killY", c.killY);
+    read(j, "killZ", c.killZ);
     read(j, "maxSlope", c.maxSlope);
+    read(j, "stepHeight", c.stepHeight);
     read(j, "mass", c.mass);
+    read(j, "faceMovement", c.faceMovement);
+    read(j, "turnSpeed", c.turnSpeed);
 }
 
-void write(json& j, const SideCameraComponent& c) {
-    j["target"] = c.target.isNull() ? "" : c.target.toString();
-    j["primary"] = c.primary;
-    const SideCameraSettings& s = c.settings;
-    j["settings"] = {
-        {"distance", number(s.distance)},
-        {"height", number(s.height)},
-        {"lookAtHeight", number(s.lookAtHeight)},
-        {"lookAhead", number(s.lookAhead)},
-        {"followSharpness", number(s.followSharpness)},
-        {"verticalSharpness", number(s.verticalSharpness)},
-        {"lookAheadSharpness", number(s.lookAheadSharpness)},
-        {"fovYDegrees", number(s.fovYDegrees)},
-        {"nearZ", number(s.nearZ)},
-        {"farZ", number(s.farZ)},
+json writeFraming(const CameraFraming& f) {
+    return {
+        {"distance", number(f.distance)},     {"yaw", number(f.yaw)},
+        {"pitch", number(f.pitch)},           {"fov", number(f.fov)},
+        {"aimHeight", number(f.aimHeight)},   {"offset", vec(f.offset)},
+        {"depthFollow", number(f.depthFollow)}, {"aimInfluence", number(f.aimInfluence)},
+        {"lookAhead", number(f.lookAhead)},
     };
 }
-void read(const json& j, SideCameraComponent& c) {
+void readFraming(const json& j, const char* key, CameraFraming& f) {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_object()) {
+        return;
+    }
+    read(*it, "distance", f.distance);
+    read(*it, "yaw", f.yaw);
+    read(*it, "pitch", f.pitch);
+    read(*it, "fov", f.fov);
+    read(*it, "aimHeight", f.aimHeight);
+    read(*it, "offset", f.offset);
+    read(*it, "depthFollow", f.depthFollow);
+    read(*it, "aimInfluence", f.aimInfluence);
+    read(*it, "lookAhead", f.lookAhead);
+}
+
+void write(json& j, const CameraComponent& c) {
+    j["target"] = c.target.isNull() ? "" : c.target.toString();
+    j["primary"] = c.primary;
+    j["framing"] = writeFraming(c.framing);
+    const CameraFollow& f = c.follow;
+    j["follow"] = {
+        {"deadZone", vec(f.deadZone)},
+        {"lateralSharpness", number(f.lateralSharpness)},
+        {"verticalSharpness", number(f.verticalSharpness)},
+        {"depthSharpness", number(f.depthSharpness)},
+        {"rotationSharpness", number(f.rotationSharpness)},
+        {"lookAheadSharpness", number(f.lookAheadSharpness)},
+        {"handheld", number(f.handheld)},
+        {"handheldSpeed", number(f.handheldSpeed)},
+        {"roll", number(f.roll)},
+        {"nearZ", number(f.nearZ)},
+        {"farZ", number(f.farZ)},
+    };
+}
+void read(const json& j, CameraComponent& c) {
     c.target = readUuid(j, "target");
     read(j, "primary", c.primary);
-    if (const auto it = j.find("settings"); it != j.end() && it->is_object()) {
-        SideCameraSettings& s = c.settings;
-        read(*it, "distance", s.distance);
-        read(*it, "height", s.height);
-        read(*it, "lookAtHeight", s.lookAtHeight);
-        read(*it, "lookAhead", s.lookAhead);
-        read(*it, "followSharpness", s.followSharpness);
-        read(*it, "verticalSharpness", s.verticalSharpness);
-        read(*it, "lookAheadSharpness", s.lookAheadSharpness);
-        read(*it, "fovYDegrees", s.fovYDegrees);
-        read(*it, "nearZ", s.nearZ);
-        read(*it, "farZ", s.farZ);
+    readFraming(j, "framing", c.framing);
+    if (const auto it = j.find("follow"); it != j.end() && it->is_object()) {
+        CameraFollow& f = c.follow;
+        read(*it, "deadZone", f.deadZone);
+        read(*it, "lateralSharpness", f.lateralSharpness);
+        read(*it, "verticalSharpness", f.verticalSharpness);
+        read(*it, "depthSharpness", f.depthSharpness);
+        read(*it, "rotationSharpness", f.rotationSharpness);
+        read(*it, "lookAheadSharpness", f.lookAheadSharpness);
+        read(*it, "handheld", f.handheld);
+        read(*it, "handheldSpeed", f.handheldSpeed);
+        read(*it, "roll", f.roll);
+        read(*it, "nearZ", f.nearZ);
+        read(*it, "farZ", f.farZ);
+    }
+}
+
+void write(json& j, const CameraZoneComponent& c) {
+    j["size"] = vec(c.size);
+    j["priority"] = c.priority;
+    j["blendTime"] = number(c.blendTime);
+    j["mode"] = cameraModeKey(c.mode);
+    j["framing"] = writeFraming(c.framing);
+    j["fixedPosition"] = vec(c.fixedPosition);
+    j["railStart"] = vec(c.railStart);
+    j["railEnd"] = vec(c.railEnd);
+}
+void read(const json& j, CameraZoneComponent& c) {
+    read(j, "size", c.size);
+    read(j, "priority", c.priority);
+    read(j, "blendTime", c.blendTime);
+    std::string mode;
+    read(j, "mode", mode);
+    for (const CameraMode candidate : {CameraMode::Follow, CameraMode::Fixed, CameraMode::Rail}) {
+        if (mode == cameraModeKey(candidate)) {
+            c.mode = candidate;
+        }
+    }
+    readFraming(j, "framing", c.framing);
+    read(j, "fixedPosition", c.fixedPosition);
+    read(j, "railStart", c.railStart);
+    read(j, "railEnd", c.railEnd);
+}
+
+// ---------------------------------------------------------------------------
+// Migração da versão 1 (Y para cima, física 2D no plano XY, câmera lateral) para a 2
+// (Z para cima, física 3D). Feita no JSON, antes de ler os componentes: cenas e prefabs
+// antigos abrem iguais na tela.
+// ---------------------------------------------------------------------------
+float jsonFloat(const json& j, const char* key, float fallback) {
+    read(j, key, fallback);
+    return fallback;
+}
+
+glm::vec3 jsonVec3(const json& j, const char* key, glm::vec3 fallback) {
+    read(j, key, fallback);
+    return fallback;
+}
+
+glm::vec2 jsonVec2(const json& j, const char* key, glm::vec2 fallback) {
+    read(j, key, fallback);
+    return fallback;
+}
+
+// Rotação de +90° em X: (x, y, z) Y-up -> (x, -z, y) Z-up.
+glm::vec3 fromYUp(const glm::vec3& v) {
+    return {v.x, -v.z, v.y};
+}
+
+void migrateEntityV1(json& components) {
+    if (!components.is_object()) {
+        return;
+    }
+    auto has = [&](const char* key) { return components.contains(key) && components[key].is_object(); };
+
+    // Modelos que viravam sozinhos para o movimento: o giro vinha do jogo (rotação Y
+    // sobrescrita); agora quem gira é o personagem.
+    if (has("animator") && components["animator"].value("followCharacter", true) &&
+        components["animator"].value("faceMovement", true) && has("transform")) {
+        glm::vec3 rotation = jsonVec3(components["transform"], "rotation", glm::vec3(0.0f));
+        rotation.y = 0.0f;
+        components["transform"]["rotation"] = vec(rotation);
+    }
+
+    if (has("transform")) {
+        json& t = components["transform"];
+        const glm::vec3 position = jsonVec3(t, "position", glm::vec3(0.0f));
+        const glm::vec3 rotation = jsonVec3(t, "rotation", glm::vec3(0.0f));
+        const glm::vec3 scale = jsonVec3(t, "scale", glm::vec3(1.0f));
+        const glm::quat r = glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat q = r * glm::quat(glm::radians(rotation)) * glm::inverse(r);
+        TransformComponent converted;
+        converted.setFromMatrix(glm::translate(glm::mat4(1.0f), fromYUp(position)) * glm::mat4_cast(q) *
+                                glm::scale(glm::mat4(1.0f), glm::vec3(scale.x, scale.z, scale.y)));
+        // A escala sai positiva da matriz; espelhamentos antigos ficam como estavam.
+        converted.scale = {scale.x, scale.z, scale.y};
+        t["position"] = vec(converted.position);
+        t["rotation"] = vec(converted.rotation);
+        t["scale"] = vec(converted.scale);
+    }
+
+    const bool character = has("characterController");
+    if (has("boxCollider2D")) {
+        const json& old = components["boxCollider2D"];
+        const glm::vec2 size = jsonVec2(old, "size", glm::vec2(1.0f));
+        const glm::vec2 offset = jsonVec2(old, "offset", glm::vec2(0.0f));
+        if (character) {
+            components["capsuleCollider"] = {
+                {"radius", number(std::max(size.x * 0.5f, 0.05f))},
+                {"height", number(std::max(size.y, size.x))},
+                {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
+                {"friction", old.value("friction", 0.6)},
+                {"restitution", old.value("restitution", 0.0)},
+            };
+        } else {
+            // Em 2D a profundidade era infinita; em 3D vale a do objeto (1 unidade local,
+            // como a malha de cubo).
+            components["boxCollider"] = {
+                {"size", vec(glm::vec3(size.x, 1.0f, size.y))},
+                {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
+                {"friction", old.value("friction", 0.6)},
+                {"restitution", old.value("restitution", 0.0)},
+            };
+        }
+        components.erase("boxCollider2D");
+    }
+    if (has("circleCollider2D")) {
+        const json& old = components["circleCollider2D"];
+        const glm::vec2 offset = jsonVec2(old, "offset", glm::vec2(0.0f));
+        components["sphereCollider"] = {
+            {"radius", old.value("radius", 0.5)},
+            {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
+            {"friction", old.value("friction", 0.6)},
+            {"restitution", old.value("restitution", 0.0)},
+        };
+        components.erase("circleCollider2D");
+    }
+    if (has("rigidBody2D")) {
+        json body = components["rigidBody2D"];
+        body["lockRotation"] = body.value("fixedRotation", false);
+        body.erase("fixedRotation");
+        components["rigidBody"] = std::move(body);
+        components.erase("rigidBody2D");
+    }
+    if (character) {
+        json& c = components["characterController"];
+        if (c.contains("killY")) {
+            c["killZ"] = c["killY"];
+            c.erase("killY");
+        }
+    }
+    if (has("sideCamera")) {
+        const json& old = components["sideCamera"];
+        const json settings = old.contains("settings") && old["settings"].is_object() ? old["settings"] : json::object();
+        const float distance = jsonFloat(settings, "distance", 14.0f);
+        const float height = jsonFloat(settings, "height", 2.0f);
+        const float lookAtHeight = jsonFloat(settings, "lookAtHeight", 1.0f);
+        CameraComponent camera;
+        camera.target = readUuid(old, "target");
+        read(old, "primary", camera.primary);
+        camera.framing.distance = std::sqrt(distance * distance + (height - lookAtHeight) * (height - lookAtHeight));
+        camera.framing.pitch = glm::degrees(std::atan2(height - lookAtHeight, distance));
+        camera.framing.fov = jsonFloat(settings, "fovYDegrees", 38.0f);
+        camera.framing.aimHeight = lookAtHeight;
+        camera.framing.lookAhead = jsonFloat(settings, "lookAhead", 2.5f);
+        camera.framing.depthFollow = 1.0f; // a câmera antiga acompanhava o plano inteiro
+        camera.framing.aimInfluence = 0.0f;
+        camera.follow.deadZone = {0.0f, 0.0f};
+        camera.follow.lateralSharpness = jsonFloat(settings, "followSharpness", 5.0f);
+        camera.follow.verticalSharpness = jsonFloat(settings, "verticalSharpness", 3.0f);
+        camera.follow.lookAheadSharpness = jsonFloat(settings, "lookAheadSharpness", 1.5f);
+        camera.follow.handheld = 0.0f;
+        camera.follow.nearZ = jsonFloat(settings, "nearZ", 0.1f);
+        camera.follow.farZ = jsonFloat(settings, "farZ", 400.0f);
+        json converted = json::object();
+        write(converted, camera);
+        components["camera"] = std::move(converted);
+        components.erase("sideCamera");
+    }
+}
+
+void migrateEntitiesV1(json& entities) {
+    if (!entities.is_array()) {
+        return;
+    }
+    for (json& item : entities) {
+        if (item.is_object() && item.contains("components")) {
+            migrateEntityV1(item["components"]);
+        }
     }
 }
 
@@ -477,7 +712,6 @@ std::string SceneSerializer::toString(const Scene& scene) {
         {"format", kFormatName},
         {"version", kFormatVersion},
         {"name", scene.name()},
-        {"gameplayPlane", {{"z", number(scene.gameplayPlane().z)}}},
         {"environment", writeEnvironment(scene.environment())},
         {"physics", {{"gravity", vec(scene.physicsSettings().gravity)},
                      {"subSteps", scene.physicsSettings().subSteps}}},
@@ -487,7 +721,7 @@ std::string SceneSerializer::toString(const Scene& scene) {
 }
 
 bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::string* error) {
-    const json root = json::parse(text, nullptr, false);
+    json root = json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
         return fail(error, "O arquivo não é um JSON válido");
     }
@@ -501,18 +735,24 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
     }
 
     try {
+        if (version < 2 && root.contains("entities")) {
+            migrateEntitiesV1(root["entities"]);
+        }
         Scene loaded;
         read(root, "name", loaded.name());
-        if (const auto it = root.find("gameplayPlane"); it != root.end() && it->is_object()) {
-            read(*it, "z", loaded.gameplayPlane().z);
-        }
         if (const auto it = root.find("environment"); it != root.end() && it->is_object()) {
             readEnvironment(*it, loaded.environment());
         }
         if (const auto it = root.find("physics"); it != root.end() && it->is_object()) {
-            read(*it, "gravity", loaded.physicsSettings().gravity);
-            if (const auto steps = it->find("subSteps"); steps != it->end() && steps->is_number_integer()) {
-                loaded.physicsSettings().subSteps = std::clamp(steps->get<int>(), 1, 16);
+            if (version < 2) {
+                // Gravidade 2D (x, y) vira (x, 0, z); os sub-passos do Box2D não valem para a Jolt.
+                const glm::vec2 gravity = jsonVec2(*it, "gravity", glm::vec2(0.0f, -20.0f));
+                loaded.physicsSettings().gravity = {gravity.x, 0.0f, gravity.y};
+            } else {
+                read(*it, "gravity", loaded.physicsSettings().gravity);
+                if (const auto steps = it->find("subSteps"); steps != it->end() && steps->is_number_integer()) {
+                    loaded.physicsSettings().subSteps = std::clamp(steps->get<int>(), 1, 8);
+                }
             }
         }
         if (const auto it = root.find("entities"); it != root.end() && it->is_array()) {
@@ -574,7 +814,7 @@ std::string SceneSerializer::entitiesToString(const Scene& scene,
 std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view text,
                                                  std::string* error) {
     std::vector<Entity> roots;
-    const json root = json::parse(text, nullptr, false);
+    json root = json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object() ||
         root.value("format", std::string()) != kPrefabFormatName) {
         fail(error, "O conteúdo não é um prefab da IziEngine");
@@ -584,6 +824,9 @@ std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view 
     if (items == root.end() || !items->is_array()) {
         fail(error, "O prefab não tem entidades");
         return roots;
+    }
+    if (root.value("version", 1) < 2) {
+        migrateEntitiesV1(*items);
     }
     try {
         // Valida tudo antes de mexer na cena.
@@ -607,7 +850,7 @@ std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view 
             } else {
                 roots.push_back(entity);
             }
-            if (auto* camera = entity.tryGet<SideCameraComponent>()) {
+            if (auto* camera = entity.tryGet<CameraComponent>()) {
                 if (const auto it = remap.find(camera->target); it != remap.end()) {
                     camera->target = it->second;
                 }

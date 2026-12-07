@@ -3,15 +3,36 @@
 #include "izi/core/Log.h"
 #include "izi/scene/Scene.h"
 
-#include <box2d/box2d.h>
+// A Jolt só aparece aqui. As definições JPH_* vêm do alvo Jolt (CMake).
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -19,103 +40,110 @@ namespace izi {
 
 namespace {
 
-// Categorias de colisão: o mover dos personagens consulta cenário e corpos dinâmicos,
-// e o corpo cinemático de cada personagem só existe para os dinâmicos baterem nele.
-constexpr std::uint64_t kWorldCategory = 1u << 0;     // estáticos e cinemáticos
-constexpr std::uint64_t kDynamicCategory = 1u << 1;
-constexpr std::uint64_t kCharacterCategory = 1u << 2;
+// Camadas de objeto: o personagem é um "CharacterVirtual" (consultas de colisão, sem
+// corpo); o corpo interno dele (CHARACTER) só existe para os dinâmicos baterem nele.
+namespace Layers {
+constexpr JPH::ObjectLayer kStatic = 0;
+constexpr JPH::ObjectLayer kMoving = 1;    // dinâmicos e cinemáticos
+constexpr JPH::ObjectLayer kCharacter = 2;
+constexpr JPH::uint kCount = 3;
+} // namespace Layers
 
-constexpr float kMinExtent = 0.005f;   // caixas mais finas que isso viram isso
-constexpr float kContactSkin = 0.03f;  // folga para detectar paredes e chão encostados
-constexpr float kSnapDistance = 0.3f;  // gruda no chão ao descer rampas e degraus baixos
-constexpr int kMaxPlanes = 16;
+namespace BroadLayers {
+constexpr JPH::BroadPhaseLayer kNonMoving{0};
+constexpr JPH::BroadPhaseLayer kMoving{1};
+constexpr JPH::uint kCount = 2;
+} // namespace BroadLayers
 
-// b2Pos é b2Vec2 em precisão simples (o padrão) e double no modo de mundos grandes.
-b2Pos toPos(glm::vec2 v) {
-    return b2ToPos(b2Vec2{v.x, v.y});
+constexpr float kMinExtent = 0.005f; // caixas mais finas que isso viram isso
+
+JPH::Vec3 toJ(const glm::vec3& v) {
+    return {v.x, v.y, v.z};
 }
-glm::vec2 toGlm(b2Vec2 v) {
-    return {v.x, v.y};
+JPH::RVec3 toJR(const glm::vec3& v) {
+    return JPH::RVec3(v.x, v.y, v.z);
 }
-#if defined(BOX2D_DOUBLE_PRECISION)
-glm::vec2 toGlm(b2Pos p) {
-    return toGlm(b2ToVec2(p));
+JPH::Quat toJ(const glm::quat& q) {
+    return JPH::Quat(q.x, q.y, q.z, q.w).Normalized();
+}
+glm::vec3 toGlm(JPH::Vec3Arg v) {
+    return {v.GetX(), v.GetY(), v.GetZ()};
+}
+#ifdef JPH_DOUBLE_PRECISION
+glm::vec3 toGlm(JPH::RVec3Arg v) {
+    return {static_cast<float>(v.GetX()), static_cast<float>(v.GetY()), static_cast<float>(v.GetZ())};
 }
 #endif
-b2Vec2 toB2(glm::vec2 v) {
-    return b2Vec2{v.x, v.y};
+glm::quat toGlm(JPH::QuatArg q) {
+    return glm::quat(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
 }
 
-void* entityToUserData(entt::entity e) {
-    return reinterpret_cast<void*>(static_cast<std::uintptr_t>(entt::to_integral(e)) + 1u);
+JPH::uint64 toUserData(entt::entity e) {
+    return static_cast<JPH::uint64>(entt::to_integral(e)) + 1u;
 }
-entt::entity userDataToEntity(void* data) {
-    const auto value = reinterpret_cast<std::uintptr_t>(data);
-    return value == 0 ? entt::entity{entt::null}
-                      : static_cast<entt::entity>(static_cast<entt::id_type>(value - 1u));
+entt::entity fromUserData(JPH::uint64 data) {
+    return data == 0 ? entt::entity{entt::null} : static_cast<entt::entity>(static_cast<entt::id_type>(data - 1u));
 }
 
-// Pose 2D de uma matriz do mundo: posição XY, ângulo em Z e escala XY.
-struct Pose2D {
-    glm::vec2 position{0.0f};
-    float angle = 0.0f; // radianos
-    glm::vec2 scale{1.0f};
+// Inicialização global da Jolt: uma vez por processo (a Factory e os tipos registrados
+// valem para todos os mundos).
+void initJolt() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        JPH::RegisterDefaultAllocator();
+        JPH::Factory::sInstance = new JPH::Factory();
+        JPH::RegisterTypes();
+    });
+}
+
+// Pose de uma matriz do mundo: posição, rotação e escala (sem cisalhamento).
+struct Pose {
+    glm::vec3 position{0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 scale{1.0f};
 };
 
-Pose2D poseOf(const glm::mat4& world) {
-    Pose2D pose;
-    pose.position = {world[3].x, world[3].y};
-    pose.angle = std::atan2(world[0].y, world[0].x);
-    pose.scale = {glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1]))};
+Pose poseOf(const glm::mat4& world) {
+    Pose pose;
+    pose.position = glm::vec3(world[3]);
+    glm::vec3 axes[3] = {glm::vec3(world[0]), glm::vec3(world[1]), glm::vec3(world[2])};
+    for (int i = 0; i < 3; ++i) {
+        pose.scale[i] = glm::length(axes[i]);
+        if (pose.scale[i] > 1e-8f) {
+            axes[i] /= pose.scale[i];
+        }
+    }
+    if (glm::dot(glm::cross(axes[0], axes[1]), axes[2]) < 0.0f) {
+        axes[0] = -axes[0]; // espelhado: a física usa só o tamanho
+    }
+    pose.rotation = glm::normalize(glm::quat_cast(glm::mat3(axes[0], axes[1], axes[2])));
     return pose;
 }
 
-float wrapAngle(float radians) {
-    return std::remainder(radians, glm::two_pi<float>());
-}
-
-DepthLayer layerOf(const entt::registry& registry, entt::entity handle) {
-    const auto* layer = registry.try_get<LayerComponent>(handle);
-    return layer ? layer->layer : DepthLayer::Gameplay;
+bool samePose(const Pose& a, const Pose& b) {
+    return glm::distance(a.position, b.position) < 1e-5f && std::abs(glm::dot(a.rotation, b.rotation)) > 1.0f - 1e-7f;
 }
 
 struct BodyRecord {
-    b2BodyId body = b2_nullBodyId;
+    JPH::BodyID body;
     std::vector<float> signature; // muda = recria o corpo
     BodyType type = BodyType::Static;
-    bool character = false;
-    Pose2D pose;                  // estáticos/cinemáticos: última pose aplicada
-    glm::vec2 writtenPosition{0.0f}; // dinâmicos: o que foi escrito na transformação
-    float writtenAngle = 0.0f;       // graus
+    Pose pose;                       // estáticos/cinemáticos: última pose aplicada
+    glm::vec3 writtenPosition{0.0f}; // dinâmicos: o que foi escrito na transformação
+    glm::vec3 writtenRotation{0.0f}; // graus
     std::uint64_t seen = 0;
-    // Personagens: o que está embaixo (plataformas que se movem carregam o personagem).
-    b2BodyId ground = b2_nullBodyId;
-    b2Vec2 groundLocal{0.0f, 0.0f}; // ponto de apoio no espaço do corpo
 };
 
-struct PlaneHit {
-    b2CollisionPlane plane;
-    b2ShapeId shape;
-    glm::vec2 point; // no mundo
+struct CharacterRecord {
+    JPH::Ref<JPH::CharacterVirtual> character;
+    std::vector<float> signature;
 };
 
-struct PlaneCollector {
-    glm::vec2 origin{0.0f};
-    std::vector<PlaneHit>* out = nullptr;
+// Consultas (raio, personagem) que ignoram os corpos internos dos personagens.
+class WorldOnlyLayerFilter final : public JPH::ObjectLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != Layers::kCharacter; }
 };
-
-bool collectPlane(b2ShapeId shapeId, const b2PlaneResult* result, void* context) {
-    auto& collector = *static_cast<PlaneCollector*>(context);
-    if (!result->hit || collector.out->size() >= static_cast<std::size_t>(kMaxPlanes)) {
-        return true;
-    }
-    PlaneHit hit;
-    hit.plane = {result->plane, FLT_MAX, 0.0f, true};
-    hit.shape = shapeId;
-    hit.point = collector.origin + toGlm(result->point);
-    collector.out->push_back(hit);
-    return true;
-}
 
 } // namespace
 
@@ -139,48 +167,52 @@ const char* bodyTypeLabel(BodyType type) {
 
 struct PhysicsWorld::Impl {
     PhysicsSettings settings;
-    b2WorldId world = b2_nullWorldId;
+    JPH::BroadPhaseLayerInterfaceTable broadPhaseLayers{Layers::kCount, BroadLayers::kCount};
+    JPH::ObjectLayerPairFilterTable layerPairs{Layers::kCount};
+    std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> objectVsBroadPhase;
+    std::unique_ptr<JPH::TempAllocatorImpl> temp;
+    std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
+    std::unique_ptr<JPH::PhysicsSystem> system;
+    // Depois do system: são destruídos antes dele.
     std::unordered_map<entt::entity, BodyRecord> bodies;
+    std::unordered_map<entt::entity, CharacterRecord> characters;
     std::uint64_t frame = 0;
-    std::vector<PlaneHit> planes;
+    bool optimized = false;
+    WorldOnlyLayerFilter worldOnly;
 
-    b2QueryFilter moverFilter() const {
-        b2QueryFilter filter = b2DefaultQueryFilter();
-        filter.categoryBits = kCharacterCategory;
-        filter.maskBits = kWorldCategory | kDynamicCategory;
-        return filter;
-    }
-
-    void collide(glm::vec2 center, const b2Capsule& capsule, std::vector<PlaneHit>& out) const {
-        out.clear();
-        PlaneCollector collector{center, &out};
-        b2World_CollideMover(world, toPos(center), &capsule, moverFilter(), collectPlane, &collector);
-    }
+    JPH::BodyInterface& bodyInterface() { return system->GetBodyInterface(); }
 
     void destroy(BodyRecord& record) {
-        if (b2Body_IsValid(record.body)) {
-            b2DestroyBody(record.body);
+        if (!record.body.IsInvalid()) {
+            bodyInterface().RemoveBody(record.body);
+            bodyInterface().DestroyBody(record.body);
         }
-        record.body = b2_nullBodyId;
+        record.body = JPH::BodyID();
     }
 
     // Descrição de tudo o que exige recriar o corpo se mudar.
-    static std::vector<float> signatureOf(const RigidBody2DComponent* rb, const BoxCollider2DComponent* box,
-                                          const CircleCollider2DComponent* circle, glm::vec2 scale) {
+    static std::vector<float> signatureOf(const RigidBodyComponent* rb, const BoxColliderComponent* box,
+                                          const SphereColliderComponent* sphere, const CapsuleColliderComponent* capsule,
+                                          const glm::vec3& scale) {
         std::vector<float> s;
-        s.reserve(24);
+        s.reserve(40);
         s.push_back(rb ? static_cast<float>(rb->type) : -1.0f);
         if (rb) {
             s.insert(s.end(), {rb->mass, rb->gravityScale, rb->linearDamping, rb->angularDamping,
-                               rb->fixedRotation ? 1.0f : 0.0f, rb->bullet ? 1.0f : 0.0f});
+                               rb->lockRotation ? 1.0f : 0.0f, rb->lockDepth ? 1.0f : 0.0f, rb->bullet ? 1.0f : 0.0f});
         }
+        s.insert(s.end(), {scale.x, scale.y, scale.z});
         if (box) {
-            s.insert(s.end(), {1.0f, box->size.x * scale.x, box->size.y * scale.y, box->offset.x * scale.x,
-                               box->offset.y * scale.y, box->friction, box->restitution});
+            s.insert(s.end(), {1.0f, box->size.x, box->size.y, box->size.z, box->offset.x, box->offset.y,
+                               box->offset.z, box->friction, box->restitution});
         }
-        if (circle) {
-            s.insert(s.end(), {2.0f, circle->radius * std::max(scale.x, scale.y), circle->offset.x * scale.x,
-                               circle->offset.y * scale.y, circle->friction, circle->restitution});
+        if (sphere) {
+            s.insert(s.end(), {2.0f, sphere->radius, sphere->offset.x, sphere->offset.y, sphere->offset.z,
+                               sphere->friction, sphere->restitution});
+        }
+        if (capsule) {
+            s.insert(s.end(), {3.0f, capsule->radius, capsule->height, capsule->offset.x, capsule->offset.y,
+                               capsule->offset.z, capsule->friction, capsule->restitution});
         }
         for (float& v : s) {
             v = std::round(v * 1e4f) / 1e4f; // ruído de float não recria corpos
@@ -188,182 +220,264 @@ struct PhysicsWorld::Impl {
         return s;
     }
 
-    b2BodyId createBody(entt::entity e, const Pose2D& pose, const RigidBody2DComponent* rb,
-                        const BoxCollider2DComponent* box, const CircleCollider2DComponent* circle) {
-        const BodyType type = rb ? rb->type : BodyType::Static;
-        b2BodyDef def = b2DefaultBodyDef();
-        def.type = type == BodyType::Dynamic     ? b2_dynamicBody
-                   : type == BodyType::Kinematic ? b2_kinematicBody
-                                                 : b2_staticBody;
-        def.position = toPos(pose.position);
-        def.rotation = b2MakeRot(pose.angle);
-        def.userData = entityToUserData(e);
-        if (rb) {
-            def.gravityScale = rb->gravityScale;
-            def.linearDamping = std::max(rb->linearDamping, 0.0f);
-            def.angularDamping = std::max(rb->angularDamping, 0.0f);
-            def.motionLocks.angularZ = rb->fixedRotation;
-            def.isBullet = rb->bullet;
-            // Colisão contínua mais cedo que o padrão (0,5): caixas caindo rápido não afundam
-            // no chão por um quadro. Jogos de câmera lateral têm poucos corpos: custa pouco.
-            def.safetyFactor = 0.1f;
+    // Cápsula em pé (Z). A da Jolt é deitada em Y: gira 90° em X.
+    static JPH::RefConst<JPH::Shape> uprightCapsule(float radius, float height) {
+        radius = std::max(radius, kMinExtent);
+        const float halfCylinder = height * 0.5f - radius;
+        if (halfCylinder <= 1e-3f) {
+            return new JPH::SphereShape(radius);
         }
-        const b2BodyId body = b2CreateBody(world, &def);
-
-        // Densidade a partir da massa desejada: designers pensam em kg, não em kg/m².
-        float area = 0.0f;
-        glm::vec2 half{0.0f};
-        float radius = 0.0f;
-        if (box) {
-            half = glm::max(glm::abs(box->size * pose.scale) * 0.5f, glm::vec2(kMinExtent));
-            area += 4.0f * half.x * half.y;
-        }
-        if (circle) {
-            radius = std::max(std::abs(circle->radius) * std::max(pose.scale.x, pose.scale.y), kMinExtent);
-            area += glm::pi<float>() * radius * radius;
-        }
-        const float density = (rb && type == BodyType::Dynamic && area > 0.0f) ? std::max(rb->mass, 0.01f) / area
-                                                                                : 1.0f;
-        auto shapeDef = [&](float friction, float restitution) {
-            b2ShapeDef shape = b2DefaultShapeDef();
-            shape.density = density;
-            shape.material.friction = std::max(friction, 0.0f);
-            shape.material.restitution = std::clamp(restitution, 0.0f, 1.0f);
-            shape.filter.categoryBits = type == BodyType::Dynamic ? kDynamicCategory : kWorldCategory;
-            shape.filter.maskBits = kWorldCategory | kDynamicCategory | kCharacterCategory;
-            return shape;
-        };
-        if (box) {
-            const b2ShapeDef shape = shapeDef(box->friction, box->restitution);
-            const b2Polygon polygon =
-                b2MakeOffsetBox(half.x, half.y, toB2(box->offset * pose.scale), b2Rot_identity);
-            b2CreatePolygonShape(body, &shape, &polygon);
-        }
-        if (circle) {
-            const b2ShapeDef shape = shapeDef(circle->friction, circle->restitution);
-            const b2Circle disc{toB2(circle->offset * pose.scale), radius};
-            b2CreateCircleShape(body, &shape, &disc);
-        }
-        return body;
+        JPH::RotatedTranslatedShapeSettings rotated(JPH::Vec3::sZero(),
+                                                     JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::JPH_PI * 0.5f),
+                                                     new JPH::CapsuleShape(halfCylinder, radius));
+        return rotated.Create().Get();
     }
 
-    BodyRecord& characterRecord(entt::entity e, glm::vec2 center, glm::vec2 halfSize) {
-        BodyRecord& record = bodies[e];
-        const std::vector<float> signature{-2.0f, halfSize.x, halfSize.y};
-        if (!b2Body_IsValid(record.body) || record.signature != signature) {
-            destroy(record);
-            b2BodyDef def = b2DefaultBodyDef();
-            def.type = b2_kinematicBody;
-            def.position = toPos(center);
-            def.userData = entityToUserData(e);
-            record.body = b2CreateBody(world, &def);
-            b2ShapeDef shape = b2DefaultShapeDef();
-            shape.filter.categoryBits = kCharacterCategory;
-            shape.filter.maskBits = kDynamicCategory;
-            const float r = std::min(halfSize.x, halfSize.y);
-            const b2Capsule capsule{{0.0f, -(halfSize.y - r)}, {0.0f, halfSize.y - r}, r * 0.95f};
-            b2CreateCapsuleShape(record.body, &shape, &capsule);
-            record.signature = signature;
-            record.character = true;
+    static JPH::RefConst<JPH::Shape> buildShape(const Pose& pose, const BoxColliderComponent* box,
+                                                const SphereColliderComponent* sphere,
+                                                const CapsuleColliderComponent* capsule, float& friction,
+                                                float& restitution) {
+        struct Part {
+            JPH::RefConst<JPH::Shape> shape;
+            glm::vec3 offset;
+        };
+        std::vector<Part> parts;
+        const glm::vec3 scale = glm::abs(pose.scale);
+        float frictionSum = 0.0f;
+        float restitutionMax = 0.0f;
+        if (box) {
+            const glm::vec3 half = glm::max(glm::abs(box->size * scale) * 0.5f, glm::vec3(kMinExtent));
+            const float convex = std::min(JPH::cDefaultConvexRadius, std::min({half.x, half.y, half.z}) * 0.5f);
+            parts.push_back({new JPH::BoxShape(toJ(half), convex), box->offset * scale});
+            frictionSum += box->friction;
+            restitutionMax = std::max(restitutionMax, box->restitution);
         }
-        record.seen = frame;
-        return record;
+        if (sphere) {
+            const float radius = std::max(std::abs(sphere->radius) * std::max({scale.x, scale.y, scale.z}), kMinExtent);
+            parts.push_back({new JPH::SphereShape(radius), sphere->offset * scale});
+            frictionSum += sphere->friction;
+            restitutionMax = std::max(restitutionMax, sphere->restitution);
+        }
+        if (capsule) {
+            parts.push_back({uprightCapsule(std::abs(capsule->radius) * std::max(scale.x, scale.y),
+                                            std::abs(capsule->height) * scale.z),
+                             capsule->offset * scale});
+            frictionSum += capsule->friction;
+            restitutionMax = std::max(restitutionMax, capsule->restitution);
+        }
+        friction = std::max(frictionSum / static_cast<float>(std::max<std::size_t>(parts.size(), 1)), 0.0f);
+        restitution = std::clamp(restitutionMax, 0.0f, 1.0f);
+        if (parts.size() == 1 && glm::dot(parts[0].offset, parts[0].offset) < 1e-10f) {
+            return parts[0].shape;
+        }
+        JPH::StaticCompoundShapeSettings compound;
+        for (const Part& part : parts) {
+            compound.AddShape(toJ(part.offset), JPH::Quat::sIdentity(), part.shape);
+        }
+        const JPH::ShapeSettings::ShapeResult result = compound.Create();
+        if (result.HasError()) {
+            log::warn("Física: forma composta inválida ({})", result.GetError().c_str());
+            return parts[0].shape;
+        }
+        return result.Get();
+    }
+
+    JPH::BodyID createBody(entt::entity e, const Pose& pose, const RigidBodyComponent* rb,
+                           const BoxColliderComponent* box, const SphereColliderComponent* sphere,
+                           const CapsuleColliderComponent* capsule) {
+        const BodyType type = rb ? rb->type : BodyType::Static;
+        float friction = 0.6f;
+        float restitution = 0.0f;
+        const JPH::RefConst<JPH::Shape> shape = buildShape(pose, box, sphere, capsule, friction, restitution);
+        const JPH::EMotionType motion = type == BodyType::Dynamic     ? JPH::EMotionType::Dynamic
+                                        : type == BodyType::Kinematic ? JPH::EMotionType::Kinematic
+                                                                      : JPH::EMotionType::Static;
+        JPH::BodyCreationSettings bodySettings(shape, toJR(pose.position), toJ(pose.rotation), motion,
+                                           type == BodyType::Static ? Layers::kStatic : Layers::kMoving);
+        bodySettings.mUserData = toUserData(e);
+        bodySettings.mFriction = friction;
+        bodySettings.mRestitution = restitution;
+        if (rb && type == BodyType::Dynamic) {
+            bodySettings.mGravityFactor = rb->gravityScale;
+            bodySettings.mLinearDamping = std::clamp(rb->linearDamping, 0.0f, 1.0f);
+            bodySettings.mAngularDamping = std::clamp(rb->angularDamping, 0.0f, 1.0f);
+            // Designers pensam em kg, não em densidade.
+            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            bodySettings.mMassPropertiesOverride.mMass = std::max(rb->mass, 0.01f);
+            bodySettings.mMotionQuality = rb->bullet ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+            using D = JPH::EAllowedDOFs;
+            D dofs = D::All;
+            if (rb->lockDepth) {
+                dofs = rb->lockRotation ? (D::TranslationX | D::TranslationZ)
+                                        : (D::TranslationX | D::TranslationZ | D::RotationY);
+            } else if (rb->lockRotation) {
+                dofs = D::TranslationX | D::TranslationY | D::TranslationZ;
+            }
+            bodySettings.mAllowedDOFs = dofs;
+        }
+        if (type == BodyType::Kinematic) {
+            bodySettings.mAllowSleeping = false;
+        }
+        return bodyInterface().CreateAndAddBody(bodySettings, type == BodyType::Static ? JPH::EActivation::DontActivate
+                                                                                   : JPH::EActivation::Activate);
+    }
+
+    JPH::CharacterVirtual& characterFor(entt::entity e, const CharacterControllerComponent& controller,
+                                        const CharacterCapsule& capsule, const glm::vec3& position) {
+        CharacterRecord& record = characters[e];
+        const float radius = std::max(capsule.radius, 0.05f);
+        const float height = std::max(capsule.height, radius * 2.0f + 0.01f);
+        std::vector<float> signature{radius, height, capsule.offset.x, capsule.offset.y, capsule.offset.z};
+        for (float& v : signature) {
+            v = std::round(v * 1e4f) / 1e4f;
+        }
+        if (record.character == nullptr || record.signature != signature) {
+            const glm::vec3 previous =
+                record.character != nullptr ? toGlm(record.character->GetPosition()) : position;
+            record.character = nullptr; // remove o corpo interno antigo antes de criar outro
+
+            const JPH::RefConst<JPH::Shape> shape = uprightCapsule(radius, height);
+            JPH::Ref<JPH::CharacterVirtualSettings> characterSettings = new JPH::CharacterVirtualSettings();
+            characterSettings->mUp = JPH::Vec3::sAxisZ();
+            characterSettings->mShape = shape;
+            characterSettings->mShapeOffset = toJ(capsule.offset);
+            // Só contatos abaixo do centro da esfera de baixo sustentam o personagem.
+            const float halfCylinder = height * 0.5f - radius;
+            characterSettings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisZ(), -(capsule.offset.z - halfCylinder));
+            characterSettings->mInnerBodyShape = shape;
+            characterSettings->mInnerBodyLayer = Layers::kCharacter;
+            characterSettings->mEnhancedInternalEdgeRemoval = true;
+            record.character = new JPH::CharacterVirtual(characterSettings, toJR(previous), JPH::Quat::sIdentity(),
+                                                         toUserData(e), system.get());
+            record.signature = std::move(signature);
+        }
+        JPH::CharacterVirtual& character = *record.character;
+        character.SetMaxSlopeAngle(glm::radians(std::clamp(controller.maxSlope, 1.0f, 89.0f)));
+        character.SetMass(std::max(controller.mass, 1.0f));
+        character.SetMaxStrength(std::max(controller.mass, 1.0f) * 6.0f);
+        return character;
     }
 };
 
-PhysicsWorld::PhysicsWorld(const PhysicsSettings& settings) : impl_(std::make_unique<Impl>()) {
-    impl_->settings = settings;
-    b2WorldDef def = b2DefaultWorldDef();
-    def.gravity = toB2(settings.gravity);
-    impl_->world = b2CreateWorld(&def);
+// A Jolt precisa estar inicializada antes de qualquer membro do Impl (alocadores).
+PhysicsWorld::PhysicsWorld(const PhysicsSettings& settings) : impl_((initJolt(), std::make_unique<Impl>())) {
+    Impl& self = *impl_;
+    self.settings = settings;
+
+    self.broadPhaseLayers.MapObjectToBroadPhaseLayer(Layers::kStatic, BroadLayers::kNonMoving);
+    self.broadPhaseLayers.MapObjectToBroadPhaseLayer(Layers::kMoving, BroadLayers::kMoving);
+    self.broadPhaseLayers.MapObjectToBroadPhaseLayer(Layers::kCharacter, BroadLayers::kMoving);
+    self.layerPairs.EnableCollision(Layers::kMoving, Layers::kStatic);
+    self.layerPairs.EnableCollision(Layers::kMoving, Layers::kMoving);
+    self.layerPairs.EnableCollision(Layers::kCharacter, Layers::kMoving);
+    self.objectVsBroadPhase = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(
+        self.broadPhaseLayers, BroadLayers::kCount, self.layerPairs, Layers::kCount);
+
+    self.temp = std::make_unique<JPH::TempAllocatorImpl>(8 * 1024 * 1024);
+    self.jobs = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+    self.system = std::make_unique<JPH::PhysicsSystem>();
+    self.system->Init(16384, 0, 16384, 8192, self.broadPhaseLayers, *self.objectVsBroadPhase, self.layerPairs);
+    self.system->SetGravity(toJ(settings.gravity));
 }
 
 PhysicsWorld::~PhysicsWorld() {
-    if (b2World_IsValid(impl_->world)) {
-        b2DestroyWorld(impl_->world);
+    Impl& self = *impl_;
+    self.characters.clear();
+    for (auto& [e, record] : self.bodies) {
+        self.destroy(record);
     }
+    self.bodies.clear();
 }
 
 namespace {
-b2BodyId dynamicBody(const std::unordered_map<entt::entity, BodyRecord>& bodies, entt::entity e) {
+JPH::BodyID dynamicBody(const std::unordered_map<entt::entity, BodyRecord>& bodies, entt::entity e) {
     const auto it = bodies.find(e);
-    if (it == bodies.end() || it->second.character || it->second.type != BodyType::Dynamic ||
-        !b2Body_IsValid(it->second.body)) {
-        return b2_nullBodyId;
+    if (it == bodies.end() || it->second.type != BodyType::Dynamic) {
+        return JPH::BodyID();
     }
     return it->second.body;
 }
 } // namespace
 
-std::optional<glm::vec2> PhysicsWorld::velocity(entt::entity e) const {
-    const b2BodyId body = dynamicBody(impl_->bodies, e);
-    if (B2_IS_NULL(body)) {
+std::optional<glm::vec3> PhysicsWorld::velocity(entt::entity e) const {
+    const JPH::BodyID body = dynamicBody(impl_->bodies, e);
+    if (body.IsInvalid()) {
         return std::nullopt;
     }
-    const b2Vec2 v = b2Body_GetLinearVelocity(body);
-    return glm::vec2{v.x, v.y};
+    return toGlm(impl_->system->GetBodyInterface().GetLinearVelocity(body));
 }
 
-bool PhysicsWorld::setVelocity(entt::entity e, glm::vec2 velocity) {
-    const b2BodyId body = dynamicBody(impl_->bodies, e);
-    if (B2_IS_NULL(body)) {
+bool PhysicsWorld::setVelocity(entt::entity e, const glm::vec3& velocity) {
+    const JPH::BodyID body = dynamicBody(impl_->bodies, e);
+    if (body.IsInvalid()) {
         return false;
     }
-    b2Body_SetLinearVelocity(body, toB2(velocity));
-    b2Body_SetAwake(body, true);
+    impl_->bodyInterface().SetLinearVelocity(body, toJ(velocity)); // também acorda o corpo
     return true;
 }
 
-bool PhysicsWorld::applyImpulse(entt::entity e, glm::vec2 impulse) {
-    const b2BodyId body = dynamicBody(impl_->bodies, e);
-    if (B2_IS_NULL(body)) {
+bool PhysicsWorld::applyImpulse(entt::entity e, const glm::vec3& impulse) {
+    const JPH::BodyID body = dynamicBody(impl_->bodies, e);
+    if (body.IsInvalid()) {
         return false;
     }
-    b2Body_ApplyLinearImpulseToCenter(body, toB2(impulse), true);
+    impl_->bodyInterface().AddImpulse(body, toJ(impulse));
     return true;
 }
 
 std::size_t PhysicsWorld::bodyCount() const {
-    return impl_->bodies.size();
+    return impl_->bodies.size() + impl_->characters.size();
 }
 
-void PhysicsWorld::setGravity(glm::vec2 gravity) {
+void PhysicsWorld::setGravity(const glm::vec3& gravity) {
     impl_->settings.gravity = gravity;
-    b2World_SetGravity(impl_->world, toB2(gravity));
+    impl_->system->SetGravity(toJ(gravity));
+    // Corpos parados não percebem a gravidade nova sozinhos.
+    for (auto& [e, record] : impl_->bodies) {
+        if (record.type == BodyType::Dynamic) {
+            impl_->bodyInterface().ActivateBody(record.body);
+        }
+    }
+}
+
+glm::vec3 PhysicsWorld::gravity() const {
+    return impl_->settings.gravity;
 }
 
 void PhysicsWorld::sync(Scene& scene, float dt) {
     Impl& self = *impl_;
     ++self.frame;
     entt::registry& registry = scene.registry();
+    JPH::BodyInterface& bodies = self.bodyInterface();
 
     for (auto [e, transform] : registry.view<TransformComponent>(entt::exclude<CharacterControllerComponent>).each()) {
-        const auto* box = registry.try_get<BoxCollider2DComponent>(e);
-        const auto* circle = registry.try_get<CircleCollider2DComponent>(e);
-        if ((!box && !circle) || layerOf(registry, e) != DepthLayer::Gameplay) {
+        const auto* box = registry.try_get<BoxColliderComponent>(e);
+        const auto* sphere = registry.try_get<SphereColliderComponent>(e);
+        const auto* capsule = registry.try_get<CapsuleColliderComponent>(e);
+        if (!box && !sphere && !capsule) {
             continue;
         }
-        const auto* rb = registry.try_get<RigidBody2DComponent>(e);
+        const auto* rb = registry.try_get<RigidBodyComponent>(e);
         const BodyType type = rb ? rb->type : BodyType::Static;
-        const Pose2D pose = poseOf(scene.worldMatrix(e, false));
-        const std::vector<float> signature = Impl::signatureOf(rb, box, circle, pose.scale);
+        const Pose pose = poseOf(scene.worldMatrix(e, false));
+        const std::vector<float> signature = Impl::signatureOf(rb, box, sphere, capsule, pose.scale);
 
         auto [it, inserted] = self.bodies.try_emplace(e);
         BodyRecord& record = it->second;
         record.seen = self.frame;
-        if (inserted || record.signature != signature || !b2Body_IsValid(record.body)) {
+        if (inserted || record.signature != signature || record.body.IsInvalid()) {
             self.destroy(record);
-            record.body = self.createBody(e, pose, rb, box, circle);
+            record.body = self.createBody(e, pose, rb, box, sphere, capsule);
             record.signature = signature;
             record.type = type;
             record.pose = pose;
-            record.writtenPosition = glm::vec2(transform.position);
-            record.writtenAngle = transform.rotation.z;
+            record.writtenPosition = transform.position;
+            record.writtenRotation = transform.rotation;
             if (type != BodyType::Static && !registry.all_of<ParentComponent>(e)) {
                 InterpolationComponent interpolation;
                 interpolation.previous = interpolation.render = transform.position;
                 interpolation.rotation = true;
-                interpolation.previousAngle = interpolation.renderAngle = transform.rotation.z;
+                interpolation.previousRotation = interpolation.renderRotation = glm::quat(glm::radians(transform.rotation));
                 registry.emplace_or_replace<InterpolationComponent>(e, interpolation);
             }
             continue;
@@ -371,270 +485,193 @@ void PhysicsWorld::sync(Scene& scene, float dt) {
 
         switch (type) {
         case BodyType::Static:
-            if (glm::distance(pose.position, record.pose.position) > 1e-5f ||
-                std::abs(wrapAngle(pose.angle - record.pose.angle)) > 1e-5f) {
-                b2Body_SetTransform(record.body, toPos(pose.position), b2MakeRot(pose.angle));
+            if (!samePose(pose, record.pose)) {
+                bodies.SetPositionAndRotation(record.body, toJR(pose.position), toJ(pose.rotation),
+                                              JPH::EActivation::DontActivate);
                 record.pose = pose;
             }
             break;
-        case BodyType::Kinematic: {
-            // Segue a transformação com velocidade: empurra o que estiver no caminho.
-            const b2WorldTransform target{toPos(pose.position), b2MakeRot(pose.angle)};
-            b2Body_SetTargetTransform(record.body, target, dt, true);
+        case BodyType::Kinematic:
+            // Segue a transformação com velocidade: empurra o que estiver no caminho e
+            // carrega o que estiver em cima.
+            if (dt > 0.0f) {
+                bodies.MoveKinematic(record.body, toJR(pose.position), toJ(pose.rotation), dt);
+            } else {
+                bodies.SetPositionAndRotation(record.body, toJR(pose.position), toJ(pose.rotation),
+                                              JPH::EActivation::Activate);
+            }
             record.pose = pose;
             break;
-        }
         case BodyType::Dynamic:
-            // Alguém mexeu na entidade (inspetor, gizmo durante o jogo): teletransporta.
-            if (glm::distance(glm::vec2(transform.position), record.writtenPosition) > 1e-4f ||
-                std::abs(transform.rotation.z - record.writtenAngle) > 1e-3f) {
-                b2Body_SetTransform(record.body, toPos(pose.position), b2MakeRot(pose.angle));
-                b2Body_SetLinearVelocity(record.body, b2Vec2_zero);
-                b2Body_SetAngularVelocity(record.body, 0.0f);
-                b2Body_SetAwake(record.body, true);
-                record.writtenPosition = glm::vec2(transform.position);
-                record.writtenAngle = transform.rotation.z;
+            // Alguém mexeu na entidade (inspetor, gizmo, script): teletransporta.
+            if (glm::distance(transform.position, record.writtenPosition) > 1e-4f ||
+                glm::distance(transform.rotation, record.writtenRotation) > 1e-3f) {
+                bodies.SetPositionAndRotation(record.body, toJR(pose.position), toJ(pose.rotation),
+                                              JPH::EActivation::Activate);
+                bodies.SetLinearAndAngularVelocity(record.body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+                record.writtenPosition = transform.position;
+                record.writtenRotation = transform.rotation;
             }
             break;
         }
     }
 
-    // Personagens continuam se ainda existirem; o resto que não apareceu acima some.
+    // O que não apareceu acima (entidade apagada, colisor removido) some.
     for (auto it = self.bodies.begin(); it != self.bodies.end();) {
-        BodyRecord& record = it->second;
-        const bool alive = registry.valid(it->first) &&
-                           (record.character ? registry.all_of<CharacterControllerComponent>(it->first)
-                                             : record.seen == self.frame);
-        if (!alive) {
-            self.destroy(record);
+        if (!registry.valid(it->first) || it->second.seen != self.frame) {
+            self.destroy(it->second);
             it = self.bodies.erase(it);
         } else {
             ++it;
         }
     }
+    for (auto it = self.characters.begin(); it != self.characters.end();) {
+        if (!registry.valid(it->first) || !registry.all_of<CharacterControllerComponent>(it->first)) {
+            it = self.characters.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (!self.optimized && !self.bodies.empty()) {
+        self.system->OptimizeBroadPhase(); // uma vez, com o cenário inteiro carregado
+        self.optimized = true;
+    }
 }
 
 void PhysicsWorld::step(Scene& scene, float dt) {
     Impl& self = *impl_;
-    b2World_Step(self.world, dt, std::clamp(self.settings.subSteps, 1, 16));
+    if (dt <= 0.0f) {
+        return;
+    }
+    const JPH::EPhysicsUpdateError error =
+        self.system->Update(dt, std::clamp(self.settings.subSteps, 1, 8), self.temp.get(), self.jobs.get());
+    if (error != JPH::EPhysicsUpdateError::None) {
+        log::warn("Física: passo com aviso ({}); aumente os limites se a cena for enorme",
+                  static_cast<unsigned>(error));
+    }
 
     entt::registry& registry = scene.registry();
+    const JPH::BodyInterface& bodies = self.system->GetBodyInterfaceNoLock();
     for (auto& [e, record] : self.bodies) {
-        if (record.type != BodyType::Dynamic || record.character || !registry.valid(e) ||
-            !b2Body_IsAwake(record.body)) {
+        if (record.type != BodyType::Dynamic || !registry.valid(e) || !bodies.IsActive(record.body)) {
             continue;
         }
         auto& transform = registry.get<TransformComponent>(e);
-        const glm::vec2 position = toGlm(b2Body_GetPosition(record.body));
-        const float angle = b2Rot_GetAngle(b2Body_GetRotation(record.body));
+        JPH::RVec3 jPosition;
+        JPH::Quat jRotation;
+        bodies.GetPositionAndRotation(record.body, jPosition, jRotation);
+        const glm::vec3 position = toGlm(jPosition);
+        const glm::quat rotation = toGlm(jRotation);
         const entt::entity parent = scene.parentOf(e);
         if (parent == entt::null) {
-            transform.position.x = position.x;
-            transform.position.y = position.y;
-            // Ângulo contínuo: sem saltos de 360° (a interpolação agradece).
-            const float degrees = glm::degrees(angle);
-            transform.rotation.z += std::remainder(degrees - transform.rotation.z, 360.0f);
+            transform.position = position;
+            transform.setRotationNear(rotation);
         } else {
             // Filho de alguém: converte a pose do mundo para o espaço do pai.
-            glm::mat4 world = scene.worldMatrix(e, false);
-            const glm::vec3 scale{glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
-                                  glm::length(glm::vec3(world[2]))};
-            const float z = world[3].z;
-            world = glm::translate(glm::mat4(1.0f), glm::vec3(position, z)) *
-                    glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 0, 1)) * glm::scale(glm::mat4(1.0f), scale);
+            const glm::mat4 world = glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) *
+                                    glm::scale(glm::mat4(1.0f), transform.scale);
             transform.setFromMatrix(glm::inverse(scene.worldMatrix(parent, false)) * world);
         }
-        record.writtenPosition = glm::vec2(transform.position);
-        record.writtenAngle = transform.rotation.z;
+        record.writtenPosition = transform.position;
+        record.writtenRotation = transform.rotation;
     }
 }
 
-void PhysicsWorld::teleportCharacter(entt::entity e, glm::vec2 center) {
-    const auto it = impl_->bodies.find(e);
-    if (it != impl_->bodies.end() && b2Body_IsValid(it->second.body)) {
-        b2Body_SetTransform(it->second.body, toPos(center), b2Rot_identity);
-        b2Body_SetLinearVelocity(it->second.body, b2Vec2_zero);
+void PhysicsWorld::teleportCharacter(entt::entity e, const glm::vec3& position) {
+    const auto it = impl_->characters.find(e);
+    if (it != impl_->characters.end() && it->second.character != nullptr) {
+        it->second.character->SetPosition(toJR(position));
+        it->second.character->SetLinearVelocity(JPH::Vec3::sZero());
     }
 }
 
-void PhysicsWorld::moveCharacter(Scene& scene, entt::entity e, const CharacterControllerComponent& controller,
-                                 CharacterStateComponent& state, glm::vec2& center, glm::vec2 halfSize,
+void PhysicsWorld::moveCharacter(entt::entity e, const CharacterControllerComponent& controller,
+                                 CharacterStateComponent& state, glm::vec3& position, const CharacterCapsule& capsule,
                                  bool jumped, float dt) {
-    (void)scene;
     Impl& self = *impl_;
-    halfSize = glm::max(halfSize, glm::vec2(0.05f));
-    BodyRecord& record = self.characterRecord(e, center, halfSize);
-
-    const float radius = std::min(halfSize.x, halfSize.y);
-    const b2Capsule capsule{{0.0f, -(halfSize.y - radius)}, {0.0f, halfSize.y - radius}, radius};
-    const b2QueryFilter filter = self.moverFilter();
-    const float minGroundY = std::cos(glm::radians(std::clamp(controller.maxSlope, 0.0f, 89.0f)));
+    JPH::CharacterVirtual& character = self.characterFor(e, controller, capsule, position);
+    if (glm::distance(toGlm(character.GetPosition()), position) > 1e-4f) {
+        character.SetPosition(toJR(position)); // movido por fora (script, inspetor)
+    }
     const bool wasGrounded = state.grounded;
+    const float fallSpeed = -state.velocity.z;
+
+    // Plataforma embaixo: o personagem vai junto (e herda o movimento ao pular).
+    character.UpdateGroundVelocity();
+    const glm::vec3 groundVelocity = wasGrounded ? toGlm(character.GetGroundVelocity()) : glm::vec3(0.0f);
+    if (jumped && wasGrounded) {
+        state.velocity.x += groundVelocity.x;
+        state.velocity.y += groundVelocity.y;
+        state.velocity.z += std::max(groundVelocity.z, 0.0f);
+    }
     const bool onGround = wasGrounded && !jumped;
-
-    glm::vec2 velocity{state.velocity.x, state.velocity.y};
-    const float fallSpeed = -velocity.y;
-
-    // No chão, anda ao longo da superfície (sobe e desce rampas na mesma velocidade).
-    glm::vec2 delta = velocity * dt;
+    glm::vec3 velocity = state.velocity;
     if (onGround) {
-        const glm::vec2 n = state.groundNormal;
-        delta = glm::vec2(n.y, -n.x) * (velocity.x * dt);
-        // Em cima de algo que se move (plataforma, elevador, caixa): vai junto.
-        if (b2Body_IsValid(record.ground) && b2Body_GetType(record.ground) != b2_staticBody) {
-            const b2Vec2 point = b2Body_GetWorldPoint(record.ground, record.groundLocal);
-            delta += toGlm(b2Body_GetWorldPointVelocity(record.ground, point)) * dt;
-        }
+        velocity.z = 0.0f;
+        velocity += groundVelocity;
     }
+    character.SetLinearVelocity(toJ(velocity));
 
-    // Resolve a posição como no exemplo de mover do Box2D: planos de contato + varredura.
-    const glm::vec2 target = center + delta;
-    std::vector<PlaneHit>& planes = self.planes;
-    for (int iteration = 0; iteration < 5; ++iteration) {
-        self.collide(center, capsule, planes);
-        std::vector<b2CollisionPlane> solverPlanes;
-        solverPlanes.reserve(planes.size());
-        for (const PlaneHit& hit : planes) {
-            solverPlanes.push_back(hit.plane);
-        }
-        const b2PlaneSolverResult result =
-            b2SolvePlanes(toB2(target - center), solverPlanes.data(), static_cast<int>(solverPlanes.size()));
-        const float fraction = b2World_CastMover(self.world, toPos(center), &capsule, result.delta, filter);
-        const glm::vec2 moved = toGlm(result.delta) * fraction;
-        center += moved;
-        if (glm::dot(moved, moved) < 1e-6f) {
-            break;
-        }
+    JPH::CharacterVirtual::ExtendedUpdateSettings update;
+    update.mStickToFloorStepDown = onGround ? JPH::Vec3(0.0f, 0.0f, -0.5f) : JPH::Vec3::sZero();
+    update.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.0f, std::max(controller.stepHeight, 0.0f));
+    const JPH::Vec3 gravity(0.0f, 0.0f, -std::max(controller.gravity, 0.0f));
+    // Consulta tudo menos personagens (o filtro de camada tira os corpos internos).
+    character.ExtendedUpdate(dt, gravity, update, {}, self.worldOnly, {}, {}, *self.temp);
+
+    // A Jolt não corta a velocidade pedida ao bater: a real vem do deslocamento.
+    const glm::vec3 before = position;
+    position = toGlm(character.GetPosition());
+    const glm::vec3 actual = dt > 0.0f ? (position - before) / dt : velocity;
+    const glm::vec3 ground = toGlm(character.GetGroundVelocity());
+    const bool supported = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+    // Subindo mais rápido que o chão: decolou (pulo), mesmo que o contato ainda apareça.
+    const bool grounded = supported && (velocity.z - ground.z) < 0.1f;
+
+    glm::vec3 own = state.velocity;
+    // No chão: parede para o movimento (velocidade própria = deslocamento sem o do chão),
+    // sem nunca passar do que foi pedido (degraus e "grudar no chão" não aceleram).
+    const glm::vec2 carried = onGround ? glm::vec2(groundVelocity) : glm::vec2(0.0f);
+    glm::vec2 horizontal = glm::vec2(actual) - carried;
+    const float wanted = glm::length(glm::vec2(state.velocity));
+    if (glm::length(horizontal) > wanted) {
+        horizontal = wanted > 1e-5f ? glm::normalize(horizontal) * wanted : glm::vec2(0.0f);
     }
-
-    // Descendo rampas ou degraus baixos: continua no chão em vez de "voar" por um instante.
-    if (onGround && velocity.y <= 0.0f) {
-        const b2Vec2 down{0.0f, -kSnapDistance};
-        const float fraction = b2World_CastMover(self.world, toPos(center), &capsule, down, filter);
-        if (fraction < 1.0f) {
-            center.y -= kSnapDistance * fraction;
-        }
-    }
-
-    // A varredura pode encostar com uma pequena invasão (~1 cm): resolve os planos sem
-    // deslocamento desejado para sair dela, deixando o personagem rente às superfícies.
-    {
-        self.collide(center, capsule, planes);
-        std::vector<b2CollisionPlane> solverPlanes;
-        for (const PlaneHit& hit : planes) {
-            if (b2Body_GetType(b2Shape_GetBody(hit.shape)) != b2_dynamicBody) {
-                solverPlanes.push_back(hit.plane);
-            }
-        }
-        if (!solverPlanes.empty()) {
-            const b2PlaneSolverResult result =
-                b2SolvePlanes(b2Vec2_zero, solverPlanes.data(), static_cast<int>(solverPlanes.size()));
-            center += toGlm(result.delta);
-        }
-    }
-
-    // Contatos com uma cápsula um pouco maior: chão, paredes e teto encostados.
-    b2Capsule skin = capsule;
-    skin.radius += kContactSkin;
-    self.collide(center, skin, planes);
-
-    bool grounded = false;
-    glm::vec2 groundNormal{0.0f, 1.0f};
-    b2BodyId groundBody = b2_nullBodyId;
-    glm::vec2 groundPoint{0.0f};
-    for (const PlaneHit& hit : planes) {
-        const glm::vec2 n = toGlm(hit.plane.plane.normal);
-        if (n.y >= minGroundY && velocity.y <= 0.01f && (!grounded || n.y > groundNormal.y)) {
-            grounded = true;
-            groundNormal = n;
-            groundBody = b2Shape_GetBody(hit.shape);
-            groundPoint = hit.point;
-        }
-    }
-
-    // Empurra corpos dinâmicos (impulso só de afastar, como no exemplo do Box2D).
-    const float invMassA = 1.0f / std::max(controller.mass, 1.0f);
-    for (const PlaneHit& hit : planes) {
-        const b2BodyId body = b2Shape_GetBody(hit.shape);
-        if (b2Body_GetType(body) != b2_dynamicBody) {
-            continue;
-        }
-        const glm::vec2 normal = -toGlm(hit.plane.plane.normal); // do personagem para o corpo
-        if (grounded && B2_ID_EQUALS(body, groundBody)) {
-            continue; // em cima dele: só o peso, abaixo
-        }
-        const float massB = b2Body_GetMass(body);
-        const float inertiaB = b2Body_GetRotationalInertia(body);
-        const float invMassB = massB > 0.0f ? 1.0f / massB : 0.0f;
-        const float invIB = inertiaB > 0.0f ? 1.0f / inertiaB : 0.0f;
-        const glm::vec2 rB = hit.point - toGlm(b2Body_GetWorldCenter(body));
-        const float rnB = rB.x * normal.y - rB.y * normal.x;
-        const float k = invMassA + invMassB + invIB * rnB * rnB;
-        if (k <= 0.0f) {
-            continue;
-        }
-        const glm::vec2 vB = toGlm(b2Body_GetWorldPointVelocity(body, toPos(hit.point)));
-        const float vn = glm::dot(vB - velocity, normal);
-        const float impulse = std::max(-vn / k, 0.0f);
-        if (impulse > 0.0f) {
-            velocity -= invMassA * impulse * normal;
-            b2Body_ApplyLinearImpulse(body, toB2(impulse * normal), toPos(hit.point), true);
-        }
-    }
-    record.ground = grounded ? groundBody : b2_nullBodyId;
-    if (grounded && b2Body_IsValid(groundBody)) {
-        record.groundLocal = b2Body_GetLocalPoint(groundBody, toPos(groundPoint));
-    }
-
-    // Peso sobre o que estiver embaixo (uma caixa dinâmica afunda, gangorras giram).
-    if (grounded && b2Body_IsValid(groundBody) && b2Body_GetType(groundBody) == b2_dynamicBody) {
-        b2Body_ApplyForce(groundBody, b2Vec2{0.0f, -controller.mass * controller.gravity}, toPos(groundPoint), true);
-    }
-
-    // Para de forçar contra paredes e teto (a animação vê a velocidade real). Rampas onde se
-    // pode andar não cortam a velocidade: o movimento já segue a superfície.
-    for (const PlaneHit& hit : planes) {
-        const glm::vec2 n = toGlm(hit.plane.plane.normal);
-        if (b2Body_GetType(b2Shape_GetBody(hit.shape)) == b2_dynamicBody) {
-            continue; // corpos empurráveis já tiraram a parte deles acima
-        }
-        if (grounded && n.y >= minGroundY) {
-            continue;
-        }
-        const float into = glm::dot(velocity, n);
-        if (into < 0.0f) {
-            velocity -= into * n;
-        }
-    }
-
+    own.x = horizontal.x;
+    own.y = horizontal.y;
     if (grounded) {
-        velocity.y = 0.0f;
+        own.z = 0.0f;
         if (!wasGrounded) {
             ++state.landings;
             state.landingSpeed = std::max(fallSpeed, 0.0f);
         }
+    } else if (own.z > 0.0f && actual.z < own.z * 0.5f) {
+        own.z = std::max(actual.z, 0.0f); // bateu a cabeça
     }
+    state.velocity = own;
     state.grounded = grounded;
-    state.groundNormal = groundNormal;
-    state.velocity.x = velocity.x;
-    state.velocity.y = velocity.y;
-
-    // O corpo cinemático acompanha para que caixas caindo batam no personagem.
-    b2Body_SetTargetTransform(record.body, b2WorldTransform{toPos(center), b2Rot_identity}, dt, true);
+    state.groundNormal = grounded ? toGlm(character.GetGroundNormal()) : glm::vec3(0.0f, 0.0f, 1.0f);
+    state.groundVelocity = grounded ? ground : glm::vec3(0.0f);
 }
 
-std::optional<PhysicsWorld::RayHit> PhysicsWorld::raycast(glm::vec2 from, glm::vec2 to) const {
-    b2QueryFilter filter = b2DefaultQueryFilter();
-    filter.maskBits = kWorldCategory | kDynamicCategory;
-    const b2RayResult result = b2World_CastRayClosest(impl_->world, toPos(from), toB2(to - from), filter);
-    if (!result.hit) {
+std::optional<PhysicsWorld::RayHit> PhysicsWorld::raycast(const glm::vec3& from, const glm::vec3& to) const {
+    const Impl& self = *impl_;
+    const JPH::RRayCast ray{toJR(from), toJ(to - from)};
+    JPH::RayCastResult result;
+    const JPH::NarrowPhaseQuery& query = self.system->GetNarrowPhaseQueryNoLock();
+    if (!query.CastRay(ray, result, {}, self.worldOnly)) {
         return std::nullopt;
     }
     RayHit hit;
-    hit.entity = userDataToEntity(b2Body_GetUserData(b2Shape_GetBody(result.shapeId)));
-    hit.point = toGlm(result.point);
-    hit.normal = toGlm(result.normal);
-    hit.fraction = result.fraction;
+    hit.fraction = result.mFraction;
+    hit.point = from + (to - from) * result.mFraction;
+    const JPH::BodyLockRead lock(self.system->GetBodyLockInterfaceNoLock(), result.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Body& body = lock.GetBody();
+        hit.entity = fromUserData(body.GetUserData());
+        hit.normal = toGlm(body.GetWorldSpaceSurfaceNormal(result.mSubShapeID2, toJR(hit.point)));
+    }
     return hit;
 }
 

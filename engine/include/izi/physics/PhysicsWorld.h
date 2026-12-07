@@ -1,7 +1,7 @@
 #pragma once
 
 #include <entt/entity/entity.hpp>
-#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -15,19 +15,28 @@ struct CharacterStateComponent;
 
 // Configuração da física de uma cena (salva no arquivo).
 struct PhysicsSettings {
-    glm::vec2 gravity{0.0f, -20.0f}; // m/s² (os personagens usam a própria gravidade)
-    int subSteps = 4;                // mais = pilhas de caixas mais estáveis, mais custo
+    glm::vec3 gravity{0.0f, 0.0f, -20.0f}; // m/s², Z para cima (os personagens usam a própria gravidade)
+    int subSteps = 1;                      // passos de colisão por passo fixo: mais = mais estável, mais custo
 };
 
-// Mundo de física 2D (Box2D) do plano de jogo. Existe só durante o jogo: a Scene o cria
-// em beginPlay() e o destrói em endPlay(). O Box2D não aparece neste cabeçalho.
+// Cápsula do personagem, já com a escala aplicada. `offset` vai da origem da entidade
+// (os pés, normalmente) até o centro da cápsula.
+struct CharacterCapsule {
+    float radius = 0.3f;
+    float height = 1.7f; // total, com as pontas
+    glm::vec3 offset{0.0f, 0.0f, 0.85f};
+};
+
+// Mundo de física 3D (Jolt). Existe só durante o jogo: a Scene o cria em beginPlay() e o
+// destrói em endPlay(). A Jolt não aparece neste cabeçalho.
 //
 // A cada passo fixo:
 //   sync()   cria, atualiza ou remove corpos conforme os componentes (inclusive edições
 //            feitas no inspetor durante o jogo);
-//   moveCharacter() move cada personagem com o "mover" do Box2D: desliza em paredes,
-//            sobe rampas, gruda no chão ao descer e empurra objetos;
-//   step()   avança a simulação e devolve as posições dos corpos dinâmicos às entidades.
+//   moveCharacter() move cada personagem (CharacterVirtual da Jolt): desliza em paredes,
+//            sobe rampas e degraus, gruda no chão ao descer, empurra objetos e é levado
+//            por plataformas;
+//   step()   avança a simulação e devolve as poses dos corpos dinâmicos às entidades.
 class PhysicsWorld {
 public:
     explicit PhysicsWorld(const PhysicsSettings& settings);
@@ -39,31 +48,32 @@ public:
     void sync(Scene& scene, float dt);
     void step(Scene& scene, float dt);
 
-    // Move o personagem `e` (posição = centro do colisor) com a velocidade do estado.
-    // Atualiza posição, velocidade, chão e contadores de pouso.
-    void moveCharacter(Scene& scene, entt::entity e, const CharacterControllerComponent& controller,
-                       CharacterStateComponent& state, glm::vec2& center, glm::vec2 halfSize,
+    // Move o personagem `e` a partir de `position` (origem da entidade) com a velocidade
+    // própria do estado. Atualiza posição, velocidade, chão e contadores de pouso.
+    void moveCharacter(entt::entity e, const CharacterControllerComponent& controller,
+                       CharacterStateComponent& state, glm::vec3& position, const CharacterCapsule& capsule,
                        bool jumped, float dt);
     // Teletransporte (renascer): sem arrastar nada no caminho.
-    void teleportCharacter(entt::entity e, glm::vec2 center);
+    void teleportCharacter(entt::entity e, const glm::vec3& position);
 
     struct RayHit {
         entt::entity entity = entt::null;
-        glm::vec2 point{0.0f};
-        glm::vec2 normal{0.0f};
+        glm::vec3 point{0.0f};
+        glm::vec3 normal{0.0f};
         float fraction = 1.0f;
     };
     // Primeiro colisor no caminho de `from` a `to` (ignora personagens).
-    std::optional<RayHit> raycast(glm::vec2 from, glm::vec2 to) const;
+    std::optional<RayHit> raycast(const glm::vec3& from, const glm::vec3& to) const;
 
     // Corpos dinâmicos (usados pelos scripts). Sem corpo dinâmico na entidade: nada muda e
     // velocity() devolve nullopt. Corpos criados neste passo só existem após o sync().
-    std::optional<glm::vec2> velocity(entt::entity e) const;
-    bool setVelocity(entt::entity e, glm::vec2 velocity);
-    bool applyImpulse(entt::entity e, glm::vec2 impulse); // N·s, no centro de massa
+    std::optional<glm::vec3> velocity(entt::entity e) const;
+    bool setVelocity(entt::entity e, const glm::vec3& velocity);
+    bool applyImpulse(entt::entity e, const glm::vec3& impulse); // N·s, no centro de massa
 
     std::size_t bodyCount() const;
-    void setGravity(glm::vec2 gravity);
+    void setGravity(const glm::vec3& gravity);
+    glm::vec3 gravity() const;
 
 private:
     struct Impl;

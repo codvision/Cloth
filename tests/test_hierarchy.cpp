@@ -124,9 +124,9 @@ TEST_CASE("prefab: instanciar cria cópias independentes com referências refeit
     scene.setParent(door, root);
     Entity cam = scene.createEntity("Câmera da casa");
     scene.setParent(cam, root);
-    SideCameraComponent camera;
+    CameraComponent camera;
     camera.target = door.id();
-    cam.add<SideCameraComponent>(camera);
+    cam.add<CameraComponent>(camera);
 
     const entt::entity roots[] = {root.handle()};
     const std::string prefab = SceneSerializer::entitiesToString(scene, roots);
@@ -140,7 +140,7 @@ TEST_CASE("prefab: instanciar cria cópias independentes com referências refeit
     CHECK(newDoor.id() != door.id());
     const bool linked = other.parentOf(newDoor.handle()) == created[0].handle();
     CHECK(linked);
-    CHECK(other.findByName("Câmera da casa").get<SideCameraComponent>().target == newDoor.id());
+    CHECK(other.findByName("Câmera da casa").get<CameraComponent>().target == newDoor.id());
 
     // Instanciar duas vezes na mesma cena não repete UUIDs.
     SceneSerializer::instantiate(other, prefab);

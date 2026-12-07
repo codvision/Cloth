@@ -16,6 +16,8 @@
 #include <glm/common.hpp>
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -130,7 +132,7 @@ int entityRotation(lua_State* L) {
     return 3;
 }
 
-// e:setRotation(z) gira no plano; e:setRotation(x, y, z) define os três ângulos.
+// e:setRotation(z) gira em torno do eixo vertical; e:setRotation(x, y, z) define os três ângulos.
 int entitySetRotation(lua_State* L) {
     Entity entity = checkEntity(L, 1);
     auto& rotation = entity.get<TransformComponent>().rotation;
@@ -159,26 +161,30 @@ int entitySetScale(lua_State* L) {
     return 0;
 }
 
-int entityVelocity(lua_State* L) {
-    const Entity entity = checkEntity(L, 1);
-    glm::vec2 velocity{0.0f};
+std::optional<glm::vec3> currentVelocity(lua_State* L, const Entity& entity) {
     if (const auto* character = entity.tryGet<CharacterStateComponent>()) {
-        velocity = glm::vec2(character->velocity);
-    } else if (PhysicsWorld* physics = requireScene(L).physics()) {
-        velocity = physics->velocity(entity.handle()).value_or(glm::vec2(0.0f));
+        return character->velocity;
     }
-    lua_pushnumber(L, velocity.x);
-    lua_pushnumber(L, velocity.y);
-    return 2;
+    if (const PhysicsWorld* physics = requireScene(L).physics()) {
+        return physics->velocity(entity.handle());
+    }
+    return std::nullopt;
 }
 
+int entityVelocity(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    pushVec3(L, currentVelocity(L, entity).value_or(glm::vec3(0.0f)));
+    return 3;
+}
+
+// e:setVelocity(x, y [, z]): sem z, mantém a velocidade vertical atual.
 int entitySetVelocity(lua_State* L) {
     Entity entity = checkEntity(L, 1);
-    const glm::vec2 velocity{checkFloat(L, 2), checkFloat(L, 3)};
+    const glm::vec3 current = currentVelocity(L, entity).value_or(glm::vec3(0.0f));
+    const glm::vec3 velocity{checkFloat(L, 2), checkFloat(L, 3), optFloat(L, 4, current.z)};
     if (auto* character = entity.tryGet<CharacterStateComponent>()) {
-        character->velocity.x = velocity.x;
-        character->velocity.y = velocity.y;
-        if (velocity.y > 0.0f) {
+        character->velocity = velocity;
+        if (velocity.z > 0.0f) {
             character->launchPending = true; // sai do chão mesmo apoiado (trampolim)
         }
     } else if (PhysicsWorld* physics = requireScene(L).physics()) {
@@ -187,15 +193,15 @@ int entitySetVelocity(lua_State* L) {
     return 0;
 }
 
+// e:applyImpulse(x, y, z) em N·s.
 int entityApplyImpulse(lua_State* L) {
     Entity entity = checkEntity(L, 1);
-    const glm::vec2 impulse{checkFloat(L, 2), checkFloat(L, 3)};
+    const glm::vec3 impulse{checkFloat(L, 2), checkFloat(L, 3), optFloat(L, 4, 0.0f)};
     if (auto* character = entity.tryGet<CharacterStateComponent>()) {
         const auto* controller = entity.tryGet<CharacterControllerComponent>();
         const float mass = controller ? std::max(controller->mass, 1.0f) : 70.0f;
-        character->velocity.x += impulse.x / mass;
-        character->velocity.y += impulse.y / mass;
-        if (impulse.y > 0.0f) {
+        character->velocity += impulse / mass;
+        if (impulse.z > 0.0f) {
             character->launchPending = true;
         }
     } else if (PhysicsWorld* physics = requireScene(L).physics()) {
@@ -426,7 +432,7 @@ int sceneCreate(lua_State* L) {
     Scene& scene = requireScene(L);
     Entity entity = scene.createEntity(luaL_optstring(L, 1, "Entidade"));
     auto& position = entity.get<TransformComponent>().position;
-    position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, scene.gameplayPlane().z)};
+    position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, 0.0f)};
     pushEntity(L, entity.id());
     return 1;
 }
@@ -456,10 +462,10 @@ int sceneInstantiate(lua_State* L) {
     return 1;
 }
 
-// scene.raycast(x1, y1, x2, y2) -> {entity, x, y, nx, ny, fraction} ou nil
+// scene.raycast(x1, y1, z1, x2, y2, z2) -> {entity, x, y, z, nx, ny, nz, fraction} ou nil
 int sceneRaycast(lua_State* L) {
-    const glm::vec2 from{checkFloat(L, 1), checkFloat(L, 2)};
-    const glm::vec2 to{checkFloat(L, 3), checkFloat(L, 4)};
+    const glm::vec3 from{checkFloat(L, 1), checkFloat(L, 2), checkFloat(L, 3)};
+    const glm::vec3 to{checkFloat(L, 4), checkFloat(L, 5), checkFloat(L, 6)};
     Scene& scene = requireScene(L);
     const PhysicsWorld* physics = scene.physics();
     const auto hit = physics ? physics->raycast(from, to) : std::nullopt;
@@ -467,21 +473,18 @@ int sceneRaycast(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 6);
+    lua_createtable(L, 0, 8);
     if (hit->entity != entt::null && scene.registry().valid(hit->entity)) {
         pushEntity(L, scene.wrap(hit->entity).id());
         lua_setfield(L, -2, "entity");
     }
-    lua_pushnumber(L, hit->point.x);
-    lua_setfield(L, -2, "x");
-    lua_pushnumber(L, hit->point.y);
-    lua_setfield(L, -2, "y");
-    lua_pushnumber(L, hit->normal.x);
-    lua_setfield(L, -2, "nx");
-    lua_pushnumber(L, hit->normal.y);
-    lua_setfield(L, -2, "ny");
-    lua_pushnumber(L, hit->fraction);
-    lua_setfield(L, -2, "fraction");
+    const std::pair<const char*, float> fields[] = {
+        {"x", hit->point.x},   {"y", hit->point.y},   {"z", hit->point.z},   {"nx", hit->normal.x},
+        {"ny", hit->normal.y}, {"nz", hit->normal.z}, {"fraction", hit->fraction}};
+    for (const auto& [name, value] : fields) {
+        lua_pushnumber(L, value);
+        lua_setfield(L, -2, name);
+    }
     return 1;
 }
 
@@ -491,15 +494,13 @@ int sceneTime(lua_State* L) {
 }
 
 int sceneGravity(lua_State* L) {
-    const glm::vec2 gravity = requireScene(L).physicsSettings().gravity;
-    lua_pushnumber(L, gravity.x);
-    lua_pushnumber(L, gravity.y);
-    return 2;
+    pushVec3(L, requireScene(L).physicsSettings().gravity);
+    return 3;
 }
 
 int sceneSetGravity(lua_State* L) {
     Scene& scene = requireScene(L);
-    const glm::vec2 gravity{checkFloat(L, 1), checkFloat(L, 2)};
+    const glm::vec3 gravity{checkFloat(L, 1), checkFloat(L, 2), checkFloat(L, 3)};
     scene.physicsSettings().gravity = gravity;
     if (PhysicsWorld* physics = scene.physics()) {
         physics->setGravity(gravity);
@@ -507,12 +508,12 @@ int sceneSetGravity(lua_State* L) {
     return 0;
 }
 
-// scene.playSound("sons/moeda.wav", x, y [, z [, volume]]): som avulso, posicional.
+// scene.playSound("sons/moeda.wav", x, y, z [, volume]): som avulso, posicional.
 int scenePlaySound(lua_State* L) {
     Scene& scene = requireScene(L);
     SoundRequest request;
     request.clip = luaL_checkstring(L, 1);
-    request.position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, scene.gameplayPlane().z)};
+    request.position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, 0.0f)};
     request.volume = std::clamp(optFloat(L, 5, 1.0f), 0.0f, 4.0f);
     scene.requestSound(std::move(request));
     return 0;

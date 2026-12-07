@@ -31,13 +31,18 @@ TEST_CASE("primitivas: faces para fora e tamanho unitário") {
         const Aabb box = mesh.bounds();
         CHECK(box.min.x == doctest::Approx(-0.5f));
         CHECK(box.max.y == doctest::Approx(0.5f));
+        CHECK(box.max.z == doctest::Approx(0.5f));
     }
     const MeshData plane = primitives::plane();
     CHECK(plane.indices.size() == 6);
     const Vertex& a = plane.vertices[plane.indices[0]];
     const Vertex& b = plane.vertices[plane.indices[1]];
     const Vertex& c = plane.vertices[plane.indices[2]];
-    CHECK(glm::cross(b.position - a.position, c.position - a.position).y > 0.0f);
+    // Chão: virado para cima (+Z).
+    CHECK(glm::cross(b.position - a.position, c.position - a.position).z > 0.0f);
+    // Cilindro em pé: a altura (1) fica no eixo Z.
+    const Aabb cylinder = primitives::cylinder().bounds();
+    CHECK(cylinder.max.z == doctest::Approx(0.5f));
 }
 
 TEST_CASE("Aabb transformada envolve a caixa girada") {

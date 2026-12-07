@@ -1,4 +1,5 @@
 #include "izi/geometry/Primitives.h"
+#include "izi/world/Axes.h"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
@@ -15,6 +16,15 @@ std::uint32_t index(std::size_t i) {
 }
 
 // Adiciona um quadrilátero (c ± u ± v), anti-horário visto do lado de `normal`.
+// As primitivas são descritas com Y para cima (como no glTF) e giradas para o Z para
+// cima da engine: o cilindro fica em pé no eixo Z e o plano vira o chão (XY).
+void toZUp(MeshData& mesh) {
+    for (Vertex& v : mesh.vertices) {
+        v.position = axes::fromYUp(v.position);
+        v.normal = axes::fromYUp(v.normal);
+    }
+}
+
 void addQuad(MeshData& mesh, glm::vec3 c, glm::vec3 u, glm::vec3 v, glm::vec3 normal,
              glm::vec2 uvScale = {1.0f, 1.0f}) {
     const std::uint32_t base = index(mesh.vertices.size());
@@ -45,6 +55,7 @@ MeshData cube() {
     for (const Face& f : faces) {
         addQuad(mesh, f.normal * 0.5f, f.u * 0.5f, f.v * 0.5f, f.normal);
     }
+    toZUp(mesh);
     computeTangents(mesh);
     return mesh;
 }
@@ -52,6 +63,7 @@ MeshData cube() {
 MeshData plane() {
     MeshData mesh;
     addQuad(mesh, {0, 0, 0}, {0.5f, 0, 0}, {0, 0, -0.5f}, {0, 1, 0});
+    toZUp(mesh);
     computeTangents(mesh);
     return mesh;
 }
@@ -98,6 +110,7 @@ MeshData sphere(int segments, int rings) {
             addTriangle(a, b + 1, a + 1);
         }
     }
+    toZUp(mesh);
     computeTangents(mesh);
     return mesh;
 }
@@ -143,6 +156,7 @@ MeshData cylinder(int segments) {
             }
         }
     }
+    toZUp(mesh);
     computeTangents(mesh);
     return mesh;
 }
