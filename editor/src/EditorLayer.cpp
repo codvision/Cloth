@@ -614,13 +614,17 @@ void EditorLayer::drawModals() {
             {"Ctrl+D / Del", "Duplicar / excluir seleção"},
             {"Ctrl+X / Ctrl+C / Ctrl+V", "Recortar / copiar / colar entidades"},
             {"F5 / F6 / F7", "Jogar e parar / pausar / avançar um passo"},
-            {"Q W E R", "Selecionar / mover / girar / escalar (na cena)"},
+            {"W A S D / setas", "Andar com a vista (mouse sobre a cena)"},
+            {"Q / E", "Descer / subir a vista"},
+            {"Shift (segurando)", "Andar mais rápido"},
+            {"Direito + WASD", "Olhar em volta enquanto anda; a roda muda a velocidade"},
+            {"1 2 3 4", "Selecionar / mover / girar / escalar (na cena)"},
             {"Ctrl (segurando)", "Encaixar na grade ao usar o gizmo"},
             {"F", "Focar na seleção (sem seleção: vista lateral)"},
             {"Botão direito", "Girar a vista"},
             {"Botão do meio / Shift+direito", "Mover a vista"},
             {"Roda do mouse", "Aproximar / afastar"},
-            {"A/D, Espaço", "Andar e pular (jogando)"},
+            {"WASD, Espaço", "Andar e pular (jogando)"},
         };
         if (ImGui::BeginTable("atalhos", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             for (const auto& [keys, action] : kShortcuts) {

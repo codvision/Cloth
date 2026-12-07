@@ -1,6 +1,7 @@
 #include "EditorCamera.h"
 
 #include <glm/common.hpp>
+#include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -50,6 +51,47 @@ void EditorCamera::pan(glm::vec2 delta, float viewportHeight) {
 void EditorCamera::zoom(float wheelSteps) {
     animating_ = false;
     distance_ = std::clamp(distance_ * std::pow(0.88f, wheelSteps), 1.0f, 600.0f);
+}
+
+void EditorCamera::fly(const glm::vec3& input, bool fast, float dt) {
+    dt = std::clamp(dt, 0.0f, 0.1f);
+    const glm::vec3 forward = -offsetDirection();
+    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 0, 1)));
+    glm::vec3 direction = right * input.x + forward * input.y + glm::vec3(0, 0, 1) * input.z;
+    const float length = glm::length(direction);
+    if (length > 1.0f) {
+        direction /= length;
+    }
+    const glm::vec3 desired = direction * flySpeed() * (fast ? 3.0f : 1.0f);
+    // Acelera rápido e freia um pouco mais devagar: anda com precisão e para sem tranco.
+    const float sharpness = length > 0.0f ? 10.0f : 14.0f;
+    flyVelocity_ += (desired - flyVelocity_) * (1.0f - std::exp(-sharpness * dt));
+    if (glm::length(flyVelocity_) < 1e-3f && length == 0.0f) {
+        flyVelocity_ = glm::vec3(0.0f);
+        return;
+    }
+    animating_ = false;
+    target_ += flyVelocity_ * dt;
+}
+
+void EditorCamera::look(glm::vec2 delta) {
+    animating_ = false;
+    const glm::vec3 eye = position();
+    yawDegrees_ -= delta.x * 0.2f;
+    pitchDegrees_ = std::clamp(pitchDegrees_ + delta.y * 0.2f, -85.0f, 85.0f);
+    target_ = eye - offsetDirection() * distance_; // o olho fica parado, o alvo gira em volta
+}
+
+void EditorCamera::scaleFlySpeed(float wheelSteps) {
+    flyMultiplier_ = std::clamp(flyMultiplier_ * std::pow(1.25f, wheelSteps), 0.1f, 20.0f);
+}
+
+float EditorCamera::flySpeed() const {
+    return 6.0f * flyMultiplier_;
+}
+
+bool EditorCamera::flying() const {
+    return glm::length(flyVelocity_) > 1e-3f;
 }
 
 void EditorCamera::focus(const glm::vec3& point, float radius) {

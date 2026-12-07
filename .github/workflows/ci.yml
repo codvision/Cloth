@@ -5,6 +5,7 @@ on:
   pull_request:
 
 jobs:
+  # A plataforma é o Windows 11. O Linux só confere o núcleo e os testes.
   linux:
     runs-on: ubuntu-24.04
     steps:
@@ -28,15 +29,6 @@ jobs:
 
       - name: Testes do núcleo
         run: ctest --preset ci
-
-      - name: Pacote
-        run: cmake --install build/ci --component IziEngine --prefix dist/IziEngine
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IziEngine-linux-x64
-          path: dist/
-          retention-days: 30
 
   windows:
     runs-on: windows-2025

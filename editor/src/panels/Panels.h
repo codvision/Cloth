@@ -119,7 +119,7 @@ private:
     Aabb localBounds(Editor& editor, const std::string& mesh) const;
     void dropAsset(Editor& editor, const std::string& path, const ImVec2& mouse,
                    const ImVec2& origin, const ImVec2& size);
-    void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered);
+    void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered, bool keyboard);
     bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
     void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);
     void drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size);
@@ -143,7 +143,8 @@ private:
     bool focusWindow_ = false;
     bool gizmoWasUsing_ = false;
     std::uint64_t framedGeneration_ = 0;
-    enum class Drag { None, Orbit, Pan } drag_ = Drag::None;
+    enum class Drag { None, Orbit, Look, Pan } drag_ = Drag::None;
+    float speedHintTime_ = 0.0f; // mostra a velocidade do voo por um instante depois de mudar
 };
 
 } // namespace izi::editor

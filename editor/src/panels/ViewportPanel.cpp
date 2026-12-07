@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <cstdio>
 #include <limits>
 #include <optional>
 
@@ -108,7 +109,8 @@ void ViewportPanel::draw(Editor& editor) {
     const bool gameView = editor.mode() != Mode::Edit && editor.tools().gameCameraInPlay &&
                           editor.scene().activeCamera().has_value();
     if (!gameView) {
-        handleCameraInput(origin, size, hovered);
+        // Teclado só editando: jogando, WASD é do personagem.
+        handleCameraInput(origin, size, hovered, editor.mode() == Mode::Edit);
     }
     camera_.update(ImGui::GetIO().DeltaTime);
 
@@ -153,10 +155,11 @@ void ViewportPanel::draw(Editor& editor) {
     // Atalhos do viewport (só editando e com o mouse sobre ele).
     if (hovered && editor.mode() == Mode::Edit && !ImGui::GetIO().WantTextInput) {
         ToolSettings& tools = editor.tools();
-        if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) tools.gizmo = GizmoTool::Select;
-        if (ImGui::IsKeyPressed(ImGuiKey_W, false)) tools.gizmo = GizmoTool::Translate;
-        if (ImGui::IsKeyPressed(ImGuiKey_E, false)) tools.gizmo = GizmoTool::Rotate;
-        if (ImGui::IsKeyPressed(ImGuiKey_R, false)) tools.gizmo = GizmoTool::Scale;
+        // Ferramentas em 1-4: WASD, Q e E andam com a vista.
+        if (ImGui::IsKeyPressed(ImGuiKey_1, false)) tools.gizmo = GizmoTool::Select;
+        if (ImGui::IsKeyPressed(ImGuiKey_2, false)) tools.gizmo = GizmoTool::Translate;
+        if (ImGui::IsKeyPressed(ImGuiKey_3, false)) tools.gizmo = GizmoTool::Rotate;
+        if (ImGui::IsKeyPressed(ImGuiKey_4, false)) tools.gizmo = GizmoTool::Scale;
         if (ImGui::IsKeyPressed(ImGuiKey_F, false)) focusOnSelection(editor);
     }
 
@@ -170,22 +173,53 @@ void ViewportPanel::draw(Editor& editor) {
     ImGui::End();
 }
 
-void ViewportPanel::handleCameraInput(const ImVec2& /*origin*/, const ImVec2& size, bool hovered) {
+void ViewportPanel::handleCameraInput(const ImVec2& /*origin*/, const ImVec2& size, bool hovered,
+                                     bool keyboard) {
     const ImGuiIO& io = ImGui::GetIO();
+
+    // ---- Voo pelo teclado: WASD anda, Q/E descem e sobem, Shift corre. Vale com o mouse
+    // sobre a cena (ou girando a vista), fora de campos de texto e sem Ctrl (Ctrl+S, Ctrl+D).
+    glm::vec3 move{0.0f};
+    const bool keys = keyboard && (hovered || drag_ != Drag::None) && !io.WantTextInput && !io.KeyCtrl &&
+                      !io.KeyAlt && !ImGui::IsAnyItemActive();
+    if (keys) {
+        auto axis = [](ImGuiKey positive, ImGuiKey negative) {
+            return (ImGui::IsKeyDown(positive) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(negative) ? 1.0f : 0.0f);
+        };
+        move.x = axis(ImGuiKey_D, ImGuiKey_A) + axis(ImGuiKey_RightArrow, ImGuiKey_LeftArrow);
+        move.y = axis(ImGuiKey_W, ImGuiKey_S) + axis(ImGuiKey_UpArrow, ImGuiKey_DownArrow);
+        move.z = axis(ImGuiKey_E, ImGuiKey_Q);
+    }
+    const bool moving = move != glm::vec3(0.0f);
+    camera_.fly(move, io.KeyShift, io.DeltaTime);
+
     if (hovered && drag_ == Drag::None) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            drag_ = io.KeyShift ? Drag::Pan : Drag::Orbit;
+            drag_ = io.KeyShift ? Drag::Pan : (moving ? Drag::Look : Drag::Orbit);
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
             drag_ = Drag::Pan;
         }
         if (io.MouseWheel != 0.0f) {
             camera_.zoom(io.MouseWheel);
         }
+    } else if (drag_ == Drag::Orbit || drag_ == Drag::Look) {
+        // Com o botão direito apertado, a roda muda a velocidade do voo (como no Unity).
+        if (io.MouseWheel != 0.0f) {
+            camera_.scaleFlySpeed(io.MouseWheel);
+            speedHintTime_ = 1.5f;
+        }
     }
+    speedHintTime_ = std::max(speedHintTime_ - io.DeltaTime, 0.0f);
+
     const glm::vec2 delta{io.MouseDelta.x, io.MouseDelta.y};
-    if (drag_ == Drag::Orbit) {
+    if (drag_ == Drag::Orbit && moving) {
+        drag_ = Drag::Look; // começou a andar segurando o botão direito: olha em volta, como num jogo
+    }
+    if (drag_ == Drag::Orbit || drag_ == Drag::Look) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
             drag_ = Drag::None;
+        } else if (drag_ == Drag::Look) {
+            camera_.look(delta);
         } else {
             camera_.orbit(delta);
         }
@@ -787,10 +821,10 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
             const char* tip;
         };
         static constexpr Tool kTools[] = {
-            {GizmoTool::Select, ui::Icon::Select, "Selecionar (Q)"},
-            {GizmoTool::Translate, ui::Icon::Move, "Mover (W)"},
-            {GizmoTool::Rotate, ui::Icon::Rotate, "Girar (E)"},
-            {GizmoTool::Scale, ui::Icon::Scale, "Escalar (R)"},
+            {GizmoTool::Select, ui::Icon::Select, "Selecionar (1)"},
+            {GizmoTool::Translate, ui::Icon::Move, "Mover (2)"},
+            {GizmoTool::Rotate, ui::Icon::Rotate, "Girar (3)"},
+            {GizmoTool::Scale, ui::Icon::Scale, "Escalar (4)"},
         };
         for (const Tool& tool : kTools) {
             ImGui::PushID(static_cast<int>(tool.tool));
@@ -850,8 +884,14 @@ void ViewportPanel::drawOverlay(Editor& editor, const ImVec2& origin, const ImVe
     ImGui::PopStyleVar(3);
 
     // ---- Dicas (rodapé)
+    char speedHint[96];
+    std::snprintf(speedHint, sizeof(speedHint), "Velocidade do voo: %.1f m/s (Shift: %.1f m/s)", camera_.flySpeed(),
+                  camera_.flySpeed() * 3.0f);
     const char* hint = editor.mode() == Mode::Edit
-                           ? "Clique: selecionar   Botão direito: girar vista   Meio ou Shift+direito: mover vista   Roda: zoom"
+                           ? (speedHintTime_ > 0.0f
+                                  ? speedHint
+                                  : "WASD: andar   Q/E: descer/subir   Shift: rápido   Botão direito: girar vista   "
+                                    "Meio: mover vista   Roda: zoom")
                            : (focused_ ? "WASD ou analógico: andar (W entra na cena)   Espaço ou A/Cruz: pular   F5: parar"
                                        : "Clique na cena para controlar o personagem");
     const ImVec2 hintSize = ImGui::CalcTextSize(hint);

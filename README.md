@@ -1,6 +1,6 @@
 # IziEngine
 
-Engine do estúdio para jogos **3D realistas com câmera lateral cinematográfica** no PC: Windows 10/11 e Linux.
+Engine do estúdio para jogos **3D realistas com câmera lateral cinematográfica** no PC com **Windows 11**.
 
 ![Editor da IziEngine](docs/img/editor.png)
 
@@ -46,37 +46,15 @@ cmake --install build/release --component IziEngine --prefix dist/IziEngine
 
 ## Compilar
 
-A IziEngine roda no **Linux** e no **Windows 10/11**, em placas **AMD**, NVIDIA e Intel.
-A renderização usa Vulkan (pelo SDL3 GPU), que essas placas suportam nos dois sistemas.
-Mantenha o driver de vídeo atualizado: AMD Software: Adrenalin Edition no Windows, Mesa
-(RADV) no Linux.
+A plataforma da IziEngine é o **Windows 11** (o Windows 10 também funciona), em placas
+**AMD**, NVIDIA e Intel. A renderização usa Vulkan (pelo SDL3 GPU). Mantenha o driver de
+vídeo atualizado: AMD Software: Adrenalin Edition, NVIDIA App ou Intel Graphics.
 
 As dependências (SDL3, GLM, EnTT, nlohmann/json, Jolt Physics, Lua, Dear ImGui, ImGuizmo,
 cgltf, stb, doctest) são baixadas pelo CMake em versões fixas. O compilador de shaders
 (glslang) também é baixado e compilado se não estiver instalado.
 
-### Linux
-
-Requisitos (Ubuntu 24.04 ou equivalente):
-
-```bash
-sudo apt install build-essential cmake ninja-build git glslang-tools \
-    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
-    libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
-    libegl-dev libgl-dev libvulkan-dev libdbus-1-dev libudev-dev \
-    libasound2-dev libpulse-dev libpipewire-0.3-dev mesa-vulkan-drivers
-```
-
-```bash
-cmake --preset release
-cmake --build --preset release
-ctest --preset release            # testes do núcleo
-
-./build/release/bin/iziengine-editor exemplos/demo        # abre o projeto de exemplo
-./build/release/bin/iziengine-player exemplos/demo/cenas/demo.izscene
-```
-
-### Windows 10/11
+### Windows 11
 
 Requisitos: [Visual Studio 2022](https://visualstudio.microsoft.com/) com a carga de
 trabalho **Desenvolvimento para desktop com C++** (ela já traz CMake e Ninja) e o
@@ -98,6 +76,11 @@ embutido (`/MT`), então ele abre num Windows recém-instalado.
 Também dá para abrir a pasta direto no Visual Studio (Arquivo → Abrir → Pasta): ele lê
 os presets do CMake. Para gerar uma solução `.sln`, use `cmake --preset vs2022`.
 
+### Linux (só para testes automáticos)
+
+O núcleo e os testes também compilam no Linux, onde o CI confere cada envio. O estúdio não
+testa o editor nem o jogo no Linux. Requisitos e comandos em `.github/workflows/ci.yml`.
+
 ### Opções
 
 O editor aceita uma pasta de projeto ou um arquivo `.izscene` como argumento.
@@ -106,19 +89,21 @@ Opções do CMake: `IZI_BUILD_EDITOR`, `IZI_BUILD_PLAYER`, `IZI_BUILD_TESTS` (to
 `IZI_WARNINGS_AS_ERRORS` (desligada; o CI liga) e `IZI_BUILD_GLSLANG` (compila o glslang
 mesmo havendo um instalado).
 
-O CI compila e testa no Linux (GCC) e no Windows (MSVC) a cada envio, e publica os
-pacotes prontos. O ícone é gerado por `tools/gerar_icone.py`.
+O CI compila e testa no Windows (MSVC) a cada envio e publica a pasta pronta para abrir
+(`IziEngine-windows-x64`, com o `IziEngine.exe`). Os testes do núcleo também rodam no
+Linux. O ícone é gerado por `tools/gerar_icone.py`.
 
 ## Usando o editor
 
 | Ação | Como |
 |---|---|
 | Selecionar | Clique na cena ou na hierarquia |
-| Girar a vista | Botão direito + arrastar |
+| Andar pela cena | **W A S D** (ou setas) com o mouse sobre a cena; **Q/E** descem e sobem; **Shift** corre |
+| Girar a vista | Botão direito + arrastar: gira em volta do centro da vista. Andando (WASD) com o botão direito apertado, gira no lugar, como num jogo, e a roda do mouse muda a velocidade |
 | Mover a vista | Botão do meio, ou Shift + botão direito |
+| Ferramentas | **1** selecionar, **2** mover, **3** girar, **4** escalar |
 | Zoom | Roda do mouse |
 | Focar no selecionado | **F** ou clique duplo na hierarquia |
-| Ferramentas | **Q** selecionar, **W** mover, **E** girar, **R** escalar |
 | Encaixe na grade | Segure **Ctrl** enquanto arrasta o gizmo |
 | Criar entidade | **+ Criar** na barra, ou botão direito na hierarquia |
 | Duplicar / excluir | **Ctrl+D** / **Del** |
@@ -204,8 +189,7 @@ exportar/Meu Jogo-linux/
   arquivos é recusada, para nada ser apagado por engano.
 - **Jogar** abre o jogo exportado como um jogador abriria. No jogo, F11 ou Alt+Enter
   alternam a tela cheia, e Esc sai da tela cheia ou fecha.
-- O executável é da plataforma em que o editor roda. Exporte no Windows para gerar o
-  `.exe` e no Linux para o binário Linux.
+- O jogo exportado é um `.exe` do Windows.
 - Exporte com a engine compilada em **release**: o jogo fica menor e mais rápido.
 
 O layout das janelas e as preferências (**Editar → Preferências**) ficam salvos em
