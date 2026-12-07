@@ -1,22 +1,25 @@
 # IziEngine
 
-Engine do estúdio para jogos **3D realistas com câmera lateral (2.5D)** no PC: Windows 10/11 e Linux.
+Engine do estúdio para jogos **3D realistas com câmera lateral cinematográfica** no PC: Windows 10/11 e Linux.
 
 ![Editor da IziEngine](docs/img/editor.png)
 
-O mundo é 3D de verdade: luz, profundidade, neblina e parallax real. A jogabilidade
-acontece num **plano de jogo** (z = 0), visto de lado. Os cenários se organizam em
-camadas de profundidade: primeiro plano, plano de jogo, fundo e horizonte.
+O mundo é 3D de verdade: luz, profundidade, neblina e parallax real, e o jogador anda
+livre nos três eixos. **Z é a altura, X é lateral e Y é a profundidade** (para dentro
+da cena). A câmera compõe a cena de lado, com profundidade: segue o personagem com zona
+morta e movimentos lentos, e zonas de câmera trocam a tomada (seguir, fixa ou trilho)
+com misturas suaves. Os cenários se organizam em camadas: primeiro plano, jogo, fundo e
+horizonte.
 
 ## O que já existe
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 2D no plano de jogo (Box2D: rampas, caixas empurráveis, pilhas, bolas, plataformas móveis), scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 3D (Jolt: caixas, esferas, cápsulas, rampas, degraus, pilhas, plataformas móveis), câmera cinematográfica com zonas de câmera, scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
 | **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), luzes pontuais e spots, skinning na GPU, sombras do sol ajustadas à câmera, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
 | **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console e navegador de assets (com prévia de sons). Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5), salvar/abrir cenas e exportar o jogo pronto para distribuir. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. É também o executável dos jogos exportados. |
-| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem, rampas, empurrar, pilhas), scripts, exportação, câmera, geometria, modelos glTF, animação, áudio. |
+| **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem 3D, rampas, degraus, empurrar, pilhas), scripts, exportação, câmera, geometria, modelos glTF, animação, áudio. |
 
 ![Testando a fase dentro do editor](docs/img/editor-play.png)
 
@@ -48,7 +51,7 @@ A renderização usa Vulkan (pelo SDL3 GPU), que essas placas suportam nos dois 
 Mantenha o driver de vídeo atualizado: AMD Software: Adrenalin Edition no Windows, Mesa
 (RADV) no Linux.
 
-As dependências (SDL3, GLM, EnTT, nlohmann/json, Box2D, Lua, Dear ImGui, ImGuizmo,
+As dependências (SDL3, GLM, EnTT, nlohmann/json, Jolt Physics, Lua, Dear ImGui, ImGuizmo,
 cgltf, stb, doctest) são baixadas pelo CMake em versões fixas. O compilador de shaders
 (glslang) também é baixado e compilado se não estiver instalado.
 
@@ -126,18 +129,20 @@ pacotes prontos. O ícone é gerado por `tools/gerar_icone.py`.
 | Sons | Clique duplo num `.wav`/`.ogg` no painel Assets para ouvir. Arraste-o para a cena para criar um som. O botão de alto-falante (canto da barra) liga e desliga o som do editor. |
 | Física | Crie **Caixa física**, **Bola física** ou **Rampa** em **+ Criar**. Um colisor sem **Corpo físico** é estático. O botão de colisores na barra da Cena mostra todos os contornos. |
 | Scripts | **Adicionar componente → Script** e **+** para criar um `.lua`, ou arraste um `.lua` sobre uma entidade. Salvar o arquivo com o jogo rodando recarrega na hora. Guia e API: [docs/SCRIPTS.md](docs/SCRIPTS.md). |
+| Câmera | **+ Criar → Zona de câmera** cria um volume que troca a tomada quando o jogador entra: **Seguir** (enquadramento próprio), **Fixa** (parada num ponto, só gira) ou **Trilho** (corre num segmento). Prioridade e tempo de mistura ficam no inspetor. |
 | Desfazer / refazer | **Ctrl+Z** / **Ctrl+Y** |
 | Nova / abrir / salvar | **Ctrl+N** / **Ctrl+O** / **Ctrl+S** (Ctrl+Shift+S: salvar como) |
 | Jogar / pausar / avançar quadro | **F5** / **F6** / **F7** |
 
-No modo de jogo: **A/D** ou setas para andar, **Espaço** (ou W, seta para cima) para pular e **E** para a ação dos scripts.
+No modo de jogo: **WASD** ou setas para andar (W/↑ entra na cena, S/↓ sai, A/D vão para
+os lados da tela), **Espaço** para pular e **E** para a ação dos scripts.
 Com controle (Xbox, PlayStation, Switch e outros que o SDL reconhece): analógico esquerdo
 ou direcional para andar e o botão de baixo (A/Cruz) para pular. No player, **Start** ou
 **R** reinicia a fase. O que você
 mudar enquanto joga é descartado ao parar, como em outras engines.
 
-Com a trava de plano ligada (ícone laranja na barra da cena), objetos do plano de jogo
-só se movem em X/Y e só giram em Z, para nunca saírem da linha de jogo.
+Cenas do formato antigo (Y para cima, física 2D) são convertidas ao abrir. Salve para
+gravar no formato novo.
 
 ## Projetos e assets
 
@@ -205,7 +210,7 @@ exportar/Meu Jogo-linux/
 
 O layout das janelas e as preferências (**Editar → Preferências**) ficam salvos em
 `~/.local/share/IziEngine/Editor/`. As preferências guardam os arquivos e projetos recentes
-(**Arquivo → Abrir recente**), a grade, a trava no plano e os passos de encaixe. Sem
+(**Arquivo → Abrir recente**), a grade e os passos de encaixe. Sem
 argumentos, o editor reabre a última cena. Para voltar ao
 layout padrão, use **Janela → Restaurar layout padrão**.
 

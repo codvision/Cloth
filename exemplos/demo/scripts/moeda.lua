@@ -2,7 +2,7 @@
 
 local Moeda = {
     properties = {
-        alcance = 0.9,        -- distância (m) do centro do jogador para pegar
+        alcance = 1.0,        -- distância (m) do centro do jogador para pegar
         giro = 180,           -- graus por segundo
         som = "sons/moeda.wav",
     },
@@ -18,15 +18,17 @@ function Moeda:start()
 end
 
 function Moeda:update(dt)
-    local _, giroY = self.entity:rotation()
-    self.entity:setRotation(90, giroY + self.giro * dt, 0)
+    -- Em pé de frente para a câmera (90° em X), girando em torno da vertical (Z).
+    local _, _, giroZ = self.entity:rotation()
+    self.entity:setRotation(90, 0, giroZ + self.giro * dt)
     local flutua = math.sin(scene.time() * 3 + self.fase) * 0.12
-    self.entity:setPosition(self.x, self.y + flutua, self.z)
+    self.entity:setPosition(self.x, self.y, self.z + flutua)
 
     if self.jogador and self.jogador:valid() then
-        local px, py = self.jogador:worldPosition()
-        local dx, dy = px - self.x, py - self.y
-        if dx * dx + dy * dy < self.alcance * self.alcance then
+        -- Em 3D: o jogador precisa estar também na profundidade (Y) da moeda.
+        local px, py, pz = self.jogador:worldPosition()
+        local dx, dy, dz = px - self.x, py - self.y, pz - self.z
+        if dx * dx + dy * dy + dz * dz < self.alcance * self.alcance then
             coletadas = coletadas + 1
             log.info("Moedas: " .. coletadas)
             scene.playSound(self.som, self.x, self.y, self.z, 0.8)

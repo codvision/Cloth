@@ -10,7 +10,7 @@ local PlataformaMovel = {
 }
 
 function PlataformaMovel:start()
-    self.x, self.y = self.entity:position()
+    self.x, self.y, self.z = self.entity:position()
 end
 
 function PlataformaMovel:update(dt)
@@ -18,9 +18,9 @@ function PlataformaMovel:update(dt)
     local fase = scene.time() / self.periodo * 2 * math.pi
     local deslocamento = math.sin(fase) * self.distancia
     if self.vertical then
-        self.entity:setPosition(self.x, self.y + deslocamento)
+        self.entity:setPosition(self.x, self.y, self.z + deslocamento) -- Z é a altura
     else
-        self.entity:setPosition(self.x + deslocamento, self.y)
+        self.entity:setPosition(self.x + deslocamento, self.y, self.z)
     end
 end
 

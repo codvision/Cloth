@@ -8,8 +8,8 @@
         "transform": {
           "position": [
             0.0,
-            0.0,
-            -1.6
+            1.6,
+            0.0
           ],
           "rotation": [
             0.0,
@@ -23,7 +23,7 @@
           ]
         }
       },
-      "id": "03027501e0d64b41",
+      "id": "d8a30f31e7a06301",
       "name": "Poste"
     },
     {
@@ -52,8 +52,8 @@
         "transform": {
           "position": [
             0.0,
-            1.6,
-            0.0
+            0.0,
+            1.6
           ],
           "rotation": [
             0.0,
@@ -62,14 +62,28 @@
           ],
           "scale": [
             0.15,
-            3.2,
-            0.15
+            0.15,
+            3.2
+          ]
+        },
+        "boxCollider": {
+          "friction": 0.6,
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "restitution": 0.0,
+          "size": [
+            1.0,
+            1.0,
+            1.0
           ]
         }
       },
-      "id": "6d9a9441a2de25e4",
+      "id": "b79943b71e03d42d",
       "name": "Haste",
-      "parent": "03027501e0d64b41"
+      "parent": "d8a30f31e7a06301"
     },
     {
       "components": {
@@ -106,8 +120,8 @@
         "transform": {
           "position": [
             0.0,
-            3.35,
-            0.0
+            0.0,
+            3.35
           ],
           "rotation": [
             0.0,
@@ -121,11 +135,11 @@
           ]
         }
       },
-      "id": "f2a8dc1c265c5ee6",
+      "id": "d6d0e3a2eb56d067",
       "name": "Lâmpada",
-      "parent": "03027501e0d64b41"
+      "parent": "d8a30f31e7a06301"
     }
   ],
   "format": "izi-prefab",
-  "version": 1
+  "version": 2
 }

@@ -2,7 +2,7 @@
 
 A lógica de jogo da IziEngine é escrita em **Lua 5.4**. Um script dá comportamento a uma
 entidade, como uma plataforma que se move, uma moeda, uma porta, um inimigo ou um
-gatilho de diálogo. O personagem, a câmera, a física e o áudio continuam no núcleo C++.
+gatilho de diálogo. O personagem, a câmera, a física (Jolt, 3D) e o áudio continuam no núcleo C++.
 O script cuida das regras da sua fase.
 
 ## Começo rápido
@@ -33,7 +33,7 @@ local Porta = {
 }
 
 function Porta:start()        -- uma vez, antes do primeiro update
-    self.x, self.y = self.entity:position()
+    self.x, self.y, self.z = self.entity:position()
 end
 
 function Porta:update(dt)     -- a cada passo fixo (60 por segundo); dt em segundos
@@ -73,7 +73,8 @@ Convenções:
 
 - Vetores entram e saem como números soltos: `local x, y, z = e:position()`.
 - Ângulos em graus, distâncias em metros, tempo em segundos.
-- O plano de jogo é X (direita) e Y (cima). Z é profundidade.
+- Eixos: **Z é a altura** (para cima), **X é lateral** (direita na câmera padrão) e
+  **Y é a profundidade** (para dentro da cena). O jogador anda livre em X e Y e pula em Z.
 
 ### Entidade (`self.entity`, `scene.find(...)`)
 
@@ -82,13 +83,13 @@ Convenções:
 | `e:name()`, `e:setName(texto)` | Nome |
 | `e:id()` | UUID em texto (estável entre execuções) |
 | `e:valid()` | `false` se a entidade foi excluída |
-| `e:position()`, `e:setPosition(x, y [, z])` | Posição local (igual à do mundo se não tiver pai) |
+| `e:position()`, `e:setPosition(x, y [, z])` | Posição local (igual à do mundo se não tiver pai). Sem `z`, mantém a altura |
 | `e:worldPosition()` | Posição no mundo |
 | `e:move(dx [, dy [, dz]])` | Soma à posição |
-| `e:rotation()`, `e:setRotation(z)` ou `e:setRotation(x, y, z)` | Rotação em graus |
+| `e:rotation()`, `e:setRotation(z)` ou `e:setRotation(x, y, z)` | Rotação em graus. Só `z`: gira em torno da vertical |
 | `e:scale()`, `e:setScale(s)` ou `e:setScale(x, y, z)` | Escala |
-| `e:velocity()`, `e:setVelocity(vx, vy)` | Velocidade de um corpo dinâmico ou do personagem. Para cima com o personagem no chão, funciona como um trampolim |
-| `e:applyImpulse(ix, iy)` | Impulso (N·s): empurrões, explosões |
+| `e:velocity()`, `e:setVelocity(vx, vy [, vz])` | Velocidade (3 valores) de um corpo dinâmico ou do personagem. Sem `vz`, mantém a vertical. `vz` positivo no personagem funciona como um trampolim |
+| `e:applyImpulse(ix, iy, iz)` | Impulso (N·s) num corpo dinâmico: empurrões, explosões |
 | `e:grounded()` | Personagem apoiado no chão |
 | `e:parent()`, `e:children()`, `e:child(nome)` | Hierarquia (`child` procura em todos os descendentes) |
 | `e:destroy()` | Exclui a entidade e os filhos no fim do passo |
@@ -113,18 +114,18 @@ como chave de tabela.
 | `scene.findById(id)` | Pelo UUID |
 | `scene.create(nome [, x, y, z])` | Entidade vazia |
 | `scene.instantiate("prefabs/x.izprefab", x, y [, z])` | Cria um prefab e devolve a raiz |
-| `scene.raycast(x1, y1, x2, y2)` | Primeiro colisor na linha: `{entity, x, y, nx, ny, fraction}` ou `nil`. Ignora personagens |
+| `scene.raycast(x1, y1, z1, x2, y2, z2)` | Primeiro colisor no segmento: `{entity, x, y, z, nx, ny, nz, fraction}` ou `nil`. Ignora personagens |
 | `scene.time()` | Segundos desde o início do jogo |
-| `scene.gravity()`, `scene.setGravity(x, y)` | Gravidade dos corpos físicos |
-| `scene.playSound("sons/x.wav", x, y [, z [, volume]])` | Som avulso, posicional |
+| `scene.gravity()`, `scene.setGravity(x, y, z)` | Gravidade dos corpos físicos (padrão `0, 0, -20`) |
+| `scene.playSound("sons/x.wav", x, y, z [, volume])` | Som avulso, posicional |
 
 ### `input`
 
 | Função | Teclado | Controle |
 |---|---|---|
 | `input.moveX()` | A/D, ←/→ | analógico esquerdo, direcional |
-| `input.moveY()` | S/↓ (−1) | analógico esquerdo, direcional |
-| `input.jumpPressed()`, `input.jumpHeld()` | Espaço, W, ↑ | botão de baixo (A/Cruz) |
+| `input.moveY()` | W/↑ (+1, para dentro da cena), S/↓ (−1) | analógico esquerdo, direcional |
+| `input.jumpPressed()`, `input.jumpHeld()` | Espaço | botão de baixo (A/Cruz) |
 | `input.actionPressed()`, `input.actionHeld()` | E | botão da esquerda (X/Quadrado) |
 
 "Pressed" vale para o passo em que o botão foi apertado. Ele não se perde mesmo se o
@@ -144,6 +145,6 @@ quadro for mais rápido que o passo fixo.
 
 | Arquivo | Onde | O que mostra |
 |---|---|---|
-| `scripts/plataforma_movel.lua` | Plataforma 2 (corpo cinemático) | Movimento por seno. A plataforma carrega o jogador |
-| `scripts/moeda.lua` | Moedas | Girar, flutuar, detectar o jogador, som avulso, `destroy` |
+| `scripts/plataforma_movel.lua` | Plataforma 2 (corpo cinemático) | Movimento por seno (lateral ou em Z). A plataforma carrega o jogador |
+| `scripts/moeda.lua` | Moedas | Girar em Z, flutuar, detectar o jogador em 3D, som avulso, `destroy` |
 | `scripts/lampada_piscando.lua` | Lâmpada do segundo poste | Ler e mudar luz e brilho, aleatoriedade |

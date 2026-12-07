@@ -2,16 +2,18 @@
 
 ## Ideia central
 
-Jogos de câmera lateral têm restrições que uma engine genérica não aproveita.
-A IziEngine é construída em cima delas:
+A IziEngine é feita para jogos **3D realistas de perspectiva lateral cinematográfica**:
+o mundo é 3D de verdade (o jogador anda em X, Y e Z, sem plano travado) e a câmera
+compõe a cena de lado, com profundidade, como num filme. A engine aproveita o gênero
+sem prender o jogo a ele:
 
-| Restrição do gênero | Como a engine aproveita |
+| Característica do gênero | Como a engine aproveita |
 |---|---|
-| A câmera olha quase sempre na mesma direção (−Z) | Sombras ajustadas à área visível, oclusão simples |
+| A câmera olha quase sempre para dentro da cena (+Y) | Sombras ajustadas à área visível, oclusão simples |
 | A profundidade da cena é limitada e conhecida | Mais orçamento de GPU por pixel: materiais, volumetria, GI |
-| O nível é uma linha ao longo de X | Streaming por segmentos em um eixo só |
-| A jogabilidade é 2D | Colisão restrita ao plano; o cenário 3D é decorativo |
-| A cena é montada em camadas | Regras por camada: colisão, névoa, profundidade de campo |
+| O nível avança ao longo de X | Streaming por segmentos em um eixo só |
+| O enquadramento conta a história | Câmera com tomadas por zona (seguir, fixa, trilho) e misturas suaves |
+| A cena é montada em camadas | Camadas para organizar, filtrar e, no futuro, profundidade de campo por camada |
 
 ## Módulos e dependências
 
@@ -27,7 +29,7 @@ A IziEngine é construída em cima delas:
           ┌──────────── izi::core ───────────────────────────┐
           │  core/ world/ geometry/ asset/ audio/ physics/   │  GLM, EnTT, JSON,
           │  script/ scene/ systems/                         │  cgltf, stb_image,
-          │                                                  │  stb_vorbis, Box2D, Lua
+          │                                                  │  stb_vorbis, Jolt, Lua 
           └──────────────────────────────────────────────────┘
 ```
 
@@ -38,13 +40,13 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | Pasta | Responsabilidade |
 |---|---|
 | `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT`, `Text` (busca sem acentos) |
-| `world/` | Convenções do mundo lateral: `DepthLayer`, `GameplayPlane` |
+| `world/` | Convenções do mundo: `Axes` (Z para cima, conversão do glTF), `DepthLayer` |
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `GamePackage` (exportar o jogo) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
-| `physics/` | `PhysicsWorld`: Box2D no plano de jogo (corpos, personagem, raycast) |
+| `physics/` | `PhysicsWorld`: Jolt Physics em 3D (corpos, colisores, personagem, raycast) |
 | `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)) |
-| `scene/` | `Scene`, `Entity`, componentes, `SideCamera`, `Environment`, serialização, modelos de cena |
+| `scene/` | `Scene`, `Entity`, componentes, `CameraRig` (câmera cinematográfica), `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
 | `platform/` | `Window` (SDL3) |
@@ -63,15 +65,19 @@ O editor também é dividido em partes com papéis separados:
 
 ## Convenções
 
-- **Coordenadas:** destra, Y para cima. `+X` é a direita na tela, `+Y` é para cima e
-  `+Z` aponta para a câmera.
-- **Plano de jogo** em `z = 0`. A câmera lateral fica em `+Z`, olhando para `−Z`.
-- **Camadas** (`DepthLayer`):
-  - `Foreground` fica na frente do plano.
-  - `Gameplay` é o plano em si.
-  - `Background` fica atrás.
-  - `Far` é o horizonte.
-  - Só `Gameplay` colide com o personagem.
+- **Coordenadas:** destra, **Z para cima** (como no Blender; veja `world/Axes.h`):
+  - `+X` é lateral (a direita da tela na câmera padrão);
+  - `+Y` é a profundidade (para dentro da cena, longe da câmera);
+  - `+Z` é a altura.
+  A câmera padrão fica em `−Y` olhando para `+Y`. Modelos olham para `−Y` (para a
+  câmera) com rotação 0. glTF (Y para cima) é convertido ao carregar: `(x, y, z) →
+  (x, −z, y)`. A gravidade padrão é `(0, 0, −20)`.
+- **Movimento livre:** o personagem anda em X e Y (relativo à câmera: ↑ entra na cena,
+  ↓ sai, ←/→ vão para os lados da tela) e pula e cai em Z. Nada trava a profundidade;
+  para limitar o espaço, use geometria (muros, bordas) como num jogo 3D qualquer.
+- **Camadas** (`DepthLayer`): `Foreground` (entre a câmera e a ação), `Gameplay`,
+  `Background` e `Far` (horizonte). Servem para organizar e filtrar; **não mudam a
+  colisão**: qualquer colisor colide, em qualquer camada.
 - **Unidades:** 1 unidade é 1 metro e o tempo é em segundos. Rotações ficam em graus nos
   componentes e no arquivo.
 - **Texto da interface** em português. Código, identificadores e chaves do arquivo em inglês.
@@ -94,8 +100,8 @@ simulado, e `Scene::worldMatrix` já devolve a matriz interpolada.
 ## Cena e componentes
 
 A `Scene` envolve um `entt::registry`. Ela guarda a ordem das entidades (para a hierarquia
-e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposição) e o
-`GameplayPlane`.
+e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposição) e as
+`PhysicsSettings` (gravidade 3D, subpassos).
 
 | Componente | Salvo no arquivo | Função |
 |---|---|---|
@@ -108,13 +114,16 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `AudioSourceComponent` | sim | Som da cena: arquivo, grupo (efeitos, música, ambiente), volume, tom, laço, tocar ao iniciar, posicional com distância cheia e alcance |
 | `CharacterAudioComponent` | sim | Sons de pulo, pouso e passos do personagem (desta entidade ou do pai) |
 | `AnimatorComponent` | sim | Toca os clipes do modelo da entidade: um clipe fixo ou, seguindo o personagem (dela ou de um ancestral), parado/correndo/pulando/caindo. Velocidade e tempo de transição |
-| `BoxCollider2DComponent` | sim | Caixa de colisão no plano XY, com atrito e quique |
-| `CircleCollider2DComponent` | sim | Círculo de colisão no plano XY (bolas, rodas, pedras) |
-| `RigidBody2DComponent` | sim | Corpo físico: estático, dinâmico ou cinemático; massa, gravidade, amortecimento, rotação travada, modo projétil. Sem ele, um colisor é estático |
-| `CharacterControllerComponent` | sim | Parâmetros do movimento de plataforma, rampa máxima e massa (para empurrar objetos) |
+| `SpotLightComponent` | sim | Luz em cone, apontando para o `−Z` local (para baixo com rotação 0) |
+| `BoxColliderComponent` | sim | Caixa de colisão 3D (tamanho e deslocamento locais, atrito, quique) |
+| `SphereColliderComponent` | sim | Esfera de colisão (bolas, pedras) |
+| `CapsuleColliderComponent` | sim | Cápsula vertical (personagens, postes). No personagem, define a cápsula do controlador |
+| `RigidBodyComponent` | sim | Corpo físico: estático, dinâmico ou cinemático; massa, gravidade, amortecimento, rotação travada, travar profundidade (Y), modo projétil. Sem ele, os colisores são estáticos |
+| `CharacterControllerComponent` | sim | Movimento livre em 3D: velocidade, acelerações, pulo (coyote, buffer, altura variável), rampa máxima, altura de degrau, massa, virar para onde anda |
+| `CameraComponent` | sim | Câmera cinematográfica que segue um alvo (por UUID): enquadramento padrão e reação ao alvo |
+| `CameraZoneComponent` | sim | Volume (caixa) que troca a tomada quando o alvo entra: seguir, fixa ou trilho, com prioridade e tempo de mistura |
 | `ScriptComponent` | sim | Script Lua do projeto e os ajustes das propriedades declaradas nele |
-| `SideCameraComponent` | sim | Câmera lateral que segue um alvo (por UUID) |
-| `CharacterStateComponent`, `InterpolationComponent`, `SideCameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
+| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -130,7 +139,7 @@ referências sobrevivem a salvar, carregar, duplicar e desfazer.
   estáveis.
 - Excluir ou duplicar uma entidade leva junto a subárvore inteira. Na cópia, as
   referências internas (pai, alvo da câmera) apontam para as entidades novas.
-- Colisores com pai usam a caixa no espaço do mundo.
+- Colisores com pai usam a pose no espaço do mundo.
 
 ### Adicionar um componente novo
 
@@ -154,13 +163,13 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
 ```json
 {
   "format": "izi-scene",
-  "version": 1,
+  "version": 2,
   "name": "Demonstração",
-  "gameplayPlane": { "z": 0.0 },
   "environment": { "sunAzimuthDegrees": 48.0, "...": "..." },
+  "physics": { "gravity": [0.0, 0.0, -20.0], "subSteps": 1 },
   "entities": [
     { "id": "f50f2b0af296c5d5", "name": "Jogador",
-      "components": { "transform": { "position": [-14.0, 2.0, 0.0], "...": "..." } } }
+      "components": { "transform": { "position": [-14.0, 0.0, 2.0], "...": "..." } } }
   ]
 }
 ```
@@ -169,6 +178,10 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
   dá para adicionar campos sem quebrar cenas antigas.
 - Quando o formato mudar de forma incompatível, suba `version` e escreva a migração em
   `SceneSerializer::fromString`.
+- **Versão 1 → 2** (Y para cima e física 2D → Z para cima e física 3D) é convertida ao
+  abrir, em cenas e prefabs: transforms giram 90° em X, colisores 2D viram caixas,
+  esferas ou cápsulas (personagem), `rigidBody2D` vira `rigidBody`, `killY` vira `killZ`
+  e a câmera lateral vira `camera` com o mesmo enquadramento. Salvar grava a versão 2.
 - O carregamento é atômico: a cena é montada em separado e só troca de lugar
   (`Scene::swap`) se tudo deu certo. Um arquivo inválido nunca deixa a cena pela metade.
 - O salvamento grava em `.tmp` e depois renomeia, então uma queda no meio não corrompe o
@@ -261,13 +274,14 @@ O som segue a mesma divisão do resto da engine:
 - **`izi::engine`**: `AudioDevice` abre a saída do sistema e chama `Mixer::mix` na thread de
   áudio do SDL. Sem dispositivo, a engine continua funcionando, só que em silêncio.
 
-Som posicional para câmera lateral:
+Som posicional em 3D com câmera cinematográfica:
 
-- O ouvinte é o ponto onde o olhar da câmera encontra o plano de jogo, não a câmera.
-  Assim o volume é o mesmo para o jogador em qualquer zoom.
-- O volume cai de `minDistance` até `maxDistance`. A profundidade (Z) pesa metade, para o
-  fundo não sumir só por estar atrás.
-- O pan vem da distância em X: cerca de 9 m leva até 80% para um lado.
+- O ouvinte fica no **foco da câmera** (o ponto que ela segue, perto do jogador), não na
+  lente. Assim o volume não muda com o zoom nem com a troca de tomada.
+- O volume cai de `minDistance` até `maxDistance`. A profundidade (ao longo do olhar)
+  pesa metade, para o fundo não sumir só por estar atrás.
+- O pan vem da distância **lateral à câmera** (o eixo direito da tomada atual): cerca de
+  9 m leva até 80% para um lado. Girar a câmera gira o estéreo junto.
 
 O `CharacterSystem` conta pulos e pousos (`CharacterStateComponent::jumps/landings`).
 Com esses contadores, o áudio, e no futuro partículas e vibração do controle, reagem sem
@@ -278,35 +292,72 @@ carregados sob demanda e recarregados quando o arquivo muda.
 
 ## Física
 
-A física usa o **Box2D 3** no plano XY do jogo. A profundidade (Z) é só visual, então um
-motor 2D dá colisões exatas, pilhas estáveis e custo baixo. O `PhysicsWorld` fica no
-`izi::core` e é criado em `Scene::beginPlay()`. Cada passo fixo faz, nesta ordem:
+A física usa a **Jolt Physics** em 3D. O `PhysicsWorld` fica no `izi::core` (a Jolt não
+aparece no cabeçalho) e é criado em `Scene::beginPlay()`. Cada passo fixo faz, nesta ordem:
 
 1. `sync`: lê os colisores da cena e cria ou recria os corpos que mudaram. Assim, criar,
    excluir ou mover entidades durante o jogo funciona sem passos extras.
+   - Vários colisores (ou um com deslocamento) viram uma forma composta.
    - Estáticos acompanham o transform.
-   - Cinemáticos vão até o transform com a velocidade certa, para carregar quem está em cima.
+   - Cinemáticos vão até o transform com a velocidade certa (`MoveKinematic`), para
+     carregar quem está em cima.
    - Dinâmicos só são teleportados quando alguém edita o transform.
 2. Personagens: `CharacterSystem` calcula a velocidade desejada e chama `moveCharacter`.
-3. `step`: o Box2D simula e as poses dos corpos dinâmicos voltam para os transforms
-   (posição XY e rotação Z), já interpolados para a imagem.
+3. `step`: a Jolt simula e as poses dos corpos dinâmicos (posição e rotação 3D) voltam
+   para os transforms, já interpoladas para a imagem.
 
-O personagem é um **controlador cinemático**: uma cápsula que desliza pelos planos de
-contato (`b2World_CollideMover`, `b2SolvePlanes`, `b2World_CastMover`). Com isso:
+O personagem usa o **`CharacterVirtual`** da Jolt: uma cápsula em pé (eixo Z) que desliza
+pelas superfícies. Com isso:
 
-- sobe rampas até `maxSlope`; acima disso, a rampa vira parede;
-- desce rampas sem "quicar", porque gruda no chão até 0,3 m abaixo;
-- empurra objetos dinâmicos com impulso proporcional à sua `mass` e pesa sobre eles quando
-  está em cima;
-- é empurrado por objetos que caem nele, através de um corpo cinemático espelhado.
+- anda livre em X e Y, relativo à câmera; ao trocar de tomada, a direção do direcional
+  acompanha a câmera aos poucos, para quem está segurando não mudar de rumo de repente;
+- sobe rampas até `maxSlope` e degraus até `stepHeight`; acima disso, vira parede;
+- desce rampas e degraus sem "quicar", porque gruda no chão;
+- empurra objetos dinâmicos com força proporcional à sua `mass`;
+- é levado por plataformas (herda a velocidade do chão, também ao pular);
+- a velocidade real vem do deslocamento: bater numa parede zera a componente contra ela.
 
-A massa dos corpos é dada em kg, e a densidade sai da área do colisor. As categorias de
-colisão separam mundo, objetos dinâmicos e personagens. A gravidade e os subpassos são da
-cena (`"physics"` no arquivo, painel Ambiente → Física) e mudam ao vivo durante o jogo.
+Camadas de objeto separam estáticos, móveis e personagens; o `raycast` ignora
+personagens. A gravidade (3D) e os subpassos são da cena (`"physics"` no arquivo, painel
+Ambiente → Física) e mudam ao vivo durante o jogo.
 
-No editor, a seleção sempre mostra o contorno do colisor. O botão de colisores na barra da
-Cena mostra todos: verde para estático, laranja para dinâmico, roxo para cinemático e
+No editor, a seleção sempre mostra o contorno 3D do colisor. O botão de colisores na barra
+da Cena mostra todos: verde para estático, laranja para dinâmico, roxo para cinemático e
 azul para personagem.
+
+## Câmera cinematográfica
+
+A câmera é a parte que mais dá o "clima" do gênero: perspectiva lateral com
+profundidade, enquadramentos planejados e movimentos lentos. O `CameraRig`
+(`scene/CameraRig.h`) não depende da cena e é testado sozinho; o `CameraSystem` o liga
+às entidades.
+
+- **`CameraComponent`**: alvo (UUID), enquadramento padrão (`CameraFraming`) e reação ao
+  alvo (`CameraFollow`).
+- **Enquadramento**: distância, yaw/pitch (yaw 0 olha para `+Y`; pitch positivo olha para
+  baixo), FOV, altura da mira, deslocamento na tela (regra dos terços), quanto acompanha
+  a profundidade (`depthFollow`), quanto gira para mirar o alvo (`aimInfluence`) e
+  antecipação lateral (`lookAhead`).
+- **Seguimento**: zona morta lateral e vertical; suavização exponencial separada para
+  lateral, altura, profundidade, rotação e antecipação; no chão, a altura acompanha o
+  piso; no ar, só sai da zona morta (pulos não sacodem a tela). Balanço de "câmera na
+  mão" (senoides lentas) e ângulo holandês opcionais.
+- **Profundidade parcial**: com `depthFollow < 1`, andar para dentro da cena afasta o
+  personagem (ele fica menor, a escala do cenário cresce) em vez de arrastar a câmera
+  junto. É o que dá a sensação de um mundo grande ao redor de alguém pequeno.
+- **Zonas de câmera** (`CameraZoneComponent`): caixas orientadas no mundo. A zona de maior
+  prioridade que contém o alvo define a tomada; empate fica com a atual e depois com a
+  menor. Há uma folga de 0,3 m para a tomada não piscar na borda.
+  - **Seguir**: o enquadramento da zona, com a profundidade ancorada no centro da zona.
+  - **Fixa**: câmera parada num ponto (relativo à zona), só gira para olhar o alvo.
+  - **Trilho**: corre num segmento (dolly), no ponto mais perto do alvo, olhando para ele.
+- **Mistura**: ao trocar de tomada, a câmera parte da imagem atual (mesmo no meio de outra
+  mistura) e chega à nova com *smootherstep* no `blendTime` da zona.
+- A direção horizontal da câmera (`Scene::cameraYaw`) é a base da entrada do jogador; o
+  foco (`Scene::cameraFocus`) é o ouvinte do áudio.
+
+No editor, as zonas aparecem como caixas no viewport, com o ícone da câmera fixa ou a
+linha do trilho. A prévia (sem jogar) mostra o enquadramento inicial.
 
 ## Scripts
 
@@ -418,8 +469,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Build com CMake, dependências automáticas, CI
 - [x] Laço com passo fixo e interpolação
 - [x] Renderizador com profundidade, iluminação e neblina
-- [x] Câmera lateral com suavização e antecipação
-- [x] Plano de jogo e camadas de profundidade
+- [x] Câmera com suavização e antecipação
+- [x] Camadas de profundidade
 - [x] Movimento de plataforma (coyote time, buffer de pulo, pulo variável)
 
 ### Fase 2: Editor e núcleo ✅
@@ -439,7 +490,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Recarga automática de shaders
 
 ### Fase 4: Visual realista
-- [x] Sombras do sol ajustadas à câmera lateral
+- [x] Sombras do sol ajustadas à câmera
 - [ ] Sombras de luzes locais
 - [x] Luzes pontuais (até 16 por quadro)
 - [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
@@ -451,14 +502,20 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] TAA, profundidade de campo por camada, color grading
 
 ### Fase 5: Física, animação e jogo
-- [x] Física 2D no plano com Box2D: rampas, objetos empurráveis, pilhas, bolas, raycast
+- [x] Mundo 3D com Z para cima e movimento livre em X, Y e Z (migração das cenas antigas)
+- [x] Física 3D com Jolt: caixas, esferas, cápsulas, formas compostas, pilhas, raycast
+- [x] Personagem 3D: rampas, degraus, plataformas móveis, empurrar objetos
+- [x] Câmera cinematográfica: zona morta, profundidade parcial, mira, balanço de mão
+- [x] Zonas de câmera (seguir, fixa, trilho) com mistura suave entre tomadas
+- [ ] Colisão da câmera com o cenário e oclusão do jogador (recortar ou esmaecer)
+- [ ] Trilhos com curvas (spline) e tomadas acionadas por script
 - [ ] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento
 - [ ] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
 - [x] Controles (gamepad) com zona morta e analógico proporcional
-- [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 2.5D, sons do personagem
+- [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem
 - [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
 - [ ] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
 - [ ] Streaming de níveis por segmentos em X
