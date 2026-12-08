@@ -239,6 +239,7 @@ private:
     bool attached_ = false;
     bool focusWindow_ = false;
     bool focusCode_ = false;         // devolve o teclado ao texto
+    bool closeActive_ = false;       // Ctrl+W: fecha a aba aberta depois de desenhá-la
     bool editing_ = false;           // o texto tem o teclado
     bool dragging_ = false;
     bool gutterDrag_ = false;

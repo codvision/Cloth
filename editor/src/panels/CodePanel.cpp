@@ -447,6 +447,21 @@ void CodePanel::draw(Editor& editor, bool* open, ImFont* monospace) {
         return;
     }
 
+    // Com a janela em foco (mesmo fora do texto), Ctrl+S e Ctrl+Z valem para o script.
+    if (active_) {
+        constexpr ImGuiInputFlags route = ImGuiInputFlags_RouteFocused;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, route)) {
+            saveTab(editor, *active_);
+        }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, route | ImGuiInputFlags_Repeat)) {
+            active_->doc.undo();
+            active_->scrollToCursor = true;
+        }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, route | ImGuiInputFlags_Repeat)) {
+            active_->doc.redo();
+            active_->scrollToCursor = true;
+        }
+    }
     drawToolbar(editor);
     if (tabs_.empty()) {
         active_ = nullptr;
@@ -513,10 +528,20 @@ void CodePanel::draw(Editor& editor, bool* open, ImFont* monospace) {
             }
         }
         ImGui::EndTabBar();
+        if (std::exchange(closeActive_, false) && shown && !close) {
+            for (std::size_t i = 0; i < tabs_.size(); ++i) {
+                if (tabs_[i].get() == shown) {
+                    close = i;
+                }
+            }
+        }
         if (close) {
             if (tabs_[*close]->doc.modified()) {
                 closeRequest_ = *close;
             } else {
+                if (tabs_[*close].get() == shown) {
+                    shown = nullptr;
+                }
                 closeTab(editor, *close);
             }
         }
@@ -1306,16 +1331,7 @@ void CodePanel::handleKeys(Editor& editor, Tab& tab, unsigned int idValue, int p
         openGoto_ = true;
     }
     if (shortcut(ImGuiMod_Ctrl | ImGuiKey_W)) {
-        for (std::size_t i = 0; i < tabs_.size(); ++i) {
-            if (tabs_[i].get() == &tab) {
-                if (tab.doc.modified()) {
-                    closeRequest_ = i;
-                } else {
-                    closeTab(editor, i);
-                }
-                return; // a aba pode ter sumido
-            }
-        }
+        closeActive_ = true; // fecha depois de desenhar (a aba ainda está em uso)
     }
     if (shortcut(ImGuiMod_Ctrl | ImGuiKey_Space)) {
         forceCompletion = true;
