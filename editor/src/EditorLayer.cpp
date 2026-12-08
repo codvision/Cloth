@@ -631,7 +631,7 @@ void EditorLayer::drawModals() {
             {"1 2 3 4", "Selecionar / mover / girar / escalar (na cena)"},
             {"Ctrl (segurando)", "Encaixar na grade ao usar o gizmo"},
             {"F", "Focar na seleção (sem seleção: vista lateral)"},
-            {"Botão direito", "Girar a vista"},
+            {"Botão direito", "Girar a vista (em volta do objeto selecionado)"},
             {"Botão do meio / Shift+direito", "Mover a vista"},
             {"Roda do mouse", "Aproximar / afastar"},
             {"WASD, Espaço", "Andar e pular (jogando)"},

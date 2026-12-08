@@ -41,7 +41,7 @@
           "roughness": 0.9
         }
       },
-      "id": "751950d43c0b4c36",
+      "id": "d52b347ad481be7b",
       "name": "Chão"
     },
     {
@@ -51,9 +51,9 @@
         },
         "transform": {
           "position": [
-            0,
+            -5.5,
             6.2,
-            4
+            4.2
           ],
           "rotation": [
             0,
@@ -61,7 +61,7 @@
             0
           ],
           "scale": [
-            26,
+            15,
             0.4,
             8.4
           ]
@@ -85,8 +85,140 @@
           "roughness": 0.95
         }
       },
-      "id": "4f834a3ef17a32c7",
+      "id": "5d1b71ae51bb9616",
       "name": "Parede do fundo"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            9.5,
+            6.2,
+            4.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            7,
+            0.4,
+            8.4
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3,
+            0.31,
+            0.33,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.95
+        }
+      },
+      "id": "3b9408e7a04e287b",
+      "name": "Parede do fundo (direita)"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            4,
+            6.2,
+            1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            4,
+            0.4,
+            3
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3,
+            0.31,
+            0.33,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.95
+        }
+      },
+      "id": "ad5acef1256499cd",
+      "name": "Parede sob a janela"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            4,
+            6.2,
+            7.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            4,
+            0.4,
+            2.4
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.3,
+            0.31,
+            0.33,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.0,
+          "roughness": 0.95
+        }
+      },
+      "id": "fb13b3d9a336bee9",
+      "name": "Parede sobre a janela"
     },
     {
       "components": {
@@ -129,7 +261,7 @@
           "roughness": 0.95
         }
       },
-      "id": "89a46077fb8fd397",
+      "id": "80eb93df31afb282",
       "name": "Teto"
     },
     {
@@ -173,7 +305,7 @@
           "roughness": 0.6
         }
       },
-      "id": "119b08829b9884f2",
+      "id": "63c537810f755893",
       "name": "Fio da lâmpada"
     },
     {
@@ -229,7 +361,7 @@
           "range": 10.0
         }
       },
-      "id": "07eb93fec8cd6611",
+      "id": "4174a00a8ca86f45",
       "name": "Lâmpada do meio"
     },
     {
@@ -273,7 +405,7 @@
           "roughness": 0.75
         }
       },
-      "id": "79c1829fd815fe33",
+      "id": "206e051d4db0d5cb",
       "name": "Caixote"
     },
     {
@@ -317,7 +449,7 @@
           "roughness": 0.35
         }
       },
-      "id": "77fe40c9d6fef3e0",
+      "id": "a85cd5401c96f376",
       "name": "Bola"
     },
     {
@@ -361,7 +493,7 @@
           "roughness": 1.0
         }
       },
-      "id": "005b7fecffea0243",
+      "id": "0a0fccdb0bfde704",
       "name": "Boneco"
     },
     {
@@ -405,7 +537,7 @@
           "roughness": 0.6
         }
       },
-      "id": "876ad4bb07b0051e",
+      "id": "8e88be5019094636",
       "name": "Haste da vela"
     },
     {
@@ -459,7 +591,7 @@
           "range": 7.5
         }
       },
-      "id": "61c0a4b299784994",
+      "id": "ba601902a5f29039",
       "name": "Vela"
     },
     {
@@ -503,7 +635,7 @@
           "roughness": 0.7
         }
       },
-      "id": "272194c83a21e802",
+      "id": "4a4b2eb867017da0",
       "name": "Mesa da vela"
     },
     {
@@ -547,7 +679,7 @@
           "roughness": 0.85
         }
       },
-      "id": "1362d6f820b27eed",
+      "id": "191678b3991dde66",
       "name": "Pilar 1"
     },
     {
@@ -591,7 +723,7 @@
           "roughness": 0.85
         }
       },
-      "id": "19d870c7bc459d48",
+      "id": "aed5c2eec8b4e624",
       "name": "Pilar 2"
     },
     {
@@ -635,7 +767,7 @@
           "roughness": 0.85
         }
       },
-      "id": "2506f4ebe24b53c3",
+      "id": "c439f85fc7e61418",
       "name": "Pilar 3"
     },
     {
@@ -679,75 +811,19 @@
           "roughness": 0.85
         }
       },
-      "id": "d1a5469823de8bce",
+      "id": "76ab1578977c37c8",
       "name": "Pilar 4"
     },
     {
       "components": {
         "layer": {
-          "layer": "gameplay"
+          "layer": "background"
         },
         "transform": {
           "position": [
-            8.5,
-            -2.0,
-            1.4
-          ],
-          "rotation": [
-            72,
-            0,
-            28
-          ],
-          "scale": [
-            0.5,
-            0.5,
-            0.3
-          ]
-        },
-        "meshRenderer": {
-          "castShadows": false,
-          "color": [
-            0.15,
-            0.15,
-            0.16,
-            1.0
-          ],
-          "emissive": [
-            0.7,
-            0.85,
-            1.0
-          ],
-          "emissiveIntensity": 3.0,
-          "mesh": "cylinder",
-          "metallic": 0.8,
-          "roughness": 0.35
-        },
-        "spotLight": {
-          "castShadows": true,
-          "color": [
-            0.7,
-            0.85,
-            1.0
-          ],
-          "innerAngle": 14.0,
-          "intensity": 70.0,
-          "outerAngle": 26.0,
-          "range": 16.0
-        }
-      },
-      "id": "561d78352544a6d4",
-      "name": "Holofote"
-    },
-    {
-      "components": {
-        "layer": {
-          "layer": "gameplay"
-        },
-        "transform": {
-          "position": [
-            6.0,
-            1.0,
-            1.2
+            2.8,
+            6.2,
+            4.5
           ],
           "rotation": [
             0,
@@ -755,17 +831,17 @@
             0
           ],
           "scale": [
-            0.12,
-            0.12,
-            2.4
+            0.1,
+            0.1,
+            3.0
           ]
         },
         "meshRenderer": {
           "castShadows": true,
           "color": [
-            0.2,
-            0.2,
-            0.22,
+            0.12,
+            0.12,
+            0.13,
             1.0
           ],
           "emissive": [
@@ -779,19 +855,19 @@
           "roughness": 0.5
         }
       },
-      "id": "5e019f0eecfd8355",
+      "id": "f01c9f9909bd46ad",
       "name": "Grade 1"
     },
     {
       "components": {
         "layer": {
-          "layer": "gameplay"
+          "layer": "background"
         },
         "transform": {
           "position": [
-            7.2,
-            1.0,
-            1.2
+            3.6,
+            6.2,
+            4.5
           ],
           "rotation": [
             0,
@@ -799,17 +875,17 @@
             0
           ],
           "scale": [
-            0.12,
-            0.12,
-            2.4
+            0.1,
+            0.1,
+            3.0
           ]
         },
         "meshRenderer": {
           "castShadows": true,
           "color": [
-            0.2,
-            0.2,
-            0.22,
+            0.12,
+            0.12,
+            0.13,
             1.0
           ],
           "emissive": [
@@ -823,8 +899,140 @@
           "roughness": 0.5
         }
       },
-      "id": "6deb9f72b995cb23",
+      "id": "504bbd2645f7efda",
       "name": "Grade 2"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            4.4,
+            6.2,
+            4.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            0.1,
+            0.1,
+            3.0
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.12,
+            0.12,
+            0.13,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.9,
+          "roughness": 0.5
+        }
+      },
+      "id": "fc8fc59df8fd2edf",
+      "name": "Grade 3"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            5.2,
+            6.2,
+            4.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            0.1,
+            0.1,
+            3.0
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.12,
+            0.12,
+            0.13,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.9,
+          "roughness": 0.5
+        }
+      },
+      "id": "12e4763efd17f88b",
+      "name": "Grade 4"
+    },
+    {
+      "components": {
+        "layer": {
+          "layer": "background"
+        },
+        "transform": {
+          "position": [
+            4,
+            6.2,
+            4.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            4,
+            0.1,
+            0.1
+          ]
+        },
+        "meshRenderer": {
+          "castShadows": true,
+          "color": [
+            0.12,
+            0.12,
+            0.13,
+            1.0
+          ],
+          "emissive": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "emissiveIntensity": 0.0,
+          "mesh": "cube",
+          "metallic": 0.9,
+          "roughness": 0.5
+        }
+      },
+      "id": "9659e9e9ba823caa",
+      "name": "Travessa da grade"
     },
     {
       "components": {
@@ -833,42 +1041,36 @@
         },
         "transform": {
           "position": [
-            8.4,
-            1.0,
-            1.2
+            4,
+            9.5,
+            8.0
           ],
           "rotation": [
+            50.5,
             0,
-            0,
-            0
+            168.1
           ],
           "scale": [
-            0.12,
-            0.12,
-            2.4
+            1,
+            1,
+            1
           ]
         },
-        "meshRenderer": {
+        "spotLight": {
           "castShadows": true,
           "color": [
-            0.2,
-            0.2,
-            0.22,
+            0.62,
+            0.78,
             1.0
           ],
-          "emissive": [
-            1.0,
-            1.0,
-            1.0
-          ],
-          "emissiveIntensity": 0.0,
-          "mesh": "cube",
-          "metallic": 0.9,
-          "roughness": 0.5
+          "innerAngle": 8.0,
+          "intensity": 220.0,
+          "outerAngle": 16.0,
+          "range": 22.0
         }
       },
-      "id": "0fc2769e0f74d69c",
-      "name": "Grade 3"
+      "id": "c3b23ba15cf91e02",
+      "name": "Luz da janela"
     },
     {
       "components": {
@@ -911,7 +1113,7 @@
           "roughness": 0.7
         }
       },
-      "id": "316abbdb10ea65b5",
+      "id": "cc4967a5da1b2eb4",
       "name": "Barril"
     }
   ],
@@ -924,7 +1126,7 @@
       0.06,
       0.08
     ],
-    "fogDensity": 0.03,
+    "fogDensity": 0.015,
     "fogStart": 8.0,
     "fogSunScatter": 0.0,
     "groundColor": [
@@ -937,6 +1139,13 @@
     "shadowDistance": 30.0,
     "shadowSoftness": 1.2,
     "shadows": false,
+    "volumetricFog": true,
+    "volumetricDensity": 0.08,
+    "volumetricHeightFalloff": 0.12,
+    "volumetricBaseHeight": 0.0,
+    "volumetricAnisotropy": 0.45,
+    "volumetricIntensity": 1.0,
+    "volumetricDistance": 30.0,
     "skyColor": [
       0.35,
       0.42,

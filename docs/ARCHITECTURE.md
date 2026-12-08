@@ -470,10 +470,23 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
    - Frustum culling por AABB.
    - Materiais de dupla face num pipeline separado.
 4. **Céu** em tela cheia no plano distante, com disco do sol.
-5. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
+5. **Névoa volumétrica** (opcional, `volumetric.frag`), em meia resolução.
+   - Cada pixel marcha 40 passos da câmera até o objeto (ou até a distância máxima). O
+     início dos passos é deslocado por um ruído por pixel, que troca faixas por grão.
+   - Em cada passo soma a luz que a névoa espalha em direção ao olho, com fase de
+     Henyey-Greenstein: o sol (com uma amostra do mapa de sombra), as luzes locais (com uma
+     amostra do atlas) e um pouco de ambiente. As sombras cortam a luz no ar e formam
+     os feixes.
+   - Densidade exponencial na altura. Cada passo é integrado com a fórmula exata para
+     densidade constante.
+   - `volumetric_apply.frag` amplia para a resolução cheia com um filtro 3×3 que pesa a
+     diferença de profundidade (sem halo nas bordas). Mistura: `cena × transmitância + luz`.
+   - Precisa ler a profundidade da cena e de RGBA16F. Numa GPU sem isso, ela fica
+     desligada com um aviso no log.
+6. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
    primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
-6. **Composição.** Exposição, bloom, ACES, vinheta e gama.
-7. **FXAA.**
+7. **Composição.** Exposição, bloom, ACES, vinheta e gama.
+8. **FXAA.**
 
 Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
 compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
@@ -527,7 +540,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
 - [ ] Forward+ por clusters para muitas luzes; guardar sombras de luzes paradas entre quadros
 - [ ] Image-based lighting
-- [ ] Neblina volumétrica e feixes de luz
+- [x] Neblina volumétrica e feixes de luz (sol e luzes locais, com sombras)
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
 - [x] HDR, bloom, ACES, vinheta, FXAA
 - [ ] TAA, profundidade de campo por camada, color grading

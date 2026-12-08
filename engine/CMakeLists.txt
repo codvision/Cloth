@@ -71,6 +71,8 @@ izi_compile_shaders(izi_engine
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow_skinned.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/volumetric.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/volumetric_apply.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag

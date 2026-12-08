@@ -66,6 +66,27 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
         ui::endProperties();
     }
 
+    ImGui::SeparatorText("Névoa volumétrica");
+    if (ui::beginProperties("volumetrica")) {
+        ui::checkboxProperty(editor, "Ligada", env.volumetricFog, kUndo,
+                             "A luz do sol e das lâmpadas aparece no ar, e as sombras formam feixes.");
+        ImGui::BeginDisabled(!env.volumetricFog);
+        ui::floatProperty(editor, "Densidade", env.volumetricDensity, 0.001f, 0.0f, 2.0f, kUndo, "%.3f",
+                          "Quanto de névoa há embaixo. Mais densa = feixes mais fortes e fundo mais escondido.");
+        ui::floatProperty(editor, "Altura da base", env.volumetricBaseHeight, 0.05f, -100.0f, 100.0f, kUndo,
+                          "%.1f m", "Abaixo desta altura a névoa tem a densidade cheia.");
+        ui::floatProperty(editor, "Rareia com a altura", env.volumetricHeightFalloff, 0.005f, 0.0f, 5.0f, kUndo,
+                          "%.2f", "0 = igual em toda altura; maior = névoa rasteira, junto ao chão.");
+        ui::sliderProperty(editor, "Brilho contra a luz", env.volumetricAnisotropy, -0.2f, 0.9f, kUndo, "%.2f",
+                           "Quanto a névoa brilha olhando na direção da luz. Alto = feixes marcados.");
+        ui::floatProperty(editor, "Intensidade", env.volumetricIntensity, 0.01f, 0.0f, 20.0f, kUndo, "%.2f",
+                          "Multiplica a luz espalhada sem mudar quanto a névoa esconde.");
+        ui::floatProperty(editor, "Distância", env.volumetricDistance, 0.5f, 5.0f, 300.0f, kUndo, "%.0f m",
+                          "Até onde a névoa é calculada. Menor = mais detalhe perto da câmera.");
+        ImGui::EndDisabled();
+        ui::endProperties();
+    }
+
     ImGui::SeparatorText("Câmera e pós-processamento");
     if (ui::beginProperties("camera")) {
         ui::floatProperty(editor, "Exposição", env.exposure, 0.01f, 0.0f, 20.0f, kUndo);

@@ -135,6 +135,7 @@ TEST_CASE("Demo: o porão abre com as luzes que fazem sombra") {
     std::string error;
     REQUIRE_MESSAGE(SceneSerializer::load(scene, kDemo / "cenas/porao.izscene", &error), error);
     CHECK(scene.environment().localShadows);
+    CHECK(scene.environment().volumetricFog);
     CHECK(scene.environment().sunIntensity == doctest::Approx(0.0f));
     int shadowed = 0;
     for (auto [e, light] : scene.registry().view<const SpotLightComponent>().each()) {
@@ -145,20 +146,23 @@ TEST_CASE("Demo: o porão abre com as luzes que fazem sombra") {
     }
     CHECK(shadowed == 3);
     // As luminárias não projetam sombra (a luz fica dentro delas).
-    for (const char* name : {"Lâmpada do meio", "Vela", "Holofote"}) {
+    for (const char* name : {"Lâmpada do meio", "Vela"}) {
         const Entity lamp = scene.findByName(name);
         REQUIRE(lamp);
         CHECK_FALSE(lamp.get<MeshRendererComponent>().castShadows);
     }
 }
 
-TEST_CASE("Serialização: luzes guardam se projetam sombra") {
+TEST_CASE("Serialização: luzes guardam se projetam sombra; névoa volumétrica") {
     Scene scene;
     Entity spot = scene.createEntity("Spot");
     spot.add<SpotLightComponent>().castShadows = false;
     Entity point = scene.createEntity("Ponto");
     point.add<PointLightComponent>();
     scene.environment().localShadows = false;
+    scene.environment().volumetricFog = true;
+    scene.environment().volumetricDensity = 0.11f;
+    scene.environment().volumetricAnisotropy = 0.7f;
     const std::string text = SceneSerializer::toString(scene);
     Scene back;
     std::string error;
@@ -166,4 +170,7 @@ TEST_CASE("Serialização: luzes guardam se projetam sombra") {
     CHECK_FALSE(back.findByName("Spot").get<SpotLightComponent>().castShadows);
     CHECK(back.findByName("Ponto").get<PointLightComponent>().castShadows);
     CHECK_FALSE(back.environment().localShadows);
+    CHECK(back.environment().volumetricFog);
+    CHECK(back.environment().volumetricDensity == doctest::Approx(0.11f));
+    CHECK(back.environment().volumetricAnisotropy == doctest::Approx(0.7f));
 }

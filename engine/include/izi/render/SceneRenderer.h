@@ -36,6 +36,7 @@ struct RenderStats {
 // Desenha uma cena num RenderTarget. Etapas de cada quadro:
 //   1. Sombras: do sol (mapa ajustado à área visível) e das luzes locais (atlas)
 //   2. Cena em HDR: materiais PBR, ambiente, névoa e céu
+//   2b. Névoa volumétrica (meia resolução), aplicada sobre a cena
 //   3. Bloom (cadeia de reduções e ampliações)
 //   4. Composição: exposição, tonemapping ACES, vinheta, gama
 //   5. FXAA (opcional)
@@ -43,6 +44,7 @@ class SceneRenderer {
 public:
     static constexpr std::uint32_t kShadowMapSize = 2048;
     static constexpr int kMaxPointLights = 16; // igual a MAX_POINT_LIGHTS em lit.frag
+    static constexpr int kVolumetricSteps = 40; // amostras por pixel da névoa volumétrica
 
     explicit SceneRenderer(RenderDevice& device);
     ~SceneRenderer();
@@ -89,6 +91,8 @@ private:
         SDL_GPUTexture* hdr = nullptr;
         SDL_GPUTexture* depth = nullptr;
         SDL_GPUTexture* ldr = nullptr; // entrada do FXAA
+        SDL_GPUTexture* volume = nullptr; // névoa volumétrica (meia resolução)
+        glm::uvec2 volumeSize{0};
         std::vector<SDL_GPUTexture*> bloom;
         std::vector<glm::uvec2> bloomSizes;
     };
@@ -113,6 +117,9 @@ private:
     void renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
                      const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
                      bool shadowsEnabled);
+    void renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
+                           const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
+                           bool sunShadows);
     void renderBloom(SDL_GPUCommandBuffer* cmd);
     void renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target, const Environment& env);
     void drawFullscreen(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* output,
@@ -129,6 +136,8 @@ private:
     SDL_GPUGraphicsPipeline* litPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* litDoubleSidedPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricApplyPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* bloomDownPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* bloomUpPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* compositePipeline_ = nullptr;
@@ -137,6 +146,8 @@ private:
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUSampler* shadowSampler_ = nullptr;
     SDL_GPUSampler* materialSampler_ = nullptr;
+    SDL_GPUSampler* nearestSampler_ = nullptr; // profundidade da cena (sem filtro)
+    bool volumetricSupported_ = false; // GPU lê a profundidade e renderiza RGBA16F
     SDL_GPUTexture* shadowMap_ = nullptr;
     SDL_GPUTexture* localShadowAtlas_ = nullptr;
     std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho usado

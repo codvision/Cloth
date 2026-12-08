@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -184,7 +185,11 @@ private:
     Aabb localBounds(Editor& editor, const std::string& mesh) const;
     void dropAsset(Editor& editor, const std::string& path, const ImVec2& mouse,
                    const ImVec2& origin, const ImVec2& size);
-    void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered, bool keyboard);
+    // `pivot`: centro do objeto selecionado (o botão direito gira em volta dele).
+    void handleCameraInput(const ImVec2& origin, const ImVec2& size, bool hovered, bool keyboard,
+                           const std::optional<glm::vec3>& pivot);
+    // Caixa do objeto selecionado no mundo (vazia sem seleção).
+    Aabb selectionBounds(Editor& editor) const;
     bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
     void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);
     void drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size);
@@ -209,7 +214,8 @@ private:
     bool gizmoWasUsing_ = false;
     std::uint64_t framedGeneration_ = 0;
     enum class Drag { None, Orbit, Look, Pan } drag_ = Drag::None;
-    float speedHintTime_ = 0.0f; // mostra a velocidade do voo por um instante depois de mudar
+    float speedHintTime_ = 0.0f;
+    std::optional<glm::vec3> orbitPivot_; // fixado ao começar a girar // mostra a velocidade do voo por um instante depois de mudar
 };
 
 } // namespace izi::editor

@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#include "lights.glsl"
 
 // Iluminação física (PBR metallic/roughness, GGX + Smith + Schlick), sol com sombra,
 // luzes pontuais, ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
@@ -105,14 +106,6 @@ vec3 directLight(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float a, v
     return (kd * albedo + specular) * NdotL;
 }
 
-// Queda física (inverso do quadrado) que chega suavemente a zero no alcance
-// (Karis, "Real Shading in Unreal Engine 4").
-float pointAttenuation(float distance, float range) {
-    float ratio = distance / range;
-    float window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-    return window * window / (distance * distance + 1.0);
-}
-
 float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
     if (f.shadowParams.x < 0.5) {
         return 1.0;
@@ -137,47 +130,28 @@ float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
     return sum / 16.0;
 }
 
-// Sombra de uma luz local. Spot: um ladrilho. Pontual: seis (um por eixo); o ponto usa o
-// do eixo dominante da direção luz -> ponto. O filtro fica preso dentro do ladrilho.
+// Sombra de uma luz local (filtro 3x3 preso dentro do ladrilho).
 float localShadow(int i, vec3 worldPos, vec3 n, float NdotL, float distance) {
-    int tile = int(f.pointShadow[i].x);
-    if (tile < 0) {
+    int first = int(f.pointShadow[i].x);
+    if (first < 0) {
         return 1.0;
     }
-    if (f.pointSpot[i].w < -1.5) {
-        vec3 d = worldPos - f.pointPositionRange[i].xyz;
-        vec3 a = abs(d);
-        if (a.x >= a.y && a.x >= a.z) {
-            tile += d.x >= 0.0 ? 0 : 1;
-        } else if (a.y >= a.z) {
-            tile += d.y >= 0.0 ? 2 : 3;
-        } else {
-            tile += d.z >= 0.0 ? 4 : 5;
-        }
-    }
+    int tile = shadowTile(first, f.pointSpot[i].w < -1.5, worldPos - f.pointPositionRange[i].xyz);
     // Deslocamento na normal do tamanho de ~1,5 texel naquela distância.
     float offset = f.pointShadow[i].y * distance * (1.5 + 2.0 * (1.0 - NdotL));
-    vec4 clip = f.shadowTiles[tile] * vec4(worldPos + n * offset, 1.0);
-    if (clip.w <= 0.0) {
+    vec2 uv;
+    vec2 lo;
+    vec2 hi;
+    float depth;
+    if (!atlasPosition(f.shadowTiles[tile], tile, worldPos + n * offset, f.localShadowParams.x,
+                       f.localShadowParams.y, uv, lo, hi, depth)) {
         return 1.0;
     }
-    vec3 p = clip.xyz / clip.w;
-    vec2 local = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-    if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0))) || p.z >= 1.0) {
-        return 1.0;
-    }
-    float perRow = f.localShadowParams.x;
-    float scale = 1.0 / perRow;
-    vec2 origin = vec2(mod(float(tile), perRow), floor(float(tile) / perRow)) * scale;
-    float texel = f.localShadowParams.y;
-    vec2 lo = origin + vec2(1.5 * texel);
-    vec2 hi = origin + vec2(scale - 1.5 * texel);
-    vec2 uv = origin + local * scale;
-    float spread = texel * f.localShadowParams.z;
+    float spread = f.localShadowParams.y * f.localShadowParams.z;
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            sum += texture(localShadowAtlas, vec3(clamp(uv + vec2(x, y) * spread, lo, hi), p.z));
+            sum += texture(localShadowAtlas, vec3(clamp(uv + vec2(x, y) * spread, lo, hi), depth));
         }
     }
     return sum / 9.0;

@@ -3,6 +3,7 @@
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/mat3x3.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,28 @@ glm::vec3 EditorCamera::offsetDirection() const {
 void EditorCamera::orbit(glm::vec2 delta) {
     yawDegrees_ -= delta.x * 0.3f;
     pitchDegrees_ = std::clamp(pitchDegrees_ + delta.y * 0.3f, -85.0f, 85.0f);
+}
+
+namespace {
+
+// Orientação da câmera: a direção do alvo para a câmera é M * (0, -1, 0).
+glm::mat3 orientation(float yawDegrees, float pitchDegrees) {
+    const glm::mat4 yaw = glm::rotate(glm::mat4(1.0f), glm::radians(yawDegrees), glm::vec3(0, 0, 1));
+    const glm::mat4 pitch = glm::rotate(glm::mat4(1.0f), glm::radians(-pitchDegrees), glm::vec3(1, 0, 0));
+    return glm::mat3(yaw * pitch);
+}
+
+} // namespace
+
+void EditorCamera::orbitAround(glm::vec2 delta, const glm::vec3& pivot) {
+    animating_ = false;
+    const glm::mat3 before = orientation(yawDegrees_, pitchDegrees_);
+    const glm::vec3 eye = position();
+    orbit(delta);
+    // A mesma rotação que mudou a orientação leva a câmera em volta do pivô.
+    const glm::mat3 rotation = orientation(yawDegrees_, pitchDegrees_) * glm::transpose(before);
+    const glm::vec3 newEye = pivot + rotation * (eye - pivot);
+    target_ = newEye - offsetDirection() * distance_;
 }
 
 void EditorCamera::pan(glm::vec2 delta, float viewportHeight) {

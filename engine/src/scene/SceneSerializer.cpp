@@ -613,6 +613,13 @@ json writeEnvironment(const Environment& e) {
         {"shadowDistance", number(e.shadowDistance)},
         {"shadowSoftness", number(e.shadowSoftness)},
         {"localShadows", e.localShadows},
+        {"volumetricFog", e.volumetricFog},
+        {"volumetricDensity", number(e.volumetricDensity)},
+        {"volumetricHeightFalloff", number(e.volumetricHeightFalloff)},
+        {"volumetricBaseHeight", number(e.volumetricBaseHeight)},
+        {"volumetricAnisotropy", number(e.volumetricAnisotropy)},
+        {"volumetricIntensity", number(e.volumetricIntensity)},
+        {"volumetricDistance", number(e.volumetricDistance)},
         {"exposure", number(e.exposure)},
         {"bloomIntensity", number(e.bloomIntensity)},
         {"vignette", number(e.vignette)},
@@ -638,6 +645,13 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "shadowDistance", e.shadowDistance);
     read(j, "shadowSoftness", e.shadowSoftness);
     read(j, "localShadows", e.localShadows);
+    read(j, "volumetricFog", e.volumetricFog);
+    read(j, "volumetricDensity", e.volumetricDensity);
+    read(j, "volumetricHeightFalloff", e.volumetricHeightFalloff);
+    read(j, "volumetricBaseHeight", e.volumetricBaseHeight);
+    read(j, "volumetricAnisotropy", e.volumetricAnisotropy);
+    read(j, "volumetricIntensity", e.volumetricIntensity);
+    read(j, "volumetricDistance", e.volumetricDistance);
     read(j, "exposure", e.exposure);
     read(j, "bloomIntensity", e.bloomIntensity);
     read(j, "vignette", e.vignette);

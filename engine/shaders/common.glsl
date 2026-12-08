@@ -19,3 +19,9 @@ float luminance(vec3 c) {
 vec3 tonemapACES(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
+
+// Ruído por pixel bem distribuído (Jimenez, "Next Generation Post Processing in Call of
+// Duty"): desloca o início das amostras para trocar faixas por um grão fino.
+float interleavedGradientNoise(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}

@@ -25,6 +25,16 @@ struct Environment {
     float fogStart = 14.0f;     // distância da câmera onde a névoa começa
     float fogSunScatter = 0.6f; // brilho da névoa na direção do sol
 
+    // Névoa volumétrica: a luz do sol e das lâmpadas aparece no ar, e as sombras cortam
+    // essa luz em feixes. Mais densa embaixo (altura da base) e rareando para cima.
+    bool volumetricFog = false;
+    float volumetricDensity = 0.03f;      // por metro, na altura da base
+    float volumetricHeightFalloff = 0.2f; // quanto rareia a cada metro acima da base
+    float volumetricBaseHeight = 0.0f;    // metros (Z)
+    float volumetricAnisotropy = 0.5f;    // 0 = espalha igual para todo lado; > 0 = brilha contra a luz
+    float volumetricIntensity = 1.0f;     // multiplica a luz espalhada
+    float volumetricDistance = 40.0f;     // até onde, a partir da câmera, a névoa é calculada
+
     bool shadows = true;
     float shadowDistance = 40.0f; // até onde, a partir da câmera, há sombras
     float shadowSoftness = 1.0f;  // raio do filtro de sombra, em texels

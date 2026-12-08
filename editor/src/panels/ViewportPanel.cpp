@@ -137,7 +137,11 @@ void ViewportPanel::draw(Editor& editor) {
                           editor.scene().activeCamera().has_value();
     if (!gameView) {
         // Teclado só editando: jogando, WASD é do personagem.
-        handleCameraInput(origin, size, hovered, editor.mode() == Mode::Edit);
+        std::optional<glm::vec3> pivot;
+        if (const Aabb box = selectionBounds(editor); !box.empty()) {
+            pivot = box.center();
+        }
+        handleCameraInput(origin, size, hovered, editor.mode() == Mode::Edit, pivot);
     }
     camera_.update(ImGui::GetIO().DeltaTime);
 
@@ -201,7 +205,7 @@ void ViewportPanel::draw(Editor& editor) {
 }
 
 void ViewportPanel::handleCameraInput(const ImVec2& /*origin*/, const ImVec2& size, bool hovered,
-                                     bool keyboard) {
+                                     bool keyboard, const std::optional<glm::vec3>& pivot) {
     const ImGuiIO& io = ImGui::GetIO();
 
     // ---- Voo pelo teclado: WASD anda, Q/E descem e sobem, Shift corre. Vale com o mouse
@@ -223,6 +227,7 @@ void ViewportPanel::handleCameraInput(const ImVec2& /*origin*/, const ImVec2& si
     if (hovered && drag_ == Drag::None) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             drag_ = io.KeyShift ? Drag::Pan : (moving ? Drag::Look : Drag::Orbit);
+            orbitPivot_ = pivot; // com algo selecionado, gira em volta dele
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
             drag_ = Drag::Pan;
         }
@@ -247,6 +252,8 @@ void ViewportPanel::handleCameraInput(const ImVec2& /*origin*/, const ImVec2& si
             drag_ = Drag::None;
         } else if (drag_ == Drag::Look) {
             camera_.look(delta);
+        } else if (orbitPivot_) {
+            camera_.orbitAround(delta, *orbitPivot_);
         } else {
             camera_.orbit(delta);
         }
@@ -434,17 +441,24 @@ void ViewportPanel::pick(Editor& editor, const ImVec2& mouse, const ImVec2& orig
     editor.select(best); // clicar no vazio desmarca
 }
 
-void ViewportPanel::focusOnSelection(Editor& editor) {
+Aabb ViewportPanel::selectionBounds(Editor& editor) const {
     Entity entity = editor.selected();
     if (!entity) {
-        camera_.resetToSideView();
-        return;
+        return {};
     }
     Aabb box{glm::vec3(-0.5f), glm::vec3(0.5f)};
     if (const auto* renderer = entity.tryGet<MeshRendererComponent>()) {
         box = localBounds(editor, renderer->mesh);
     }
-    const Aabb world = box.transformed(editor.scene().worldMatrix(entity.handle()));
+    return box.transformed(editor.scene().worldMatrix(entity.handle()));
+}
+
+void ViewportPanel::focusOnSelection(Editor& editor) {
+    const Aabb world = selectionBounds(editor);
+    if (world.empty()) {
+        camera_.resetToSideView();
+        return;
+    }
     camera_.focus(world.center(), std::max(glm::length(world.extents()), 0.5f));
 }
 

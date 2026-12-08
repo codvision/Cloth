@@ -18,6 +18,9 @@ public:
 
     void resetToSideView(const glm::vec3& target = {0.0f, 0.0f, 2.0f}, bool animate = true);
     void orbit(glm::vec2 deltaPixels);
+    // Gira a câmera em volta de `pivot` (o objeto selecionado) sem mudar o enquadramento
+    // de repente: a câmera e o centro da vista giram juntos ao redor dele.
+    void orbitAround(glm::vec2 deltaPixels, const glm::vec3& pivot);
     void pan(glm::vec2 deltaPixels, float viewportHeight);
     void zoom(float wheelSteps);
     // Voo pelo teclado. `input`: x = direita, y = frente (para onde a vista olha), z = cima

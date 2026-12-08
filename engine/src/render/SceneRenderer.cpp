@@ -68,6 +68,23 @@ struct SkyUniforms {
     glm::vec4 sunColor;
 };
 
+struct VolumeUniforms {
+    glm::mat4 inverseViewProjection;
+    glm::mat4 lightViewProjection;
+    glm::vec4 cameraPosition;
+    glm::vec4 sunDirection;
+    glm::vec4 sunColor;
+    glm::vec4 ambient;
+    glm::vec4 medium;
+    glm::vec4 localShadowParams;
+    glm::vec4 pointLightCount;
+    glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
+    glm::vec4 pointRadiance[SceneRenderer::kMaxPointLights];
+    glm::vec4 pointSpot[SceneRenderer::kMaxPointLights];
+    glm::vec4 pointShadow[SceneRenderer::kMaxPointLights];
+    glm::mat4 shadowTiles[shadows::kMaxTiles];
+};
+
 struct PostUniforms {
     glm::vec4 params;
     glm::vec4 extra;
@@ -133,6 +150,15 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
         shadowFormat_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     }
 
+    // Névoa volumétrica: precisa ler a profundidade da cena e de RGBA16F (luz + transmitância).
+    volumetricSupported_ =
+        SDL_GPUTextureSupportsFormat(gpu, format(device_.depthFormat()), SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
+        SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D, hdrUsage);
+    if (!volumetricSupported_) {
+        log::warn("GPU sem os formatos da névoa volumétrica; ela fica desligada");
+    }
+
     createShadowResources();
     createPipelines();
 }
@@ -145,13 +171,14 @@ SceneRenderer::~SceneRenderer() {
     releaseTexture(gpu, localShadowAtlas_);
     for (SDL_GPUGraphicsPipeline* pipeline :
          {shadowPipeline_, shadowSkinnedPipeline_, litPipeline_, litDoubleSidedPipeline_,
-          litSkinnedPipeline_, litSkinnedDoubleSidedPipeline_, skyPipeline_, bloomDownPipeline_,
+          litSkinnedPipeline_, litSkinnedDoubleSidedPipeline_, skyPipeline_, volumetricPipeline_,
+          volumetricApplyPipeline_, bloomDownPipeline_,
           bloomUpPipeline_, compositePipeline_, fxaaPipeline_}) {
         if (pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);
         }
     }
-    for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_, materialSampler_}) {
+    for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_, materialSampler_, nearestSampler_}) {
         if (sampler) {
             SDL_ReleaseGPUSampler(gpu, sampler);
         }
@@ -179,6 +206,11 @@ void SceneRenderer::createShadowResources() {
     linear.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     linearSampler_ = SDL_CreateGPUSampler(gpu, &linear);
 
+    SDL_GPUSamplerCreateInfo nearest = linear;
+    nearest.min_filter = SDL_GPU_FILTER_NEAREST;
+    nearest.mag_filter = SDL_GPU_FILTER_NEAREST;
+    nearestSampler_ = SDL_CreateGPUSampler(gpu, &nearest);
+
     SDL_GPUSamplerCreateInfo shadow = linear;
     shadow.enable_compare = true;
     shadow.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
@@ -200,7 +232,7 @@ void SceneRenderer::createShadowResources() {
         materialSampler_ = SDL_CreateGPUSampler(gpu, &material);
     }
 
-    if (!linearSampler_ || !shadowSampler_ || !materialSampler_) {
+    if (!linearSampler_ || !shadowSampler_ || !materialSampler_ || !nearestSampler_) {
         fail("Falha ao criar samplers");
     }
 }
@@ -348,6 +380,26 @@ void SceneRenderer::createPipelines() {
         info.target_info.num_color_targets = 1;
         return build(info, load("fullscreen.vert.spv", 0, fragment, 1, samplers), name);
     };
+    if (volumetricSupported_) {
+        volumetricPipeline_ = fullscreen("volumetric.frag.spv", 3, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false,
+                                         "da névoa volumétrica");
+        // Sobre a cena: destino * transmitância (alfa da névoa) + luz espalhada.
+        SDL_GPUColorTargetDescription target{};
+        target.format = format(hdrFormat_);
+        target.blend_state.enable_blend = true;
+        target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.target_info.color_target_descriptions = &target;
+        info.target_info.num_color_targets = 1;
+        volumetricApplyPipeline_ = build(info, load("fullscreen.vert.spv", 0, "volumetric_apply.frag.spv", 1, 2),
+                                         "de aplicar a névoa volumétrica");
+    }
     bloomDownPipeline_ =
         fullscreen("bloom_down.frag.spv", 1, format(hdrFormat_), false, "de bloom (redução)");
     bloomUpPipeline_ =
@@ -362,6 +414,7 @@ void SceneRenderer::releaseFrameTextures() {
     releaseTexture(gpu, frame_.hdr);
     releaseTexture(gpu, frame_.depth);
     releaseTexture(gpu, frame_.ldr);
+    releaseTexture(gpu, frame_.volume);
     for (SDL_GPUTexture*& texture : frame_.bloom) {
         releaseTexture(gpu, texture);
     }
@@ -379,7 +432,14 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
     const auto sampled = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     frame_.hdr = createTexture(gpu, format(hdrFormat_), sampled, size, "HDR");
     frame_.depth = createTexture(gpu, device_.depthFormat(),
-                                 SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, size, "profundidade");
+                                 SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                                     (volumetricSupported_ ? SDL_GPU_TEXTUREUSAGE_SAMPLER : 0u),
+                                 size, "profundidade");
+    if (volumetricSupported_) {
+        frame_.volumeSize = glm::max(size / 2u, glm::uvec2(1u));
+        frame_.volume = createTexture(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, sampled, frame_.volumeSize,
+                                      "névoa volumétrica");
+    }
     frame_.ldr = createTexture(gpu, device_.colorFormat(), sampled, size, "LDR");
 
     glm::uvec2 level = size / 2u;
@@ -685,6 +745,9 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     assignShadowTiles(env, camera);
     renderLocalShadows(cmd);
     renderScene(cmd, env, camera, viewProjection, lightViewProjection, sunShadows);
+    if (env.volumetricFog && volumetricSupported_ && env.volumetricDensity > 0.0f) {
+        renderVolumetrics(cmd, env, camera, viewProjection, lightViewProjection, sunShadows);
+    }
     renderBloom(cmd);
     renderComposite(cmd, target, env);
 }
@@ -808,7 +871,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     depth.texture = frame_.depth;
     depth.clear_depth = 1.0f;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.store_op = volumetricSupported_ ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE; // a névoa lê
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.cycle = true;
@@ -921,6 +984,70 @@ void SceneRenderer::drawFullscreen(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* ou
     SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, uniformSize);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
+}
+
+void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
+                                      const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
+                                      bool sunShadows) {
+    const glm::vec3 sunColor = env.sunColor * std::max(env.sunIntensity, 0.0f);
+    // Luz ambiente no ar: média do céu e do chão.
+    const glm::vec3 ambient =
+        (env.skyColor * env.skyIntensity + env.groundColor * env.groundIntensity) * 0.5f;
+    VolumeUniforms u{};
+    u.inverseViewProjection = glm::inverse(viewProjection);
+    u.lightViewProjection = lightViewProjection;
+    u.cameraPosition = glm::vec4(camera.position, std::clamp(env.volumetricDistance, 1.0f, camera.farZ));
+    u.sunDirection = glm::vec4(env.sunDirection(), sunShadows ? 1.0f : 0.0f);
+    u.sunColor = glm::vec4(sunColor, std::clamp(env.volumetricAnisotropy, -0.9f, 0.95f));
+    u.ambient = glm::vec4(ambient, std::max(env.volumetricIntensity, 0.0f));
+    u.medium = glm::vec4(std::max(env.volumetricDensity, 0.0f), std::max(env.volumetricHeightFalloff, 0.0f),
+                         env.volumetricBaseHeight, static_cast<float>(kVolumetricSteps));
+    u.localShadowParams = glm::vec4(static_cast<float>(shadows::kTilesPerRow),
+                                    1.0f / static_cast<float>(shadows::kAtlasSize), 0.0f, 0.0f);
+    u.pointLightCount = glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f);
+    for (std::size_t i = 0; i < lights_.size(); ++i) {
+        u.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
+        u.pointRadiance[i] = glm::vec4(lights_[i].radiance, lights_[i].coneScale);
+        u.pointSpot[i] = glm::vec4(lights_[i].direction, lights_[i].cosOuter);
+        u.pointShadow[i] = glm::vec4(static_cast<float>(lights_[i].firstTile), lights_[i].texelAtOneMeter, 0.0f, 0.0f);
+    }
+    std::copy(shadowTiles_.begin(), shadowTiles_.end(), u.shadowTiles);
+
+    // 1. Marcha em meia resolução.
+    {
+        SDL_GPUColorTargetInfo color{};
+        color.texture = frame_.volume;
+        color.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        color.store_op = SDL_GPU_STOREOP_STORE;
+        color.cycle = true;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, volumetricPipeline_);
+        const std::array<SDL_GPUTextureSamplerBinding, 3> inputs{
+            SDL_GPUTextureSamplerBinding{frame_.depth, nearestSampler_},
+            SDL_GPUTextureSamplerBinding{shadowMap_, shadowSampler_},
+            SDL_GPUTextureSamplerBinding{localShadowAtlas_, shadowSampler_}};
+        SDL_BindGPUFragmentSamplers(pass, 0, inputs.data(), 3);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
+    // 2. Ampliação atenta à profundidade, misturada sobre a cena em HDR.
+    {
+        SDL_GPUColorTargetInfo color{};
+        color.texture = frame_.hdr;
+        color.load_op = SDL_GPU_LOADOP_LOAD;
+        color.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, volumetricApplyPipeline_);
+        const std::array<SDL_GPUTextureSamplerBinding, 2> inputs{
+            SDL_GPUTextureSamplerBinding{frame_.volume, nearestSampler_},
+            SDL_GPUTextureSamplerBinding{frame_.depth, nearestSampler_}};
+        SDL_BindGPUFragmentSamplers(pass, 0, inputs.data(), 2);
+        const glm::vec4 params(glm::vec2(frame_.volumeSize), camera.nearZ, camera.farZ);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &params, sizeof(params));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
 }
 
 void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {
