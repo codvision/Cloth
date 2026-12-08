@@ -25,6 +25,11 @@ struct EditorSettings {
     float snapRotate = 15.0f; // graus
     float snapScale = 0.25f;
 
+    // Editor de código
+    bool internalCodeEditor = true; // scripts abrem no painel "Código" (senão, no programa do sistema)
+    float codeFontSize = 15.0f;
+    std::vector<std::filesystem::path> openScripts; // abas abertas, reabertas ao iniciar
+
     // Som do editor (prévia e modo de jogo)
     float volume = 0.8f;
     bool muted = false;

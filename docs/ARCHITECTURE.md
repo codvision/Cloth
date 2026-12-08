@@ -45,7 +45,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `ProjectFiles` (criar, renomear, mover, duplicar, Lixeira, busca e atualização das referências nas cenas e prefabs), `GamePackage` (exportar o jogo) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `physics/` | `PhysicsWorld`: Jolt Physics em 3D (corpos, colisores, personagem, raycast) |
-| `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)) |
+| `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)). `CodeDocument` (texto, cursor, recuo, busca, desfazer) e `LuaSyntax` (realce, autocompletar, erros com linha) servem à janela Código |
 | `scene/` | `Scene`, `Entity`, componentes, `CameraRig` (câmera cinematográfica), `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
 | `app/` | `Application`, `Layer`, `Input` |
@@ -59,7 +59,7 @@ O editor também é dividido em partes com papéis separados:
 | `Editor` | Estado e comandos (seleção, criar, excluir, salvar, jogar). Não desenha nada. |
 | `UndoStack` | Histórico de desfazer/refazer |
 | `EditorLayer` | Menus, barra de ferramentas, atalhos, docking, modais |
-| `panels/*` | Um arquivo por painel: Cena, Hierarquia, Inspetor, Ambiente, Console, Assets |
+| `panels/*` | Um arquivo por painel: Cena, Hierarquia, Inspetor, Ambiente, Console, Assets, Código |
 | `Widgets` | Controles reutilizáveis (propriedades, vetores com cor por eixo, ícones) |
 | `Theme` | Paleta e estilo. Para mudar o visual do editor inteiro, mexa só aqui. |
 
@@ -393,6 +393,26 @@ referência a uma entidade excluída dá um erro claro em vez de travar o jogo.
 No editor, `inspectScript` roda o script numa máquina Lua separada só para ler as
 `properties` e mostrá-las no inspetor.
 
+### Janela Código
+
+O editor de código é dividido em duas partes, como o resto da engine:
+
+- **`izi::core`, sem tela** (`script/CodeDocument.h`, `script/LuaSyntax.h`, testados em
+  `test_code_editor.cpp`): o texto em linhas com cursor e seleção (colunas em bytes UTF-8),
+  os comandos de edição (recuo automático pelo saldo de blocos da linha, `end` que volta
+  um nível, comentar, mover e duplicar linhas), busca e troca, e o desfazer por fotos do
+  texto (letras seguidas viram um passo só). O `LuaSyntax` separa as linhas em tokens com
+  o estado de comentários e textos longos de uma linha para a outra, monta as sugestões
+  pela tabela da API (`luaApi()`, a mesma lista do SCRIPTS.md) e pelas palavras do
+  arquivo, e acha `arquivo.lua:linha:` nas mensagens de erro.
+- **Painel** (`editor/src/panels/CodePanel.cpp`): desenha o texto com `ImDrawList` (só as
+  linhas visíveis), lê o teclado como um campo de texto do ImGui (item ativo com os
+  atalhos roteados para ele, para Ctrl+S e Ctrl+Z não irem para a cena) e liga a entrada
+  de texto do sistema. Um erro de sintaxe vem de `inspectScript` sobre o texto da aba,
+  0,8 s depois de parar de digitar. Os erros do jogo rodando vêm do log. O `Editor` só
+  recebe pedidos de abrir (`openCode`), sabe dos scripts não salvos ao sair e avisa o
+  painel quando o Assets renomeia ou move um arquivo.
+
 ## Arquivos do projeto
 
 `ProjectFiles` (`asset/ProjectFiles.h`, no `izi::core`) faz as operações de arquivo do
@@ -557,6 +577,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento
+- [x] Editor de código Lua no editor: realce, erros na linha, autocompletar da API, busca
 - [ ] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem

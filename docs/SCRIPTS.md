@@ -9,8 +9,8 @@ O script cuida das regras da sua fase.
 
 1. Selecione uma entidade e clique em **Adicionar componente → Script**.
 2. Clique no **+** ao lado de "Arquivo". O editor cria `scripts/<NomeDaEntidade>.lua` a
-   partir de um modelo e o abre no seu editor de texto.
-3. Escreva o comportamento, salve e aperte **F5**.
+   partir de um modelo e o abre na janela **Código**.
+3. Escreva o comportamento, salve (**Ctrl+S**) e aperte **F5**.
 
 Com o jogo rodando, **salvar o arquivo recarrega o script na hora**. As instâncias
 mantêm o estado (`self.qualquerCoisa`) e passam a usar o código novo. Se o script tinha
@@ -18,6 +18,47 @@ parado por erro, ele volta a rodar.
 
 Também dá para arrastar um `.lua` do painel Assets para uma entidade, na hierarquia ou
 na cena.
+
+## A janela Código
+
+Os scripts abrem numa aba ao lado da Cena (clique duplo num `.lua` no Assets, ou o botão
+de código no inspetor do componente Script). Ela tem:
+
+- **Realce de Lua**, números de linha, guias de recuo e o par de parênteses destacado.
+- **Recuo automático**: Enter depois de `function`, `then`, `do` ou `{` recua a linha nova;
+  digitar `end`, `else` ou `}` volta um nível.
+- **Erros na linha**: um erro de sintaxe aparece sublinhado em vermelho enquanto você
+  digita. Com o jogo rodando, o erro que parou um script marca a linha também. A barra de
+  baixo explica em português ("tentou usar um campo de algo que é nil...") e leva até ela.
+  No Console, clicar numa mensagem com `scripts/x.lua:12` abre o arquivo na linha 12.
+- **Autocompletar**: depois de `scene.`, `input.`, `log.`, `math.` ou `self.entity:` a lista
+  aparece sozinha. **Ctrl+Espaço** pede a lista em qualquer lugar. ↑/↓ escolhem; Enter ou
+  Tab aceitam. Uma função entra com os parênteses. A lista também traz as variáveis e os
+  campos de `self` do próprio arquivo.
+- **Ajuda**: passe o mouse num nome da API (`scene.raycast`, `e:setVelocity`...) para ver os
+  parâmetros e o que ele faz.
+- **Salvar com o jogo rodando** recarrega o script na hora.
+- Se o arquivo mudar fora do editor, a aba recarrega. Se você também tinha alterações, ela
+  pergunta qual versão manter.
+
+| Atalho | Ação |
+|---|---|
+| Ctrl+S | Salvar |
+| Ctrl+Z / Ctrl+Y | Desfazer / refazer (do texto) |
+| Ctrl+F / Ctrl+H | Buscar / buscar e trocar (F3 e Shift+F3 andam entre as ocorrências) |
+| Ctrl+G | Ir para a linha |
+| Ctrl+/ (ou Ctrl+;) | Comentar ou descomentar as linhas |
+| Ctrl+D | Duplicar a linha (ou o trecho selecionado) |
+| Ctrl+Shift+K | Apagar a linha |
+| Alt+↑ / Alt+↓ | Mover as linhas |
+| Tab / Shift+Tab | Recuar / desfazer o recuo das linhas selecionadas |
+| Ctrl+Espaço | Sugestões |
+| Ctrl+W | Fechar a aba |
+| Ctrl+roda, Ctrl+= / Ctrl+- | Tamanho da letra |
+
+Prefere outro programa (VS Code, Notepad++)? Desmarque **Editar → Preferências → Scripts →
+Editar scripts na janela Código**. Os scripts passam a abrir no programa padrão do
+Windows, e salvar lá também recarrega o jogo.
 
 ## Formato de um script
 

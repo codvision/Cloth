@@ -5,6 +5,8 @@
 #include <izi/core/UUID.h>
 #include <izi/geometry/Aabb.h>
 #include <izi/render/RenderTarget.h>
+#include <izi/script/CodeDocument.h>
+#include <izi/script/LuaSyntax.h>
 
 #include <entt/entity/entity.hpp>
 #include <glm/mat4x4.hpp>
@@ -13,6 +15,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,6 +40,7 @@ inline constexpr const char* kInspector = "Inspetor";
 inline constexpr const char* kEnvironment = "Ambiente";
 inline constexpr const char* kConsole = "Console";
 inline constexpr const char* kAssets = "Assets";
+inline constexpr const char* kCode = "Código";
 } // namespace window
 
 // Lista de entidades agrupadas por camada de profundidade.
@@ -161,6 +165,102 @@ private:
     bool showError_ = true;
     bool autoScroll_ = true;
     std::string filter_;
+};
+
+// Editor de código dos scripts Lua: abas, realce de sintaxe, números de linha, erros
+// marcados na linha (de sintaxe enquanto digita e os do jogo rodando), busca e troca,
+// ir para a linha, autocompletar da API da engine e salvar com recarga no jogo.
+class CodePanel {
+public:
+    void draw(Editor& editor, bool* open, ImFont* monospace);
+
+private:
+    struct Tab {
+        std::filesystem::path path;   // absoluto
+        std::string relative;         // "scripts/porta.lua": como aparece nos erros
+        std::string title;
+        code::CodeDocument doc;
+        std::filesystem::file_time_type diskTime{};
+        bool externalChange = false;  // mudou no disco enquanto havia alterações aqui
+        bool missing = false;         // o arquivo foi apagado ou movido para fora
+        double checkTime = 0.0;       // última conferência do arquivo no disco
+
+        // Realce: estado no começo de cada linha (comentários e textos longos).
+        std::vector<code::LineState> lineStates;
+        std::uint64_t statesRevision = 0;
+        int widestColumn = 0;
+
+        // Erros
+        std::uint64_t checkedRevision = 0;
+        double editedAt = 0.0;
+        std::optional<code::ErrorLocation> syntaxError;
+        std::optional<code::ErrorLocation> runtimeError;
+
+        bool scrollToCursor = false;
+        bool centerCursor = false;
+    };
+    struct Completion {
+        bool open = false;
+        std::vector<code::Completion> items;
+        int selected = 0;
+        code::Range range; // texto que a sugestão troca
+    };
+
+    void attach(Editor& editor);
+    Tab* openTab(Editor& editor, const std::filesystem::path& path, int line, bool select);
+    void closeTab(Editor& editor, std::size_t index);
+    bool saveTab(Editor& editor, Tab& tab);
+    bool saveAll(Editor& editor);
+    void rememberTabs(Editor& editor);
+    void followMoves(Editor& editor);
+    void watchFiles(Editor& editor);
+    void scanLog(Editor& editor);
+    void checkSyntax(Tab& tab, bool now);
+    void updateLineStates(Tab& tab);
+
+    void drawToolbar(Editor& editor);
+    void drawScriptList(Editor& editor);
+    void drawEmpty(Editor& editor);
+    void drawBanners(Editor& editor, Tab& tab);
+    void drawFindBar(Tab& tab);
+    void drawCode(Editor& editor, Tab& tab, ImFont* monospace);
+    void drawStatus(Editor& editor, Tab& tab);
+    void drawCompletion(Tab& tab, ImVec2 cursorScreen, float lineHeight);
+    void drawModals(Editor& editor);
+    void handleKeys(Editor& editor, Tab& tab, unsigned int id, int pageLines);
+    void updateCompletion(Tab& tab, bool force);
+    void acceptCompletion(Tab& tab);
+    void findNext(Tab& tab, bool forward);
+    Tab* activeTab();
+
+    std::vector<std::unique_ptr<Tab>> tabs_;
+    Tab* active_ = nullptr;
+    Tab* selectRequest_ = nullptr;   // aba a selecionar no próximo quadro
+    bool attached_ = false;
+    bool focusWindow_ = false;
+    bool focusCode_ = false;         // devolve o teclado ao texto
+    bool editing_ = false;           // o texto tem o teclado
+    bool dragging_ = false;
+    bool gutterDrag_ = false;
+    int gutterAnchor_ = 0;
+    double blinkStart_ = 0.0;
+    double lastLogTime_ = -1.0;
+
+    // Busca
+    bool findOpen_ = false;
+    bool replaceOpen_ = false;
+    bool focusFind_ = false;
+    std::string findText_;
+    std::string replaceText_;
+    code::FindOptions findOptions_;
+
+    bool openGoto_ = false;
+    int gotoLine_ = 1;
+    Completion completion_;
+
+    std::optional<std::size_t> closeRequest_; // aba com alterações esperando a resposta
+    std::vector<std::filesystem::path> scriptList_;
+    std::string scriptFilter_;
 };
 
 // Vista 3D da cena: câmera livre, seleção por clique, gizmos e modo de jogo.

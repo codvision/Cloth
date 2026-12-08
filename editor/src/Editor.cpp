@@ -682,7 +682,7 @@ void Editor::saveSceneAs() {
 }
 
 void Editor::requestQuit() {
-    if (dirty_) {
+    if (dirty_ || !unsavedCode().empty()) {
         pending_ = PendingAction::Quit;
         return;
     }
@@ -694,8 +694,13 @@ void Editor::resolvePending(PendingChoice choice) {
     if (choice == PendingChoice::Cancel) {
         return;
     }
-    if (choice == PendingChoice::Save && !saveScene()) {
-        return; // sem caminho ainda: o diálogo "Salvar como" foi aberto
+    if (choice == PendingChoice::Save) {
+        if (action == PendingAction::Quit && saveAllCodeHook_ && !saveAllCodeHook_()) {
+            return; // um script não pôde ser gravado: o aviso já apareceu
+        }
+        if ((dirty_ || action != PendingAction::Quit) && !saveScene()) {
+            return; // sem caminho ainda: o diálogo "Salvar como" foi aberto
+        }
     }
     perform(action);
 }
@@ -1025,6 +1030,32 @@ void Editor::attachScript(Entity entity, const std::string& path) {
     });
     select(entity);
     notify("Script " + name + " em " + entity.name());
+}
+
+void Editor::openCode(const std::filesystem::path& path, int line) {
+    if (!settings_.internalCodeEditor) {
+        openInSystem(path);
+        return;
+    }
+    codeRequests_.push_back({path, line});
+}
+
+std::optional<Editor::CodeRequest> Editor::takeCodeRequest() {
+    if (codeRequests_.empty()) {
+        return std::nullopt;
+    }
+    CodeRequest request = std::move(codeRequests_.front());
+    codeRequests_.pop_front();
+    return request;
+}
+
+void Editor::setCodeHooks(std::function<std::vector<std::string>()> unsaved, std::function<bool()> saveAll) {
+    unsavedCodeHook_ = std::move(unsaved);
+    saveAllCodeHook_ = std::move(saveAll);
+}
+
+std::vector<std::string> Editor::unsavedCode() const {
+    return unsavedCodeHook_ ? unsavedCodeHook_() : std::vector<std::string>{};
 }
 
 void Editor::openInSystem(const std::filesystem::path& path) {
@@ -1412,6 +1443,7 @@ void Editor::followRenamedAsset(const std::filesystem::path& from, const std::fi
     if (oldPath.empty() || newPath.empty() || oldPath == newPath) {
         return;
     }
+    assetMoves_.push_back({from, to}); // abas do editor de código
     // 1. Arquivos do projeto (cenas, prefabs, projeto.izproject).
     const project::ReferenceReport report = project::updateReferences(root, oldPath, newPath);
     for (const std::string& error : report.errors) {

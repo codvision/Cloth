@@ -18,6 +18,7 @@ add_executable(izi_tests
     test_demo.cpp
     test_project_files.cpp
     test_light_shadows.cpp
+    test_code_editor.cpp
 )
 target_link_libraries(izi_tests PRIVATE izi::core doctest::doctest)
 izi_set_warnings(izi_tests)

@@ -4,6 +4,9 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/core/Text.h>
+#include <izi/script/LuaSyntax.h>
+
 #include <imgui_stdlib.h>
 
 #include <vector>
@@ -70,6 +73,16 @@ void ConsolePanel::draw(Editor& editor, bool* open, ImFont* monospace) {
                 ImGui::TextDisabled("%8.2f", r.time);
                 ImGui::SameLine();
                 ImGui::TextColored(color, "%s", r.message.c_str());
+                // "scripts/x.lua:12: ..." abre o script na linha.
+                if (ImGui::IsItemHovered() && r.message.find(".lua:") != std::string::npos) {
+                    if (const auto location = code::findErrorLocation(r.message)) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::SetTooltip("Clique para abrir %s na linha %d", location->path.c_str(), location->line);
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                            editor.openCode(editor.projectRoot() / text::toPath(location->path), location->line);
+                        }
+                    }
+                }
             }
         }
     });

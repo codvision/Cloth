@@ -22,6 +22,8 @@ add_library(izi_core STATIC
     src/physics/PhysicsWorld.cpp
     src/script/ScriptRuntime.cpp
     src/script/ScriptBindings.cpp
+    src/script/CodeDocument.cpp
+    src/script/LuaSyntax.cpp
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp

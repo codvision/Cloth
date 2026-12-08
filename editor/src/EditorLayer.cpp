@@ -142,6 +142,7 @@ void EditorLayer::drawInterface() {
     if (showEnvironment_) environment_.draw(*editor_, &showEnvironment_);
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
     if (showAssets_) assets_.draw(*editor_, &showAssets_);
+    code_.draw(*editor_, &showCode_, imgui_->monospaceFont()); // abre sozinho ao pedir um script
     if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
     editor_->processDrops(); // o que nenhum painel pegou vai para a pasta padrão do tipo
 
@@ -309,6 +310,7 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kEnvironment, nullptr, &showEnvironment_);
         ImGui::MenuItem(window::kConsole, nullptr, &showConsole_);
         ImGui::MenuItem(window::kAssets, nullptr, &showAssets_);
+        ImGui::MenuItem(window::kCode, nullptr, &showCode_);
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
             showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;
@@ -473,6 +475,7 @@ void EditorLayer::buildDefaultLayout(unsigned int dockspaceId) {
     const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.42f, nullptr, &right);
 
     ImGui::DockBuilderDockWindow(window::kViewport, center);
+    ImGui::DockBuilderDockWindow(window::kCode, center); // aba ao lado da cena
     ImGui::DockBuilderDockWindow(window::kHierarchy, left);
     ImGui::DockBuilderDockWindow(window::kInspector, right);
     ImGui::DockBuilderDockWindow(window::kEnvironment, rightBottom);
@@ -495,7 +498,17 @@ void EditorLayer::drawModals() {
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
     if (ImGui::BeginPopupModal(kUnsavedPopup, nullptr, modalFlags)) {
-        ImGui::Text("Salvar as alterações em \"%s\"?", ed.displayName().c_str());
+        const std::vector<std::string> scripts =
+            ed.pendingAction() == Editor::PendingAction::Quit ? ed.unsavedCode() : std::vector<std::string>{};
+        if (scripts.empty() || ed.isDirty()) {
+            ImGui::Text("Salvar as alterações em \"%s\"?", ed.displayName().c_str());
+        }
+        if (!scripts.empty()) {
+            ImGui::Text(scripts.size() == 1 ? "Script alterado:" : "Scripts alterados:");
+            for (const std::string& name : scripts) {
+                ImGui::BulletText("%s", name.c_str());
+            }
+        }
         ImGui::TextDisabled("Se não salvar, as alterações serão perdidas.");
         ImGui::Spacing();
         const float w = ui::em(7.0f);
@@ -576,6 +589,9 @@ void EditorLayer::drawModals() {
         ImGui::DragFloat("Girar (graus)", &tools.snapRotate, 0.5f, 1.0f, 90.0f, "%.0f");
         ImGui::SetNextItemWidth(ui::em(8.0f));
         ImGui::DragFloat("Escalar", &tools.snapScale, 0.01f, 0.01f, 5.0f, "%.2f");
+        ImGui::SeparatorText("Scripts");
+        ImGui::Checkbox("Editar scripts na janela Código", &settings.internalCodeEditor);
+        ImGui::SetItemTooltip("Desmarcado, os scripts abrem no programa padrão do sistema (VS Code, Bloco de Notas...)");
         ImGui::SeparatorText("Som");
         float percent = settings.volume * 100.0f;
         ImGui::SetNextItemWidth(ui::em(8.0f));
@@ -640,6 +656,11 @@ void EditorLayer::drawModals() {
             {"Ctrl+A / Enter (Assets)", "Selecionar tudo / abrir"},
             {"Alt+setas, Backspace (Assets)", "Voltar, avançar, pasta de cima"},
             {"Ctrl+roda (Assets)", "Tamanho dos ícones"},
+            {"Ctrl+S (Código)", "Salvar o script (o jogo rodando recarrega)"},
+            {"Ctrl+Espaço (Código)", "Sugestões da API e do arquivo"},
+            {"Ctrl+F / Ctrl+H / Ctrl+G (Código)", "Buscar / trocar / ir para a linha"},
+            {"Ctrl+/ / Ctrl+D (Código)", "Comentar / duplicar linhas"},
+            {"Alt+setas / Ctrl+Shift+K (Código)", "Mover / apagar linhas"},
         };
         if (ImGui::BeginTable("atalhos", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             for (const auto& [keys, action] : kShortcuts) {

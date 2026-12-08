@@ -9,6 +9,8 @@
 #include <izi/render/AssetManager.h>
 #include <izi/render/SceneRenderer.h>
 #include <izi/script/ScriptRuntime.h>
+#include <izi/script/LuaSyntax.h>
+#include <izi/core/Text.h>
 
 #include <imgui_stdlib.h>
 
@@ -701,12 +703,12 @@ void scriptFileProperty(DrawContext& ctx, ScriptComponent& c) {
         const std::string created = ed.createScript(ctx.entity.name());
         if (!created.empty()) {
             change(created);
-            ed.openInSystem(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(created.c_str())));
+            ed.openCode(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(created.c_str())));
         }
     }
     ImGui::SameLine();
-    if (ui::iconButton("##editar", ui::Icon::Code, false, "Abrir no editor de texto", !c.path.empty())) {
-        ed.openInSystem(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(c.path.c_str())));
+    if (ui::iconButton("##editar", ui::Icon::Code, false, "Editar o script (janela Código)", !c.path.empty())) {
+        ed.openCode(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(c.path.c_str())));
     }
 }
 
@@ -780,6 +782,15 @@ void drawComponent(DrawContext& ctx, ScriptComponent& c) {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(theme::kError, "%s", info.error.c_str());
         ImGui::PopTextWrapPos();
+        if (const auto location = code::findErrorLocation(info.error)) {
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("Clique para abrir na linha %d", location->line);
+            }
+            if (ImGui::IsItemClicked()) {
+                ed.openCode(ed.projectRoot() / text::toPath(location->path), location->line);
+            }
+        }
         return;
     }
     if (info.properties.empty()) {

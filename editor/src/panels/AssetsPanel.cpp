@@ -544,6 +544,7 @@ void AssetsPanel::openItem(Editor& editor, Frame& frame, const Item& item) {
             editor.previewAudio(relative);
         }
         break;
+    case Kind::Script: editor.openCode(item.path); break;
     default: editor.openInSystem(item.path); break;
     }
 }
@@ -694,6 +695,9 @@ void AssetsPanel::itemMenu(Editor& editor, Frame& frame, const Item& item) {
         break;
     case Kind::Script:
         if (ImGui::MenuItem("Editar", "Enter")) {
+            editor.openCode(item.path);
+        }
+        if (ImGui::MenuItem("Abrir com o programa padrão")) {
             editor.openInSystem(item.path);
         }
         break;

@@ -10,6 +10,7 @@ add_executable(iziengine-editor
     src/UndoStack.cpp
     src/Widgets.cpp
     src/panels/AssetsPanel.cpp
+    src/panels/CodePanel.cpp
     src/panels/ConsolePanel.cpp
     src/panels/EnvironmentPanel.cpp
     src/panels/HierarchyPanel.cpp

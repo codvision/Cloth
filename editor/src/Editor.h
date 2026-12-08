@@ -149,6 +149,25 @@ public:
     // Abre um arquivo do projeto no programa padrão do sistema (editor de texto, por exemplo).
     void openInSystem(const std::filesystem::path& path);
 
+    // ---- Código (painel "Código") -----------------------------------------
+    // Abre um script no editor de código do próprio editor (ou no programa do sistema, se
+    // a preferência pedir). `line` começa em 1; 0 = onde o cursor estava.
+    struct CodeRequest {
+        std::filesystem::path path; // absoluto
+        int line = 0;
+    };
+    void openCode(const std::filesystem::path& path, int line = 0);
+    std::optional<CodeRequest> takeCodeRequest();
+    // O painel informa os scripts com alterações e como salvar todos (perguntado ao sair).
+    void setCodeHooks(std::function<std::vector<std::string>()> unsaved, std::function<bool()> saveAll);
+    std::vector<std::string> unsavedCode() const;
+    // Arquivos renomeados ou movidos pelo painel Assets: as abas do código acompanham.
+    struct AssetMove {
+        std::filesystem::path from; // absolutos
+        std::filesystem::path to;
+    };
+    std::vector<AssetMove> takeAssetMoves() { return std::exchange(assetMoves_, {}); }
+
     // ---- Hierarquia -----------------------------------------------------
     enum class Placement { Inside, Before, After };
     // Move `entity` para dentro, antes ou depois de `target` (com desfazer). Recusa ciclos e
@@ -344,6 +363,10 @@ private:
     std::unordered_map<std::string, CachedScript> scriptCache_;
 
     std::vector<Drop> drops_;
+    std::deque<CodeRequest> codeRequests_;
+    std::function<std::vector<std::string>()> unsavedCodeHook_;
+    std::function<bool()> saveAllCodeHook_;
+    std::vector<AssetMove> assetMoves_;
     std::filesystem::path importTarget_; // pasta do diálogo "Importar arquivos"
 
     ExportDraft exportDraft_;

@@ -50,12 +50,14 @@ private:
     EnvironmentPanel environment_;
     ConsolePanel console_;
     AssetsPanel assets_;
+    CodePanel code_;
 
     bool showHierarchy_ = true;
     bool showInspector_ = true;
     bool showEnvironment_ = true;
     bool showConsole_ = true;
     bool showAssets_ = true;
+    bool showCode_ = false;
     std::filesystem::path startPath_;
     bool resetLayout_ = false;
     bool openShortcuts_ = false;

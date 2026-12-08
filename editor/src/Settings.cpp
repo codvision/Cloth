@@ -94,6 +94,13 @@ EditorSettings EditorSettings::load() {
     read(j, "snapMove", settings.snapMove);
     read(j, "snapRotate", settings.snapRotate);
     read(j, "snapScale", settings.snapScale);
+    read(j, "internalCodeEditor", settings.internalCodeEditor);
+    read(j, "codeFontSize", settings.codeFontSize);
+    std::vector<std::string> scripts;
+    read(j, "openScripts", scripts);
+    for (const std::string& s : scripts) {
+        settings.openScripts.push_back(fromUtf8(s));
+    }
     return settings;
 }
 
@@ -120,6 +127,12 @@ void EditorSettings::save() const {
     j["snapMove"] = snapMove;
     j["snapRotate"] = snapRotate;
     j["snapScale"] = snapScale;
+    j["internalCodeEditor"] = internalCodeEditor;
+    j["codeFontSize"] = codeFontSize;
+    j["openScripts"] = json::array();
+    for (const auto& p : openScripts) {
+        j["openScripts"].push_back(toUtf8(p));
+    }
     std::string error;
     if (!SceneSerializer::saveText(j.dump(2), path, &error)) {
         log::warn("Não foi possível salvar as preferências: {}", error);
