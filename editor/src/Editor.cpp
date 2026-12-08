@@ -1,8 +1,12 @@
 #include "Editor.h"
+#include "PlatformShell.h"
 
 #include <izi/app/Application.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/asset/Project.h>
+#include <izi/asset/ProjectFiles.h>
+#include <izi/core/Text.h>
+#include <izi/scene/AssetReferences.h>
 #include <izi/audio/AudioDevice.h>
 #include <izi/platform/Window.h>
 #include <izi/render/RenderDevice.h>
@@ -59,6 +63,15 @@ void SDLCALL onDialogResult(void* userdata, const char* const* files, int /*filt
         result.path = files[0];
     }
     std::lock_guard lock((*mailbox)->mutex);
+    if (Kind == Editor::DialogKind::ImportFiles && !result.failed) {
+        // Vários arquivos: uma resposta para cada um.
+        for (int i = 0; files[i]; ++i) {
+            Editor::DialogMailbox::Result each = result;
+            each.path = files[i];
+            (*mailbox)->results.push_back(std::move(each));
+        }
+        return;
+    }
     (*mailbox)->results.push_back(std::move(result));
 }
 
@@ -778,6 +791,9 @@ void Editor::showFileDialog(DialogKind kind) {
         SDL_ShowOpenFileDialog(onDialogResult<DialogKind::ImportModel>, request, window,
                                kImportFilters, static_cast<int>(std::size(kImportFilters)), nullptr, false);
         break;
+    case DialogKind::ImportFiles:
+        SDL_ShowOpenFileDialog(onDialogResult<DialogKind::ImportFiles>, request, window, nullptr, 0, nullptr, true);
+        break;
     case DialogKind::ExportFolder:
         SDL_ShowOpenFolderDialog(onDialogResult<DialogKind::ExportFolder>, request, window,
                                  exportDraft_.output.empty() ? where.c_str() : exportDraft_.output.c_str(),
@@ -819,7 +835,8 @@ void Editor::processDialogResults() {
                 break;
             case DialogKind::OpenProject:
             case DialogKind::NewProject:  pathPrompt_.path = projectRoot().string(); break;
-            case DialogKind::ImportModel: pathPrompt_.path.clear(); break;
+            case DialogKind::ImportModel:
+            case DialogKind::ImportFiles: pathPrompt_.path.clear(); break;
             case DialogKind::ExportFolder: break;
             }
         } else if (result.path) {
@@ -842,6 +859,7 @@ void Editor::handleDialogPath(DialogKind kind, const std::filesystem::path& path
     case DialogKind::OpenProject: setProjectRoot(path); break;
     case DialogKind::NewProject:  createProject(path); break;
     case DialogKind::ImportModel: importModelFrom(path); break;
+    case DialogKind::ImportFiles: importFiles({path}, importTarget_.empty() ? projectRoot() : importTarget_); break;
     case DialogKind::ExportFolder: exportDraft_.output = path.string(); break;
     }
 }
@@ -943,6 +961,16 @@ const ScriptInfo& Editor::scriptInfo(const std::string& path) {
 }
 
 std::string Editor::createScript(const std::string& baseName) {
+    const std::filesystem::path file = createScriptIn(projectRoot() / "scripts", baseName);
+    if (file.empty()) {
+        return {};
+    }
+    const std::string relative = project::relativeAssetPath(projectRoot(), file);
+    notify("Script criado: " + relative);
+    return relative;
+}
+
+std::filesystem::path Editor::createScriptIn(const std::filesystem::path& folder, const std::string& baseName) {
     namespace fs = std::filesystem;
     // Nome de classe Lua válido a partir do nome da entidade: "Porta 2" -> "Porta2".
     std::string className;
@@ -965,22 +993,16 @@ std::string Editor::createScript(const std::string& baseName) {
     if (className.empty()) {
         className = "script";
     }
-    const fs::path folder = projectRoot() / "scripts";
     std::error_code ec;
     fs::create_directories(folder, ec);
-    fs::path file = folder / fs::path(reinterpret_cast<const char8_t*>((className + ".lua").c_str()));
-    for (int i = 2; fs::exists(file, ec) && i < 1000; ++i) {
-        file = folder / fs::path(reinterpret_cast<const char8_t*>(std::format("{}{}.lua", className, i).c_str()));
-    }
+    const fs::path file = project::uniquePath(folder, className, ".lua");
     std::string error;
     if (!SceneSerializer::saveText(scriptTemplate(luaName), file, &error)) {
         log::error("Não foi possível criar o script: {}", error);
         return {};
     }
     assets().refresh();
-    const std::string relative = project::relativeAssetPath(projectRoot(), file);
-    notify("Script criado: " + relative);
-    return relative;
+    return file;
 }
 
 void Editor::attachScript(Entity entity, const std::string& path) {
@@ -1369,6 +1391,241 @@ void Editor::finishExport() {
         notify("A exportação falhou", true);
     }
     exportDraft_.report = std::move(report);
+}
+
+// ---------------------------------------------------------------------------
+// Arquivos e pastas do projeto
+// ---------------------------------------------------------------------------
+bool Editor::refuseWhilePlaying() {
+    if (isEditing()) {
+        return false;
+    }
+    notify("Pare o jogo (F5) para reorganizar os arquivos", true);
+    return true;
+}
+
+void Editor::followRenamedAsset(const std::filesystem::path& from, const std::filesystem::path& to) {
+    namespace fs = std::filesystem;
+    const fs::path& root = projectRoot();
+    const std::string oldPath = project::relativeAssetPath(root, from);
+    const std::string newPath = project::relativeAssetPath(root, to);
+    if (oldPath.empty() || newPath.empty() || oldPath == newPath) {
+        return;
+    }
+    // 1. Arquivos do projeto (cenas, prefabs, projeto.izproject).
+    const project::ReferenceReport report = project::updateReferences(root, oldPath, newPath);
+    for (const std::string& error : report.errors) {
+        log::error("Ao atualizar referências: {}", error);
+    }
+    // 2. A cena aberta (o arquivo dela já foi atualizado acima: não fica "alterada").
+    const int inScene = remapAssetReferences(scene_, oldPath, newPath);
+    // 3. Histórico de desfazer e os estados guardados: desfazer não traz o nome velho de volta.
+    auto remapState = [&](std::string& state) {
+        if (auto updated = project::remapJsonText(state, oldPath, newPath)) {
+            state = std::move(*updated);
+        }
+    };
+    undo_.forEachState(remapState);
+    remapState(frameSnapshot_);
+    remapState(pendingBefore_);
+    // 4. A própria cena aberta pode ter sido renomeada ou movida.
+    if (!scenePath_.empty()) {
+        const std::string current = project::relativeAssetPath(root, scenePath_);
+        if (auto moved = project::remapPath(current, oldPath, newPath)) {
+            scenePath_ = root / text::toPath(*moved);
+            settings_.addRecentScene(scenePath_);
+            updateWindowTitle();
+        }
+    }
+    scriptCache_.clear();
+    if (previewPath_ == oldPath) {
+        stopPreview();
+    }
+    assets().refresh();
+    if (report.references + inScene > 0) {
+        log::info("'{}' -> '{}': {} referência(s) atualizada(s) em {} arquivo(s){}", oldPath, newPath,
+                  report.references, report.files, inScene > 0 ? " e na cena aberta" : "");
+    }
+    if (!report.scripts.empty()) {
+        std::string list;
+        for (const std::string& script : report.scripts) {
+            list += (list.empty() ? "" : ", ") + script;
+        }
+        notify("Scripts citam o caminho antigo '" + oldPath + "': " + list, true);
+    }
+}
+
+std::optional<std::filesystem::path> Editor::renameAsset(const std::filesystem::path& path,
+                                                         const std::string& newName) {
+    if (refuseWhilePlaying()) {
+        return std::nullopt;
+    }
+    const project::FileResult result = project::rename(path, newName);
+    if (!result.ok) {
+        notify("Não foi possível renomear: " + result.error, true);
+        return std::nullopt;
+    }
+    followRenamedAsset(path, result.path);
+    return result.path;
+}
+
+std::vector<std::filesystem::path> Editor::moveAssets(const std::vector<std::filesystem::path>& paths,
+                                                      const std::filesystem::path& folder) {
+    std::vector<std::filesystem::path> moved;
+    if (refuseWhilePlaying()) {
+        return moved;
+    }
+    for (const auto& path : paths) {
+        const project::FileResult result = project::move(path, folder);
+        if (!result.ok) {
+            notify("Não foi possível mover " + text::fromPath(path.filename()) + ": " + result.error, true);
+            continue;
+        }
+        if (result.path != path) {
+            followRenamedAsset(path, result.path);
+            moved.push_back(result.path);
+        }
+    }
+    if (!moved.empty()) {
+        const std::string target = project::relativeAssetPath(projectRoot(), folder);
+        notify(std::format("{} item(ns) movido(s) para {}", moved.size(), target.empty() ? "a raiz" : target));
+    }
+    return moved;
+}
+
+std::optional<std::filesystem::path> Editor::duplicateAsset(const std::filesystem::path& path) {
+    const project::FileResult result = project::duplicate(path);
+    if (!result.ok) {
+        notify("Não foi possível duplicar: " + result.error, true);
+        return std::nullopt;
+    }
+    assets().refresh();
+    return result.path;
+}
+
+void Editor::trashAssets(const std::vector<std::filesystem::path>& paths) {
+    if (refuseWhilePlaying()) {
+        return;
+    }
+    namespace fs = std::filesystem;
+    int count = 0;
+    for (const auto& path : paths) {
+        const std::string relative = project::relativeAssetPath(projectRoot(), path);
+        const bool openScene = !scenePath_.empty() && project::remapPath(project::relativeAssetPath(projectRoot(), scenePath_),
+                                                                         relative, relative);
+        if (previewPath_ == relative) {
+            stopPreview();
+        }
+        const project::FileResult result = project::moveToTrash(path, projectRoot());
+        if (!result.ok) {
+            notify(result.error, true);
+            continue;
+        }
+        ++count;
+        if (openScene) {
+            // O arquivo sumiu, a cena continua aberta: só falta um lugar para salvar.
+            scenePath_.clear();
+            markDirty();
+            notify("A cena aberta foi para a Lixeira. Use Salvar como para mantê-la.", true);
+        }
+    }
+    assets().refresh();
+    if (count > 0) {
+#ifdef _WIN32
+        notify(std::format("{} item(ns) na Lixeira", count));
+#else
+        notify(std::format("{} item(ns) na lixeira do projeto (.lixeira)", count));
+#endif
+    }
+}
+
+std::optional<std::filesystem::path> Editor::createAssetFolder(const std::filesystem::path& parent) {
+    const std::filesystem::path path = project::uniquePath(parent, "Nova pasta");
+    const project::FileResult result = project::createFolder(parent, text::fromPath(path.filename()));
+    if (!result.ok) {
+        notify("Não foi possível criar a pasta: " + result.error, true);
+        return std::nullopt;
+    }
+    return result.path;
+}
+
+std::optional<std::filesystem::path> Editor::createSceneFile(const std::filesystem::path& folder) {
+    Scene starter;
+    buildStarterScene(starter);
+    const std::filesystem::path path = project::uniquePath(folder, "Nova cena", SceneSerializer::kFileExtension);
+    starter.name() = text::fromPath(path.stem());
+    std::string error;
+    if (!SceneSerializer::save(starter, path, &error)) {
+        notify("Não foi possível criar a cena: " + error, true);
+        return std::nullopt;
+    }
+    return path;
+}
+
+std::optional<std::filesystem::path> Editor::createScriptFile(const std::filesystem::path& folder) {
+    const std::filesystem::path file = createScriptIn(folder, "NovoScript");
+    if (file.empty()) {
+        notify("Não foi possível criar o script", true);
+        return std::nullopt;
+    }
+    return file;
+}
+
+std::vector<std::filesystem::path> Editor::importFiles(const std::vector<std::filesystem::path>& sources,
+                                                       const std::filesystem::path& folder) {
+    std::vector<std::filesystem::path> imported;
+    for (const auto& source : sources) {
+        const project::FileResult result = project::copyInto(source, folder);
+        if (!result.ok) {
+            notify("Não foi possível importar: " + result.error, true);
+            continue;
+        }
+        imported.push_back(result.path);
+    }
+    if (!imported.empty()) {
+        assets().refresh();
+        const std::string target = project::relativeAssetPath(projectRoot(), folder);
+        notify(imported.size() == 1
+                   ? "Importado: " + project::relativeAssetPath(projectRoot(), imported.front())
+                   : std::format("{} itens importados em {}", imported.size(), target.empty() ? "a raiz" : target));
+    }
+    return imported;
+}
+
+void Editor::importFilesDialog(const std::filesystem::path& folder) {
+    importTarget_ = folder;
+    showFileDialog(DialogKind::ImportFiles);
+}
+
+void Editor::revealInSystem(const std::filesystem::path& path) {
+    if (revealInExplorer(path)) {
+        return;
+    }
+    std::error_code error;
+    openInSystem(std::filesystem::is_directory(path, error) ? path : path.parent_path());
+}
+
+std::vector<Editor::Drop> Editor::takeDropsInside(float minX, float minY, float maxX, float maxY) {
+    std::vector<Drop> inside;
+    auto keep = std::stable_partition(drops_.begin(), drops_.end(), [&](const Drop& drop) {
+        return !(drop.x >= minX && drop.x < maxX && drop.y >= minY && drop.y < maxY);
+    });
+    std::move(keep, drops_.end(), std::back_inserter(inside));
+    drops_.erase(keep, drops_.end());
+    return inside;
+}
+
+void Editor::processDrops() {
+    if (drops_.empty()) {
+        return;
+    }
+    // Soltos fora do painel Assets e da cena: cada tipo para a sua pasta.
+    std::vector<Drop> drops = std::move(drops_);
+    drops_.clear();
+    for (const Drop& drop : drops) {
+        const std::filesystem::path folder = projectRoot() / text::toPath(project::defaultFolderFor(drop.path));
+        importFiles({drop.path}, folder);
+    }
 }
 
 } // namespace izi::editor

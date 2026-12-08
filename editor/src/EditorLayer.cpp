@@ -5,6 +5,7 @@
 
 #include <izi/app/Application.h>
 #include <izi/audio/AudioDevice.h>
+#include <izi/core/Text.h>
 #include <izi/render/RenderDevice.h>
 
 #include <SDL3/SDL.h>
@@ -76,6 +77,10 @@ void EditorLayer::onDetach() {
 
 bool EditorLayer::onEvent(const SDL_Event& event) {
     imgui_->processEvent(event);
+    if (event.type == SDL_EVENT_DROP_FILE && event.drop.data) {
+        // Arquivo arrastado do Explorer: o painel sob o ponto (Assets ou cena) decide.
+        editor_->queueDrop({text::toPath(event.drop.data), event.drop.x, event.drop.y});
+    }
     return false;
 }
 
@@ -138,6 +143,7 @@ void EditorLayer::drawInterface() {
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
     if (showAssets_) assets_.draw(*editor_, &showAssets_);
     if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
+    editor_->processDrops(); // o que nenhum painel pegou vai para a pasta padrão do tipo
 
     drawModals();
     drawToasts();
@@ -525,6 +531,7 @@ void EditorLayer::drawModals() {
         case Kind::OpenProject: question = "Pasta do projeto:"; break;
         case Kind::NewProject:  question = "Criar projeto na pasta:"; action = "Criar"; break;
         case Kind::ImportModel: question = "Modelo ou som a importar (.glb, .gltf, .wav ou .ogg):"; action = "Importar"; break;
+        case Kind::ImportFiles: question = "Arquivo a copiar para a pasta aberta no painel Assets:"; action = "Importar"; break;
         case Kind::ExportFolder: question = "Pasta de destino do jogo:"; break;
         }
         ImGui::TextUnformatted(question);
@@ -625,6 +632,11 @@ void EditorLayer::drawModals() {
             {"Botão do meio / Shift+direito", "Mover a vista"},
             {"Roda do mouse", "Aproximar / afastar"},
             {"WASD, Espaço", "Andar e pular (jogando)"},
+            {"F2 (Assets)", "Renomear o arquivo ou pasta"},
+            {"Del / Ctrl+D (Assets)", "Mandar para a Lixeira / duplicar arquivos"},
+            {"Ctrl+A / Enter (Assets)", "Selecionar tudo / abrir"},
+            {"Alt+setas, Backspace (Assets)", "Voltar, avançar, pasta de cima"},
+            {"Ctrl+roda (Assets)", "Tamanho dos ícones"},
         };
         if (ImGui::BeginTable("atalhos", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             for (const auto& [keys, action] : kShortcuts) {

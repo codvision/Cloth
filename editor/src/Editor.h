@@ -142,6 +142,8 @@ public:
     const ScriptInfo& scriptInfo(const std::string& path);
     // Cria scripts/<nome>.lua a partir do modelo e devolve o caminho relativo (vazio se falhar).
     std::string createScript(const std::string& baseName);
+    // O mesmo numa pasta qualquer do projeto (caminho absoluto do arquivo, ou vazio).
+    std::filesystem::path createScriptIn(const std::filesystem::path& folder, const std::string& baseName);
     // Anexa (ou troca) o script da entidade, com desfazer.
     void attachScript(Entity entity, const std::string& path);
     // Abre um arquivo do projeto no programa padrão do sistema (editor de texto, por exemplo).
@@ -181,12 +183,43 @@ public:
     void createProject(const std::filesystem::path& root);
     void importModel();           // diálogo: copiar um modelo (modelos/) ou som (sons/) para o projeto
 
+    // ---- Arquivos e pastas do projeto (painel Assets) ---------------------
+    // Renomear e mover atualizam as referências: cenas e prefabs do projeto, a cena aberta,
+    // o histórico de desfazer e o caminho da cena atual. Devolvem onde o item ficou.
+    std::optional<std::filesystem::path> renameAsset(const std::filesystem::path& path, const std::string& newName);
+    // Move vários itens para `folder`; devolve os caminhos novos (os que deram certo).
+    std::vector<std::filesystem::path> moveAssets(const std::vector<std::filesystem::path>& paths,
+                                                  const std::filesystem::path& folder);
+    std::optional<std::filesystem::path> duplicateAsset(const std::filesystem::path& path);
+    // Manda para a Lixeira do Windows (dá para restaurar pelo Explorer).
+    void trashAssets(const std::vector<std::filesystem::path>& paths);
+    std::optional<std::filesystem::path> createAssetFolder(const std::filesystem::path& parent);
+    std::optional<std::filesystem::path> createSceneFile(const std::filesystem::path& folder);
+    std::optional<std::filesystem::path> createScriptFile(const std::filesystem::path& folder);
+    // Copia arquivos ou pastas de fora para `folder` (sem criar nada na cena).
+    std::vector<std::filesystem::path> importFiles(const std::vector<std::filesystem::path>& sources,
+                                                   const std::filesystem::path& folder);
+    // Diálogo do sistema (vários arquivos) para copiar para `folder`.
+    void importFilesDialog(const std::filesystem::path& folder);
+    // Abre o Explorer com o item selecionado.
+    void revealInSystem(const std::filesystem::path& path);
+    // Arquivos soltos na janela vindos do Explorer, à espera de quem os recebe (painel
+    // Assets ou a cena); os que sobram vão para a pasta padrão de cada tipo.
+    struct Drop {
+        std::filesystem::path path;
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+    void queueDrop(Drop drop) { drops_.push_back(std::move(drop)); }
+    std::vector<Drop> takeDropsInside(float minX, float minY, float maxX, float maxY);
+    void processDrops(); // no fim do quadro de interface
+
     // ---- Arquivos -------------------------------------------------------
     enum class PendingAction { None, NewScene, NewDemo, Open, OpenPath, Quit };
     enum class PendingChoice { Save, Discard, Cancel };
 
     // O que um diálogo de arquivo (do sistema ou do editor) está pedindo.
-    enum class DialogKind { OpenScene, SaveScene, OpenProject, NewProject, ImportModel, ExportFolder };
+    enum class DialogKind { OpenScene, SaveScene, OpenProject, NewProject, ImportModel, ImportFiles, ExportFolder };
 
     void newScene(bool demo);
     void openScene();
@@ -266,6 +299,8 @@ private:
     void updateWindowTitle();
     Entity buildPreset(EntityPreset preset);
     void importAudioFrom(const std::filesystem::path& source);
+    void followRenamedAsset(const std::filesystem::path& from, const std::filesystem::path& to);
+    bool refuseWhilePlaying();
 
     Application& app_;
     Scene scene_;
@@ -307,6 +342,9 @@ private:
         ScriptInfo info;
     };
     std::unordered_map<std::string, CachedScript> scriptCache_;
+
+    std::vector<Drop> drops_;
+    std::filesystem::path importTarget_; // pasta do diálogo "Importar arquivos"
 
     ExportDraft exportDraft_;
     std::future<PackageReport> exportTask_;

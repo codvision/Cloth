@@ -42,4 +42,18 @@ bool containsFolded(std::string_view text, std::string_view query) {
     return foldForSearch(text).find(foldForSearch(query)) != std::string::npos;
 }
 
+std::filesystem::path toPath(std::string_view utf8) {
+    return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
+std::string fromPath(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::string fromPathGeneric(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
+
 } // namespace izi::text

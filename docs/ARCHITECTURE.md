@@ -42,7 +42,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `core/` | `Log` (níveis, sinks, `MemorySink` para o console do editor), `UUID`, `IZI_ASSERT`, `Text` (busca sem acentos) |
 | `world/` | Convenções do mundo: `Axes` (Z para cima, conversão do glTF), `DepthLayer` |
 | `geometry/` | Dados de malha na CPU (`MeshData` com tangentes), primitivas, `Aabb`, `Frustum` |
-| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `GamePackage` (exportar o jogo) |
+| `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `ProjectFiles` (criar, renomear, mover, duplicar, Lixeira, busca e atualização das referências nas cenas e prefabs), `GamePackage` (exportar o jogo) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `physics/` | `PhysicsWorld`: Jolt Physics em 3D (corpos, colisores, personagem, raycast) |
 | `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)) |
@@ -392,6 +392,26 @@ referência a uma entidade excluída dá um erro claro em vez de travar o jogo.
 
 No editor, `inspectScript` roda o script numa máquina Lua separada só para ler as
 `properties` e mostrá-las no inspetor.
+
+## Arquivos do projeto
+
+`ProjectFiles` (`asset/ProjectFiles.h`, no `izi::core`) faz as operações de arquivo do
+painel Assets. Ele não depende de tela, então os testes (`test_project_files.cpp`) cobrem
+tudo. Os pontos principais:
+
+- `validateName` recusa nomes que o Windows não aceita (`<>:"/\|?*`, `CON`, `NUL`, `COM1`…, ponto
+  ou espaço no fim).
+- `rename`, `move`, `duplicate` e `copyInto` nunca sobrescrevem. Um nome repetido vira
+  "nome 2", e uma cópia vira "nome copia".
+- `moveToTrash` usa a Lixeira do Windows. Nos outros sistemas, usa `.lixeira/` do projeto.
+- `updateReferences` troca o caminho antigo pelo novo em todas as strings das cenas,
+  dos prefabs e do `projeto.izproject`. Uma pasta movida leva junto tudo o que está
+  dentro dela. Os scripts `.lua` que citam o caminho só são listados, porque código não é
+  reescrito automaticamente.
+
+O `Editor` junta isso ao estado aberto. `remapAssetReferences` atualiza a cena na memória,
+e o histórico de desfazer e o caminho da cena atual também mudam. Assim, um desfazer
+depois de mover um modelo não traz de volta o caminho antigo.
 
 ## Exportação do jogo
 

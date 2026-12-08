@@ -17,6 +17,11 @@ namespace izi::editor::ui {
 
 // Tipo do payload de arrastar-e-soltar de assets (texto: caminho relativo ao projeto).
 inline constexpr const char* kAssetPayload = "IZI_ASSET";
+// Pasta do projeto arrastada no painel Assets (caminho relativo). Só pastas a aceitam.
+inline constexpr const char* kFolderPayload = "IZI_FOLDER";
+// Outro arquivo do projeto (cena, imagem...) arrastado no painel Assets: só pastas o aceitam
+// (e a cena, que abre arquivos .izscene).
+inline constexpr const char* kFilePayload = "IZI_FILE";
 // Payload de entidade arrastada na hierarquia (UUID de 64 bits).
 inline constexpr const char* kEntityPayload = "IZI_ENTITY";
 

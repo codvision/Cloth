@@ -34,6 +34,17 @@ public:
     Entry undo(Entry current); // devolve o estado a restaurar; guarda `current` para refazer
     Entry redo(Entry current);
     void clear();
+    // Altera todos os estados guardados (ex.: um arquivo do projeto foi renomeado e as
+    // cenas antigas precisam apontar para o nome novo).
+    template <class F>
+    void forEachState(F&& fn) {
+        for (Entry& entry : undo_) {
+            fn(entry.state);
+        }
+        for (Entry& entry : redo_) {
+            fn(entry.state);
+        }
+    }
 
 private:
     using Clock = std::chrono::steady_clock;

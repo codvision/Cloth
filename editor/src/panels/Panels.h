@@ -64,23 +64,88 @@ public:
     void draw(Editor& editor, bool* open);
 };
 
-// Arquivos do projeto: navegar, abrir cenas, arrastar modelos para a cena.
+// Arquivos do projeto: árvore de pastas, navegação com histórico, busca no projeto
+// inteiro, grade ou lista, seleção múltipla, renomear, mover arrastando, duplicar,
+// Lixeira e arquivos soltos do Explorer.
 class AssetsPanel {
 public:
     void draw(Editor& editor, bool* open);
 
 private:
+    struct Item {
+        std::filesystem::path path; // absoluto
+        std::string name;
+        std::string location;       // pasta relativa (busca no projeto inteiro)
+        bool directory = false;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type modified{};
+    };
+    struct FolderNode {
+        std::string name;
+        std::filesystem::path relative;
+        std::vector<FolderNode> children;
+    };
+    struct Frame; // estado de um desenho (ações adiadas para depois do laço)
+
+    void scan(const std::filesystem::path& root);
+    void scanTree(const std::filesystem::path& root);
+    void sortItems();
+    void navigate(std::filesystem::path folder, bool remember = true);
+    void goBack();
+    void goForward();
+    void drawToolbar(Editor& editor, Frame& frame);
+    void drawNewMenu(Editor& editor, Frame& frame);
+    void drawTree(Editor& editor, Frame& frame, const FolderNode& node, int depth);
+    void drawGrid(Editor& editor, Frame& frame);
+    void drawList(Editor& editor, Frame& frame);
+    void drawStatus(Editor& editor);
+    void itemInteraction(Editor& editor, Frame& frame, const Item& item, std::size_t index);
+    void itemMenu(Editor& editor, Frame& frame, const Item& item);
+    void folderDropTarget(Editor& editor, Frame& frame, const std::filesystem::path& folder);
+    void drawRename(Editor& editor, Frame& frame, const Item& item, float width);
+    void startRename(const std::filesystem::path& path);
+    void handleKeys(Editor& editor, Frame& frame);
+    void requestDelete(Editor& editor, std::vector<std::filesystem::path> paths);
+    void drawDeleteModal(Editor& editor, Frame& frame);
+    void openItem(Editor& editor, Frame& frame, const Item& item);
+    void duplicateSelection(Editor& editor, Frame& frame);
+    void revealNew(Frame& frame, const std::filesystem::path& path, bool rename);
+    std::vector<std::filesystem::path> dragGroup(const std::filesystem::path& dragged) const;
+    bool isSelected(const std::filesystem::path& path) const;
+    void selectOnly(const std::filesystem::path& path);
+    std::filesystem::path currentFolder(Editor& editor) const;
+
     std::filesystem::path folder_; // relativo à raiz do projeto
+    std::vector<std::filesystem::path> back_;
+    std::vector<std::filesystem::path> forward_;
     std::filesystem::path lastRoot_;
     std::string filter_;
+    std::string scannedFilter_;
     double nextScan_ = 0.0;
-    struct Item {
-        std::filesystem::path path;
-        std::string name;
-        bool directory;
-    };
     std::vector<Item> items_;
-    void scan(const std::filesystem::path& root);
+    FolderNode tree_;
+    bool revealFolder_ = true; // abre a árvore até a pasta atual
+
+    std::vector<std::filesystem::path> selection_;
+    std::filesystem::path anchor_; // início de uma seleção com Shift
+    std::vector<std::filesystem::path> dragging_; // itens que acompanham o arrasto
+    std::filesystem::path springTarget_;          // pasta sob o arrasto (abre depois de um tempo)
+    double springTime_ = 0.0;
+
+    std::filesystem::path renaming_;
+    std::string renameBuffer_;
+    bool renameFocus_ = false;
+    bool renameSelect_ = false; // seleciona só o nome (sem a extensão) ao começar
+    std::filesystem::path pendingReveal_; // item novo: rolar até ele
+
+    std::vector<std::filesystem::path> deleteRequest_;
+    std::vector<std::string> deleteUsers_;
+    bool openDelete_ = false;
+
+    bool listView_ = false;
+    float tileScale_ = 1.0f;
+    int sortColumn_ = 0; // 0 nome, 1 tipo, 2 tamanho, 3 modificado
+    bool sortAscending_ = true;
 };
 
 // Mensagens do log, com filtros.

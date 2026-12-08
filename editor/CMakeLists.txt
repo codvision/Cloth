@@ -3,6 +3,7 @@ add_executable(iziengine-editor
     src/Editor.cpp
     src/EditorCamera.cpp
     src/EditorLayer.cpp
+    src/PlatformShell.cpp
     src/Settings.cpp
     src/ImGuiSystem.cpp
     src/Theme.cpp
@@ -17,6 +18,9 @@ add_executable(iziengine-editor
 )
 target_include_directories(iziengine-editor PRIVATE src)
 target_link_libraries(iziengine-editor PRIVATE izi::engine izi_imgui)
+if(WIN32)
+    target_link_libraries(iziengine-editor PRIVATE shell32) # Explorer com o arquivo selecionado
+endif()
 izi_set_warnings(iziengine-editor)
 if(WIN32)
     # No Windows, quem abre a engine procura por "IziEngine.exe".

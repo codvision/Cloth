@@ -4,7 +4,11 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/asset/ModelLoader.h>
+#include <izi/asset/Project.h>
+#include <izi/asset/ProjectFiles.h>
 #include <izi/audio/AudioClip.h>
+#include <izi/core/Text.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/render/SceneRenderer.h>
@@ -101,7 +105,30 @@ void ViewportPanel::draw(Editor& editor) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
             dropAsset(editor, static_cast<const char*>(payload->Data), mouse, origin, size);
         }
+        // Cena arrastada do painel Assets: abre (pergunta antes se houver alterações).
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kFilePayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (path.ends_with(SceneSerializer::kFileExtension)) {
+                editor.openScenePath(editor.projectRoot() / text::toPath(path));
+            } else {
+                editor.notify("Esse tipo de arquivo não vai para a cena; solte numa pasta para mover");
+            }
+        }
         ImGui::EndDragDropTarget();
+    }
+    // Modelos e sons arrastados do Explorer: copiados para o projeto e criados onde caíram.
+    if (editor.isEditing()) {
+        for (const Editor::Drop& drop : editor.takeDropsInside(origin.x, origin.y, origin.x + size.x, origin.y + size.y)) {
+            const std::filesystem::path folder =
+                editor.projectRoot() / text::toPath(project::defaultFolderFor(drop.path));
+            for (const std::filesystem::path& imported : editor.importFiles({drop.path}, folder)) {
+                const std::string relative = project::relativeAssetPath(editor.projectRoot(), imported);
+                if (isModelFile(imported) || isAudioFile(imported) ||
+                    relative.ends_with(SceneSerializer::kPrefabExtension)) {
+                    dropAsset(editor, relative, {drop.x, drop.y}, origin, size);
+                }
+            }
+        }
     }
     const bool overImage = ImGui::IsMouseHoveringRect(origin, origin + size);
     const bool hovered = overImage && ImGui::IsWindowHovered();
