@@ -223,8 +223,10 @@ std::string formatTime(fs::file_time_type time) {
     if (time == fs::file_time_type{}) {
         return {};
     }
-    const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        std::chrono::file_clock::to_sys(time));
+    // Conversão portátil (o MSVC não tem file_clock::to_sys): mesma distância de "agora".
+    const auto system = std::chrono::system_clock::now() +
+                        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                            time - fs::file_time_type::clock::now());
     const std::time_t seconds = std::chrono::system_clock::to_time_t(system);
     std::tm local{};
 #ifdef _WIN32
