@@ -127,8 +127,9 @@ struct MeshRendererComponent {
     bool visible = true; // invisível: não desenha nem projeta sombra (scripts ligam/desligam)
 };
 
-// Luz pontual (lâmpadas, tochas, telas). Ilumina tudo dentro do alcance, sem sombra
-// por enquanto. A posição é a da entidade no mundo (segue o pai).
+// Luz pontual (lâmpadas, tochas, telas). Ilumina tudo dentro do alcance. A posição é a
+// da entidade no mundo (segue o pai). Com sombra, custa seis vistas da cena (uma por
+// direção): use em poucas luzes importantes.
 struct PointLightComponent {
     static constexpr const char* kKey = "pointLight";
     static constexpr const char* kLabel = "Luz pontual";
@@ -136,6 +137,7 @@ struct PointLightComponent {
     glm::vec3 color{1.0f, 0.78f, 0.52f}; // linear
     float intensity = 6.0f;               // 1 = o brilho do sol de intensidade 1 a 1 m
     float range = 8.0f;                   // metros; a luz some suavemente até zero aqui
+    bool castShadows = true;
 };
 
 // Luz spot (holofote, lanterna, poste com cúpula): ilumina um cone. Aponta para baixo
@@ -149,6 +151,7 @@ struct SpotLightComponent {
     float range = 12.0f;                  // metros
     float innerAngle = 18.0f;             // graus a partir do centro: brilho cheio até aqui
     float outerAngle = 32.0f;             // graus: a luz some no limite do cone
+    bool castShadows = true;
 };
 
 // Ângulos de um spot já limitados (0 < interno < externo <= 89 graus).

@@ -129,3 +129,41 @@ TEST_CASE("Demo: cair no abismo renasce no início e a câmera corta na hora") {
     REQUIRE(camera);
     CHECK(glm::distance(camera->position, startCamera->position) < 1.5f);
 }
+
+TEST_CASE("Demo: o porão abre com as luzes que fazem sombra") {
+    Scene scene;
+    std::string error;
+    REQUIRE_MESSAGE(SceneSerializer::load(scene, kDemo / "cenas/porao.izscene", &error), error);
+    CHECK(scene.environment().localShadows);
+    CHECK(scene.environment().sunIntensity == doctest::Approx(0.0f));
+    int shadowed = 0;
+    for (auto [e, light] : scene.registry().view<const SpotLightComponent>().each()) {
+        shadowed += light.castShadows ? 1 : 0;
+    }
+    for (auto [e, light] : scene.registry().view<const PointLightComponent>().each()) {
+        shadowed += light.castShadows ? 1 : 0;
+    }
+    CHECK(shadowed == 3);
+    // As luminárias não projetam sombra (a luz fica dentro delas).
+    for (const char* name : {"Lâmpada do meio", "Vela", "Holofote"}) {
+        const Entity lamp = scene.findByName(name);
+        REQUIRE(lamp);
+        CHECK_FALSE(lamp.get<MeshRendererComponent>().castShadows);
+    }
+}
+
+TEST_CASE("Serialização: luzes guardam se projetam sombra") {
+    Scene scene;
+    Entity spot = scene.createEntity("Spot");
+    spot.add<SpotLightComponent>().castShadows = false;
+    Entity point = scene.createEntity("Ponto");
+    point.add<PointLightComponent>();
+    scene.environment().localShadows = false;
+    const std::string text = SceneSerializer::toString(scene);
+    Scene back;
+    std::string error;
+    REQUIRE_MESSAGE(SceneSerializer::fromString(back, text, &error), error);
+    CHECK_FALSE(back.findByName("Spot").get<SpotLightComponent>().castShadows);
+    CHECK(back.findByName("Ponto").get<PointLightComponent>().castShadows);
+    CHECK_FALSE(back.environment().localShadows);
+}

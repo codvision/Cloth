@@ -48,6 +48,8 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
                           "Até onde, a partir da câmera, há sombras. Menor = sombras mais nítidas.");
         ui::sliderProperty(editor, "Suavidade", env.shadowSoftness, 0.0f, 4.0f, kUndo, "%.2f",
                            "Quanto a borda da sombra é desfocada.");
+        ui::checkboxProperty(editor, "Das luzes", env.localShadows, kUndo,
+                             "Sombras das luzes pontuais e spots que pedem sombra (no inspetor de cada luz).");
         ui::endProperties();
     }
 

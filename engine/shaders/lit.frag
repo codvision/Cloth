@@ -6,6 +6,7 @@
 // luzes pontuais, ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
 
 #define MAX_POINT_LIGHTS 16 // igual a SceneRenderer::kMaxPointLights
+#define MAX_SHADOW_TILES 64 // igual a shadows::kMaxTiles (LightShadows.h)
 
 layout(location = 0) in vec3 vWorldPos;
 layout(location = 1) in vec3 vNormal;
@@ -20,6 +21,7 @@ layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap; // G: rugos
 layout(set = 2, binding = 3) uniform sampler2D normalMap;
 layout(set = 2, binding = 4) uniform sampler2D occlusionMap;         // R
 layout(set = 2, binding = 5) uniform sampler2D emissiveMap;
+layout(set = 2, binding = 6) uniform sampler2DShadow localShadowAtlas; // sombras das luzes locais
 
 layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 sunDirection;   // xyz: direção em que a luz viaja
@@ -37,6 +39,9 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 pointPositionRange[MAX_POINT_LIGHTS]; // xyz: posição, w: alcance
     vec4 pointRadiance[MAX_POINT_LIGHTS];      // rgb: cor * intensidade, w: 1 / (cos interno - cos externo)
     vec4 pointSpot[MAX_POINT_LIGHTS];          // xyz: direção do cone, w: cos externo (< -1: luz pontual)
+    vec4 localShadowParams;                    // x: ladrilhos por linha, y: 1/tamanho do atlas, z: suavidade
+    vec4 pointShadow[MAX_POINT_LIGHTS];        // x: primeiro ladrilho (< 0: sem sombra), y: texel a 1 m
+    mat4 shadowTiles[MAX_SHADOW_TILES];        // mundo -> clip de cada ladrilho do atlas
 } f;
 
 layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
@@ -132,6 +137,52 @@ float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
     return sum / 16.0;
 }
 
+// Sombra de uma luz local. Spot: um ladrilho. Pontual: seis (um por eixo); o ponto usa o
+// do eixo dominante da direção luz -> ponto. O filtro fica preso dentro do ladrilho.
+float localShadow(int i, vec3 worldPos, vec3 n, float NdotL, float distance) {
+    int tile = int(f.pointShadow[i].x);
+    if (tile < 0) {
+        return 1.0;
+    }
+    if (f.pointSpot[i].w < -1.5) {
+        vec3 d = worldPos - f.pointPositionRange[i].xyz;
+        vec3 a = abs(d);
+        if (a.x >= a.y && a.x >= a.z) {
+            tile += d.x >= 0.0 ? 0 : 1;
+        } else if (a.y >= a.z) {
+            tile += d.y >= 0.0 ? 2 : 3;
+        } else {
+            tile += d.z >= 0.0 ? 4 : 5;
+        }
+    }
+    // Deslocamento na normal do tamanho de ~1,5 texel naquela distância.
+    float offset = f.pointShadow[i].y * distance * (1.5 + 2.0 * (1.0 - NdotL));
+    vec4 clip = f.shadowTiles[tile] * vec4(worldPos + n * offset, 1.0);
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    vec3 p = clip.xyz / clip.w;
+    vec2 local = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0))) || p.z >= 1.0) {
+        return 1.0;
+    }
+    float perRow = f.localShadowParams.x;
+    float scale = 1.0 / perRow;
+    vec2 origin = vec2(mod(float(tile), perRow), floor(float(tile) / perRow)) * scale;
+    float texel = f.localShadowParams.y;
+    vec2 lo = origin + vec2(1.5 * texel);
+    vec2 hi = origin + vec2(scale - 1.5 * texel);
+    vec2 uv = origin + local * scale;
+    float spread = texel * f.localShadowParams.z;
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            sum += texture(localShadowAtlas, vec3(clamp(uv + vec2(x, y) * spread, lo, hi), p.z));
+        }
+    }
+    return sum / 9.0;
+}
+
 void main() {
     vec4 base = m.baseColor * texture(baseColorMap, vUv);
     if (m.alpha.x >= 0.0 && base.a < m.alpha.x) {
@@ -190,8 +241,16 @@ void main() {
                 continue;
             }
         }
+        float pNdotL = dot(n, pl);
+        if (pNdotL <= 0.0) {
+            continue;
+        }
+        float visible = localShadow(i, vWorldPos, n, pNdotL, d);
+        if (visible <= 0.0) {
+            continue;
+        }
         color += directLight(n, v, pl, albedo, metallic, a, f0) * f.pointRadiance[i].rgb *
-                 (pointAttenuation(d, range) * cone);
+                 (pointAttenuation(d, range) * cone * visible);
     }
 
     // Ambiente: céu/chão na normal (difuso) e na reflexão (especular).

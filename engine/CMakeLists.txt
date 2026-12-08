@@ -13,6 +13,7 @@ add_library(izi_core STATIC
     src/world/DepthLayer.cpp
     src/geometry/MeshData.cpp
     src/geometry/Primitives.cpp
+    src/geometry/LightShadows.cpp
     src/asset/Animation.cpp
     src/asset/GamePackage.cpp
     src/asset/ModelLoader.cpp

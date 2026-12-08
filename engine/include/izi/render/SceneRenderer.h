@@ -29,10 +29,12 @@ struct RenderStats {
     std::uint32_t shadowDrawCalls = 0; // objetos desenhados no mapa de sombra
     std::uint32_t culled = 0;          // objetos fora da câmera (não desenhados)
     std::uint32_t pointLights = 0;     // luzes pontuais usadas no quadro
+    std::uint32_t shadowedLights = 0;  // luzes locais com sombra no quadro
+    std::uint32_t shadowTiles = 0;     // ladrilhos do atlas usados (spot 1, pontual 6)
 };
 
 // Desenha uma cena num RenderTarget. Etapas de cada quadro:
-//   1. Sombra do sol (mapa de profundidade ajustado à área visível da câmera lateral)
+//   1. Sombras: do sol (mapa ajustado à área visível) e das luzes locais (atlas)
 //   2. Cena em HDR: materiais PBR, ambiente, névoa e céu
 //   3. Bloom (cadeia de reduções e ampliações)
 //   4. Composição: exposição, tonemapping ACES, vinheta, gama
@@ -76,6 +78,10 @@ private:
         glm::vec3 direction{0.0f, -1.0f, 0.0f};
         float cosOuter = -2.0f;
         float coneScale = 0.0f; // 1 / (cos interno - cos externo)
+        float outerDegrees = 0.0f;
+        bool castShadows = false;
+        int firstTile = -1;          // no atlas de sombras (-1 = sem sombra neste quadro)
+        float texelAtOneMeter = 0.0f;
     };
 
     struct FrameTextures {
@@ -98,6 +104,10 @@ private:
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
                                          float aspect) const;
     void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
+    // Escolhe quais luzes locais ganham sombra (as mais próximas da câmera, até encher o
+    // atlas) e desenha os ladrilhos delas.
+    void assignShadowTiles(const Environment& env, const CameraData& camera);
+    void renderLocalShadows(SDL_GPUCommandBuffer* cmd);
     // Vértices, índices e (com skin) as matrizes das juntas de um item.
     void bindGeometry(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const DrawItem& item);
     void renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
@@ -128,6 +138,9 @@ private:
     SDL_GPUSampler* shadowSampler_ = nullptr;
     SDL_GPUSampler* materialSampler_ = nullptr;
     SDL_GPUTexture* shadowMap_ = nullptr;
+    SDL_GPUTexture* localShadowAtlas_ = nullptr;
+    std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho usado
+    std::vector<glm::vec4> shadowTileSpheres_; // luz de cada ladrilho: xyz posição, w alcance
 
     std::uint32_t hdrFormat_ = 0;
     std::uint32_t shadowFormat_ = 0;

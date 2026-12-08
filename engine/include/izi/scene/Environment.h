@@ -28,6 +28,7 @@ struct Environment {
     bool shadows = true;
     float shadowDistance = 40.0f; // até onde, a partir da câmera, há sombras
     float shadowSoftness = 1.0f;  // raio do filtro de sombra, em texels
+    bool localShadows = true;     // sombras das luzes pontuais e spots (as que pedem sombra)
 
     float exposure = 0.8f;
     float bloomIntensity = 0.04f;

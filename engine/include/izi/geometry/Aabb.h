@@ -17,6 +17,14 @@ struct Aabb {
     glm::vec3 center() const { return (min + max) * 0.5f; }
     glm::vec3 extents() const { return (max - min) * 0.5f; }
 
+    bool contains(const glm::vec3& p) const {
+        return p.x >= min.x && p.y >= min.y && p.z >= min.z && p.x <= max.x && p.y <= max.y && p.z <= max.z;
+    }
+    bool intersects(const Aabb& other) const {
+        return !empty() && !other.empty() && min.x <= other.max.x && max.x >= other.min.x &&
+               min.y <= other.max.y && max.y >= other.min.y && min.z <= other.max.z && max.z >= other.min.z;
+    }
+
     void expand(const glm::vec3& p) {
         min = glm::min(min, p);
         max = glm::max(max, p);

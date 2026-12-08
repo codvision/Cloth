@@ -183,10 +183,12 @@ void drawComponent(DrawContext& ctx, PointLightComponent& c) {
                           "%.2f", "Brilho a 1 m de distância (1 = sol de intensidade 1).");
         ui::floatProperty(ed, "Alcance", c.range, 0.05f, 0.1f, 100.0f, "Ajustar luz", "%.2f m",
                           "Até onde a luz chega. Menor = mais barato e mais localizado.");
+        ui::checkboxProperty(ed, "Projeta sombra", c.castShadows, "Ajustar luz",
+                             "Sombra em todas as direções: desenha a cena seis vezes. "
+                             "Use em poucas luzes; alcance menor deixa a sombra mais nítida.");
         ui::endProperties();
     }
-    ImGui::TextDisabled("Até %d luzes pontuais por quadro (as mais próximas da câmera).",
-                        SceneRenderer::kMaxPointLights);
+    ImGui::TextDisabled("Até %d luzes por quadro (as mais próximas da câmera).", SceneRenderer::kMaxPointLights);
 }
 
 void drawComponent(DrawContext& ctx, SpotLightComponent& c) {
@@ -207,9 +209,11 @@ void drawComponent(DrawContext& ctx, SpotLightComponent& c) {
             c.outerAngle = std::max(c.outerAngle, c.innerAngle + 0.5f);
         }
         clampSpotAngles(c.innerAngle, c.outerAngle);
+        ui::checkboxProperty(ed, "Projeta sombra", c.castShadows, "Ajustar luz",
+                             "Objetos dentro do cone fazem sombra. Cone mais fechado = sombra mais nítida.");
         ui::endProperties();
     }
-    ImGui::TextDisabled("Aponta para baixo da entidade: gire (Z) para inclinar o cone.");
+    ImGui::TextDisabled("Aponta para baixo da entidade (-Z): gire em X ou Y para inclinar o cone.");
 }
 
 // Combo com os clipes do modelo da entidade (ou campo de texto, se não houver modelo).

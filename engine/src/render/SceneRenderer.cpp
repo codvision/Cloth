@@ -2,6 +2,7 @@
 
 #include "izi/core/Log.h"
 #include "izi/geometry/Frustum.h"
+#include "izi/geometry/LightShadows.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
 #include "izi/scene/Components.h"
@@ -46,6 +47,9 @@ struct FrameUniforms {
     glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
     glm::vec4 pointRadiance[SceneRenderer::kMaxPointLights];
     glm::vec4 pointSpot[SceneRenderer::kMaxPointLights];
+    glm::vec4 localShadowParams;
+    glm::vec4 pointShadow[SceneRenderer::kMaxPointLights];
+    glm::mat4 shadowTiles[shadows::kMaxTiles];
 };
 
 struct MaterialUniforms {
@@ -138,6 +142,7 @@ SceneRenderer::~SceneRenderer() {
     device_.waitIdle();
     releaseFrameTextures();
     releaseTexture(gpu, shadowMap_);
+    releaseTexture(gpu, localShadowAtlas_);
     for (SDL_GPUGraphicsPipeline* pipeline :
          {shadowPipeline_, shadowSkinnedPipeline_, litPipeline_, litDoubleSidedPipeline_,
           litSkinnedPipeline_, litSkinnedDoubleSidedPipeline_, skyPipeline_, bloomDownPipeline_,
@@ -159,6 +164,11 @@ void SceneRenderer::createShadowResources() {
         gpu, format(shadowFormat_),
         SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
         {kShadowMapSize, kShadowMapSize}, "mapa de sombra");
+    localShadowAtlas_ = createTexture(
+        gpu, format(shadowFormat_),
+        SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        {static_cast<std::uint32_t>(shadows::kAtlasSize), static_cast<std::uint32_t>(shadows::kAtlasSize)},
+        "atlas de sombras das luzes");
 
     SDL_GPUSamplerCreateInfo linear{};
     linear.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -294,14 +304,14 @@ void SceneRenderer::createPipelines() {
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? litDoubleSidedPipeline_ : litPipeline_) =
-            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 6), "PBR");
+            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 7), "PBR");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
         (doubleSided ? litSkinnedDoubleSidedPipeline_ : litSkinnedPipeline_) =
-            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 6), "PBR com skin");
+            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 7), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -398,7 +408,9 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         if (!frustum.intersects(Aabb{position - glm::vec3(range), position + glm::vec3(range)})) {
             continue;
         }
-        lights_.push_back({position, range, light.color * light.intensity});
+        PointLight point{position, range, light.color * light.intensity};
+        point.castShadows = light.castShadows;
+        lights_.push_back(point);
     }
     for (auto [e, light] : scene.registry().view<const SpotLightComponent>().each()) {
         const float range = std::max(light.range, 0.01f);
@@ -418,6 +430,8 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         spot.direction = glm::length(down) > 1e-5f ? glm::normalize(down) : glm::vec3(0.0f, 0.0f, -1.0f);
         spot.cosOuter = std::cos(glm::radians(outer));
         spot.coneScale = 1.0f / std::max(std::cos(glm::radians(inner)) - spot.cosOuter, 1e-4f);
+        spot.outerDegrees = outer;
+        spot.castShadows = light.castShadows;
         lights_.push_back(spot);
     }
     // Com mais luzes que o limite, ficam as mais próximas da câmera.
@@ -430,6 +444,46 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         lights_.resize(kMaxPointLights);
     }
     stats_.pointLights = static_cast<std::uint32_t>(lights_.size());
+}
+
+void SceneRenderer::assignShadowTiles(const Environment& env, const CameraData& camera) {
+    shadowTiles_.clear();
+    shadowTileSpheres_.clear();
+    if (!env.localShadows) {
+        return;
+    }
+    // Prioridade: perto da câmera primeiro. Um spot ocupa 1 ladrilho; uma pontual, 6.
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < lights_.size(); ++i) {
+        if (lights_[i].castShadows) {
+            order.push_back(i);
+        }
+    }
+    const auto score = [&](std::size_t i) {
+        return glm::distance(lights_[i].position, camera.position) - lights_[i].range;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return score(a) < score(b); });
+    for (const std::size_t i : order) {
+        PointLight& light = lights_[i];
+        const bool spot = light.cosOuter > -1.5f;
+        const std::size_t needed = spot ? 1 : 6;
+        if (shadowTiles_.size() + needed > static_cast<std::size_t>(shadows::kMaxTiles)) {
+            continue; // atlas cheio: uma spot ainda pode caber depois de uma pontual que não coube
+        }
+        light.firstTile = static_cast<int>(shadowTiles_.size());
+        if (spot) {
+            shadowTiles_.push_back(shadows::spotMatrix(light.position, light.direction, light.outerDegrees, light.range));
+            light.texelAtOneMeter = shadows::texelSizeAtOneMeter(shadows::spotPaddedHalfAngle(light.outerDegrees));
+        } else {
+            for (const glm::mat4& face : shadows::pointMatrices(light.position, light.range)) {
+                shadowTiles_.push_back(face);
+            }
+            light.texelAtOneMeter = shadows::texelSizeAtOneMeter(shadows::paddedHalfAngle(glm::radians(45.0f)));
+        }
+        shadowTileSpheres_.resize(shadowTiles_.size(), glm::vec4(light.position, light.range));
+        ++stats_.shadowedLights;
+    }
+    stats_.shadowTiles = static_cast<std::uint32_t>(shadowTiles_.size());
 }
 
 namespace {
@@ -622,13 +676,15 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     collectDrawItems(scene);
     collectPointLights(scene, camera, viewProjection);
 
-    const bool shadows = env.shadows && env.sunIntensity > 0.0f;
+    const bool sunShadows = env.shadows && env.sunIntensity > 0.0f;
     glm::mat4 lightViewProjection{1.0f};
-    if (shadows) {
+    if (sunShadows) {
         lightViewProjection = computeLightViewProjection(env, camera, target.aspect());
         renderShadows(cmd, lightViewProjection);
     }
-    renderScene(cmd, env, camera, viewProjection, lightViewProjection, shadows);
+    assignShadowTiles(env, camera);
+    renderLocalShadows(cmd);
+    renderScene(cmd, env, camera, viewProjection, lightViewProjection, sunShadows);
     renderBloom(cmd);
     renderComposite(cmd, target, env);
 }
@@ -683,6 +739,61 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
     SDL_EndGPURenderPass(pass);
 }
 
+void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
+    if (shadowTiles_.empty()) {
+        return;
+    }
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = localShadowAtlas_;
+    depth.clear_depth = 1.0f;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_STORE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.cycle = true;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &depth);
+    SDL_GPUGraphicsPipeline* bound = nullptr;
+    const float tile = static_cast<float>(shadows::kTileSize);
+    for (std::size_t t = 0; t < shadowTiles_.size(); ++t) {
+        const int column = static_cast<int>(t) % shadows::kTilesPerRow;
+        const int row = static_cast<int>(t) / shadows::kTilesPerRow;
+        const SDL_GPUViewport viewport{static_cast<float>(column) * tile, static_cast<float>(row) * tile,
+                                       tile, tile, 0.0f, 1.0f};
+        const SDL_Rect scissor{column * shadows::kTileSize, row * shadows::kTileSize, shadows::kTileSize,
+                               shadows::kTileSize};
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_SetGPUScissor(pass, &scissor);
+
+        const glm::mat4& matrix = shadowTiles_[t];
+        const Frustum frustum = Frustum::fromMatrix(matrix);
+        const glm::vec3 light(shadowTileSpheres_[t]);
+        const float range = shadowTileSpheres_[t].w;
+        const Aabb reach{light - glm::vec3(range), light + glm::vec3(range)};
+        for (const DrawItem& item : items_) {
+            if (!item.castShadows || !item.worldBounds.intersects(reach) || !frustum.intersects(item.worldBounds)) {
+                continue;
+            }
+            // A própria luminária (peça pequena com a luz dentro) não tapa a luz.
+            const glm::vec3 size = item.worldBounds.max - item.worldBounds.min;
+            if (item.worldBounds.contains(light) && std::max({size.x, size.y, size.z}) < 1.5f) {
+                continue;
+            }
+            SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? shadowSkinnedPipeline_ : shadowPipeline_;
+            if (pipeline != bound) {
+                SDL_BindGPUGraphicsPipeline(pass, pipeline);
+                bound = pipeline;
+            }
+            const glm::mat4 mvp = matrix * item.model;
+            SDL_PushGPUVertexUniformData(cmd, 0, &mvp, sizeof(mvp));
+            bindGeometry(cmd, pass, item);
+            SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
+            ++stats_.shadowDrawCalls;
+        }
+    }
+    SDL_EndGPURenderPass(pass);
+}
+
 void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env,
                                 const CameraData& camera, const glm::mat4& viewProjection,
                                 const glm::mat4& lightViewProjection, bool shadowsEnabled) {
@@ -728,12 +839,18 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         {},
         {},
         {},
+        glm::vec4(static_cast<float>(shadows::kTilesPerRow), 1.0f / static_cast<float>(shadows::kAtlasSize),
+                  std::clamp(env.shadowSoftness, 0.25f, 4.0f), 0.0f),
+        {},
+        {},
     };
     for (std::size_t i = 0; i < lights_.size(); ++i) {
         frame.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
         frame.pointRadiance[i] = glm::vec4(lights_[i].radiance, lights_[i].coneScale);
         frame.pointSpot[i] = glm::vec4(lights_[i].direction, lights_[i].cosOuter);
+        frame.pointShadow[i] = glm::vec4(static_cast<float>(lights_[i].firstTile), lights_[i].texelAtOneMeter, 0.0f, 0.0f);
     }
+    std::copy(shadowTiles_.begin(), shadowTiles_.end(), frame.shadowTiles);
 
     const Frustum frustum = Frustum::fromMatrix(viewProjection);
     SDL_GPUGraphicsPipeline* bound = nullptr;
@@ -750,12 +867,13 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
             SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
             bound = pipeline;
         }
-        std::array<SDL_GPUTextureSamplerBinding, 6> samplers{};
+        std::array<SDL_GPUTextureSamplerBinding, 7> samplers{};
         samplers[0] = {shadowMap_, shadowSampler_};
         for (std::size_t t = 0; t < 5; ++t) {
             samplers[t + 1] = {item.textures[t], materialSampler_};
         }
-        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 6);
+        samplers[6] = {localShadowAtlas_, shadowSampler_};
+        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 7);
 
         const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model)};
         const MaterialUniforms material{item.baseColor, item.emissive, item.params, item.alpha};

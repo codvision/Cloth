@@ -151,11 +151,13 @@ void write(json& j, const PointLightComponent& c) {
     j["color"] = vec(c.color);
     j["intensity"] = number(c.intensity);
     j["range"] = number(c.range);
+    j["castShadows"] = c.castShadows;
 }
 void read(const json& j, PointLightComponent& c) {
     read(j, "color", c.color);
     read(j, "intensity", c.intensity);
     read(j, "range", c.range);
+    read(j, "castShadows", c.castShadows);
 }
 
 void write(json& j, const SpotLightComponent& c) {
@@ -164,6 +166,7 @@ void write(json& j, const SpotLightComponent& c) {
     j["range"] = number(c.range);
     j["innerAngle"] = number(c.innerAngle);
     j["outerAngle"] = number(c.outerAngle);
+    j["castShadows"] = c.castShadows;
 }
 void read(const json& j, SpotLightComponent& c) {
     read(j, "color", c.color);
@@ -171,6 +174,7 @@ void read(const json& j, SpotLightComponent& c) {
     read(j, "range", c.range);
     read(j, "innerAngle", c.innerAngle);
     read(j, "outerAngle", c.outerAngle);
+    read(j, "castShadows", c.castShadows);
     clampSpotAngles(c.innerAngle, c.outerAngle);
 }
 
@@ -608,6 +612,7 @@ json writeEnvironment(const Environment& e) {
         {"shadows", e.shadows},
         {"shadowDistance", number(e.shadowDistance)},
         {"shadowSoftness", number(e.shadowSoftness)},
+        {"localShadows", e.localShadows},
         {"exposure", number(e.exposure)},
         {"bloomIntensity", number(e.bloomIntensity)},
         {"vignette", number(e.vignette)},
@@ -632,6 +637,7 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "shadows", e.shadows);
     read(j, "shadowDistance", e.shadowDistance);
     read(j, "shadowSoftness", e.shadowSoftness);
+    read(j, "localShadows", e.localShadows);
     read(j, "exposure", e.exposure);
     read(j, "bloomIntensity", e.bloomIntensity);
     read(j, "vignette", e.vignette);

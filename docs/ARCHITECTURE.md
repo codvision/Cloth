@@ -438,14 +438,25 @@ shaders são procurados ao lado do executável do editor.
 
 ## Renderização
 
-Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
+Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada quadro:
 
 1. **Sombras do sol.** Mapa D32F de 2048².
    - A projeção ortográfica envolve, numa esfera, o pedaço do frustum da câmera até
      `shadowDistance`, com o texel travado para a sombra não tremer ao mover a câmera.
    - Bias por inclinação e offset pela normal.
    - PCF 4×4 com comparação em hardware.
-2. **Cena em HDR (RGBA16F).**
+2. **Sombras das luzes locais.** Um atlas D32F de 4096², dividido em 64 ladrilhos de 512².
+   - Um spot usa um ladrilho, com perspectiva no cone. Uma pontual usa seis, um por eixo, e
+     cada ponto lê o ladrilho do eixo dominante da direção luz → ponto.
+   - Cada frustum é um pouco mais aberto que o necessário (`geometry/LightShadows.h`). Assim
+     o filtro de 3×3 amostras nunca lê o ladrilho vizinho.
+   - Quem ganha sombra: as luzes com **Projeta sombra**, das mais próximas da câmera para
+     as mais distantes, até o atlas encher.
+   - Para cada ladrilho só se desenha o que está dentro do alcance e do frustum da luz.
+     Uma peça pequena (menos de 1,5 m) com a luz dentro dela é a própria luminária e
+     não faz sombra.
+   - O deslocamento na normal cresce com a distância até a luz (tamanho de um texel ali).
+3. **Cena em HDR (RGBA16F).**
    - PBR metal/rugosidade: GGX, Smith, Schlick. Mapas de cor, metal/rugosidade, normal
      (tangentes do arquivo ou calculadas na importação), oclusão e emissão.
    - Até 16 luzes locais por quadro, pontuais e spots juntas: as que tocam a vista,
@@ -458,11 +469,11 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Linux). Cada quadro:
    - Névoa atmosférica que ganha a cor do sol na direção dele.
    - Frustum culling por AABB.
    - Materiais de dupla face num pipeline separado.
-3. **Céu** em tela cheia no plano distante, com disco do sol.
-4. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
+4. **Céu** em tela cheia no plano distante, com disco do sol.
+5. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
    primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
-5. **Composição.** Exposição, bloom, ACES, vinheta e gama.
-6. **FXAA.**
+6. **Composição.** Exposição, bloom, ACES, vinheta e gama.
+7. **FXAA.**
 
 Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
 compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
@@ -511,10 +522,10 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 
 ### Fase 4: Visual realista
 - [x] Sombras do sol ajustadas à câmera
-- [ ] Sombras de luzes locais
+- [x] Sombras de luzes locais (spots e pontuais, num atlas)
 - [x] Luzes pontuais (até 16 por quadro)
 - [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
-- [ ] Sombras de luzes locais, forward+ por clusters para muitas luzes
+- [ ] Forward+ por clusters para muitas luzes; guardar sombras de luzes paradas entre quadros
 - [ ] Image-based lighting
 - [ ] Neblina volumétrica e feixes de luz
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
