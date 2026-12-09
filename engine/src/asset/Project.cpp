@@ -38,7 +38,40 @@ std::optional<Info> open(const std::filesystem::path& root) {
     } else {
         info.name = root.filename().string();
     }
+    if (j.is_object() && j.contains("controles")) {
+        info.input = InputMap::fromJson(j["controles"]);
+    }
     return info;
+}
+
+bool saveInputMap(const std::filesystem::path& root, const InputMap& map, std::string* error) {
+    const std::filesystem::path file = root / kProjectFileName;
+    nlohmann::json j = nlohmann::json::object();
+    if (std::ifstream in(file); in) {
+        j = nlohmann::json::parse(in, nullptr, false);
+        if (!j.is_object()) {
+            if (error) {
+                *error = "o arquivo de projeto está corrompido";
+            }
+            return false;
+        }
+    } else {
+        j = {{"format", "izi-project"}, {"version", 1}, {"name", root.filename().string()}};
+    }
+    if (map == InputMap::defaults()) {
+        j.erase("controles"); // padrão: o arquivo continua enxuto
+    } else {
+        j["controles"] = map.toJson();
+    }
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << j.dump(2) << '\n';
+    if (!out) {
+        if (error) {
+            *error = "não foi possível gravar " + file.string();
+        }
+        return false;
+    }
+    return true;
 }
 
 bool create(const std::filesystem::path& root, std::string_view name, std::string* error) {

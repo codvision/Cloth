@@ -6,6 +6,7 @@
 #include <izi/asset/GamePackage.h>
 #include <izi/audio/SceneAudio.h>
 #include <izi/core/Log.h>
+#include <izi/scene/InputMap.h>
 #include <izi/scene/Scene.h>
 
 #include <cstdint>
@@ -194,6 +195,10 @@ public:
     // O que a instância (raiz) mudou em relação ao prefab, legível ("Porta: luz.intensidade").
     // Vazio se não mudou nada; nullopt se o arquivo do prefab não existe.
     std::optional<std::vector<std::string>> prefabChanges(Entity root);
+
+    // ---- Controles do jogo (ações nomeadas, no arquivo do projeto)
+    const InputMap& inputMap();
+    void setInputMap(InputMap map); // grava no projeto
     // Instancia um prefab do projeto (caminho relativo). `place` recebe a posição da raiz
     // no arquivo e devolve onde ela deve ficar (o resto do grupo acompanha). Sem `place`,
     // o prefab aparece onde foi salvo.
@@ -383,6 +388,8 @@ private:
     };
     std::unordered_map<std::string, CachedPrefab> prefabCache_;
     double prefabCheckAt_ = 0.0;
+    InputMap inputMap_ = InputMap::defaults();
+    std::filesystem::path inputMapRoot_; // projeto de onde inputMap_ foi lido
     struct PrefabChanges {
         UUID root;
         std::uint64_t version = 0;

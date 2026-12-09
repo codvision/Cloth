@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -59,6 +60,8 @@ struct State {
     PlayerInput input;
     bool jumpPressed = false;   // acumulado entre passos fixos
     bool actionPressed = false;
+    std::set<std::string> pressedActions;  // ações do mapa, acumuladas entre passos fixos
+    std::set<std::string> releasedActions;
     double elapsed = 0.0;
     int hookTicks = 0;
 

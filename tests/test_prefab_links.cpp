@@ -3,6 +3,7 @@
 #include <izi/scene/Scene.h>
 #include <izi/scene/SceneSerializer.h>
 
+#include <filesystem>
 #include <string>
 
 using namespace izi;
@@ -183,4 +184,38 @@ TEST_CASE("prefab ligado: duplicar a instância continua ligado; prefab salvo n�
     REQUIRE(copy.has<PrefabLinkComponent>());
     CHECK(copy.get<PrefabLinkComponent>().path == kPath);
     CHECK(SceneSerializer::prefabInstances(scene, kPath).size() == 2);
+}
+
+TEST_CASE("prefab ligado: o jogo sincroniza as cópias com os arquivos ao abrir a cena") {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "izi_prefab_disk_test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "prefabs");
+
+    Scene editorScene;
+    Entity original = buildLamp(editorScene);
+    const std::string v1 = SceneSerializer::makePrefab(editorScene, original, kPath);
+    REQUIRE(SceneSerializer::saveText(v1, root / kPath));
+    Entity copy = SceneSerializer::instantiatePrefab(editorScene, v1, kPath).front();
+    copy.get<MeshRendererComponent>().color = {1, 0, 0, 1};
+    SceneSerializer::recordPrefabOverrides(editorScene, copy, v1);
+    const std::string savedScene = SceneSerializer::toString(editorScene);
+
+    // O prefab muda depois que a cena foi salva (e a cena não é aberta no editor de novo).
+    original.get<MeshRendererComponent>().metallic = 0.7f;
+    REQUIRE(SceneSerializer::saveText(SceneSerializer::makePrefab(editorScene, original, kPath), root / kPath));
+
+    Scene game;
+    REQUIRE(SceneSerializer::fromString(game, savedScene));
+    CHECK(SceneSerializer::syncPrefabsFromDisk(game, root) == 2);
+    for (Entity instance : SceneSerializer::prefabInstances(game, kPath)) {
+        CHECK(instance.get<MeshRendererComponent>().metallic == doctest::Approx(0.7f));
+    }
+    CHECK(game.findByName("Poste"));
+    int red = 0;
+    for (Entity instance : SceneSerializer::prefabInstances(game, kPath)) {
+        red += instance.get<MeshRendererComponent>().color.r == 1.0f ? 1 : 0;
+    }
+    CHECK(red == 1); // a cor da cópia continua dela
+    CHECK(SceneSerializer::syncPrefabsFromDisk(game, root) == 0);
+    std::filesystem::remove_all(root);
 }

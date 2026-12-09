@@ -236,6 +236,18 @@ PackageReport packageGame(const PackageOptions& options) {
         }
     }
 
+    // ---- Recursos do player (fonte do menu de pausa)
+    if (!options.resourceDir.empty() && fs::is_directory(options.resourceDir, ec)) {
+        for (auto it = fs::recursive_directory_iterator(options.resourceDir, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (it->is_regular_file(ec) && it->path().extension() == ".ttf" &&
+                !copyFile(it->path(), output / "resources" / it->path().lexically_relative(options.resourceDir))) {
+                return report;
+            }
+        }
+        ec.clear();
+    }
+
     // ---- Conteúdo do projeto
     const fs::path content = output / GameManifest::kContentFolder;
     std::vector<fs::path> scenes;

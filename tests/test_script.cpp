@@ -486,6 +486,88 @@ return I
     CHECK(p.y == doctest::Approx(-2.0f));
 }
 
+TEST_CASE("entrada: ações com nome do mapa de controles") {
+    FakeProject project;
+    project.write("scripts/acoes.lua", R"(
+local A = {}
+function A:update(dt)
+    if input.pressed("atacar") then self.entity:move(1, 0) end
+    if input.released("atacar") then self.entity:move(0, 1) end
+    if input.down("correr") then self.entity:move(0, 0, input.value("correr")) end
+    if input.pressed("pular") then self.entity:move(-1, 0) end
+end
+return A
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "E", "scripts/acoes.lua");
+    scene.beginPlay();
+
+    const auto frame = [](bool attackPressed, bool attackReleased, float run) {
+        PlayerInput input;
+        input.actions.push_back({"pular", 0.0f, false, false, false});
+        input.actions.push_back({"atacar", attackPressed ? 1.0f : 0.0f, attackPressed, attackPressed, attackReleased});
+        input.actions.push_back({"correr", run, run >= 0.5f, false, false});
+        return input;
+    };
+    // Apertou num quadro sem passo fixo: o próximo passo ainda vê.
+    scene.update(kDt * 0.3f, frame(true, false, 0.0f));
+    scene.update(kDt * 0.3f, frame(false, false, 0.0f));
+    scene.fixedUpdate(kDt);
+    scene.update(kDt, frame(false, true, 0.75f));
+    scene.fixedUpdate(kDt);
+    const glm::vec3 p = e.get<TransformComponent>().position;
+    CHECK(p.x == doctest::Approx(1.0f));
+    CHECK(p.y == doctest::Approx(1.0f));
+    CHECK(p.z == doctest::Approx(0.75f));
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("entrada: ação que não existe dá erro com a lista; sem mapa, as embutidas funcionam") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/errada.lua", R"(
+local A = {}
+function A:update(dt)
+    if input.pressed("atakar") then end
+end
+return A
+)");
+    project.write("scripts/embutida.lua", R"(
+local B = {}
+function B:update(dt)
+    if input.pressed("pular") then self.entity:move(0, 0, 1) end
+    self.entity:move(input.value("direita") - input.value("esquerda"), 0)
+end
+return B
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Errada", "scripts/errada.lua");
+    Entity ok = addScripted(scene, "Certa", "scripts/embutida.lua");
+    scene.beginPlay();
+    PlayerInput mapped;
+    for (const char* name : {"direita", "esquerda", "pular", "atacar"}) {
+        mapped.actions.push_back({name, 0.0f, false, false, false});
+    }
+    scene.update(kDt, mapped);
+    scene.fixedUpdate(kDt);
+    CHECK(capture.errors().find("a ação 'atakar' não existe") != std::string::npos);
+    CHECK(capture.errors().find("Ações: direita, esquerda, pular, atacar") != std::string::npos);
+    CHECK(scene.scripts()->failedCount() == 1);
+
+    // Testes e replays que só preenchem os campos do personagem.
+    PlayerInput plain;
+    plain.moveX = -1.0f;
+    plain.jumpPressed = true;
+    plain.jumpHeld = true;
+    scene.update(kDt, plain);
+    scene.fixedUpdate(kDt);
+    const glm::vec3 p = ok.get<TransformComponent>().position;
+    CHECK(p.x == doctest::Approx(-1.0f)); // um passo andando para a esquerda
+    CHECK(p.z == doctest::Approx(1.0f));
+}
+
 TEST_CASE("sandbox: sem io, os, dofile; load só aceita texto") {
     FakeProject project;
     project.write("scripts/sandbox.lua", R"(

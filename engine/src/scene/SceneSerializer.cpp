@@ -2,6 +2,7 @@
 
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
+#include "izi/core/Text.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
+#include <optional>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -1451,6 +1454,22 @@ void SceneSerializer::unlinkPrefab(Scene& scene, Entity root) {
     for (const entt::entity handle : instance.members) {
         scene.registry().remove<PrefabLinkComponent>(handle);
     }
+}
+
+int SceneSerializer::syncPrefabsFromDisk(Scene& scene, const std::filesystem::path& root) {
+    std::map<std::string, std::optional<std::string>> files;
+    int changed = 0;
+    for (Entity instance : prefabInstances(scene)) {
+        const std::string path = instance.get<PrefabLinkComponent>().path;
+        auto it = files.find(path);
+        if (it == files.end()) {
+            it = files.emplace(path, loadText(root / text::toPath(path))).first;
+        }
+        if (it->second && syncPrefab(scene, instance, *it->second)) {
+            ++changed;
+        }
+    }
+    return changed;
 }
 
 std::vector<Entity> SceneSerializer::prefabInstances(Scene& scene, std::string_view path) {

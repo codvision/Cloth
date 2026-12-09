@@ -110,8 +110,8 @@ add_library(izi_thirdparty STATIC ${CMAKE_CURRENT_LIST_DIR}/thirdparty.c)
 target_include_directories(izi_thirdparty SYSTEM PUBLIC ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR})
 set_target_properties(izi_thirdparty PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-if(IZI_BUILD_EDITOR)
-    # --- Dear ImGui (branch docking) + ImGuizmo: interface do editor
+if(IZI_BUILD_EDITOR OR IZI_BUILD_PLAYER)
+    # --- Dear ImGui (branch docking) + ImGuizmo: interface do editor e menu de pausa do jogo
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
         GIT_TAG v1.93.1-docking

@@ -138,3 +138,106 @@ TEST_CASE("teclado: toque rápido no mesmo quadro não se perde") {
     CHECK_FALSE(input.pressed(SDL_SCANCODE_SPACE));
     CHECK(input.playerInput().jumpHeld);
 }
+
+TEST_CASE("ações: mapa trocado, ligações, nomes e captura de tecla") {
+    Input input;
+    const auto key = [&](SDL_Scancode code, bool down) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = code;
+        event.key.down = down;
+        input.handleEvent(event);
+    };
+    InputMap map = InputMap::defaults();
+    map.find("pular")->bindings = {"tecla:K"};
+    map.actions.push_back({"correr", "Correr", {"tecla:Left Shift", "eixo:righttrigger+"}});
+    input.setMap(map);
+
+    // Espaço não pula mais; K pula.
+    input.beginFrame();
+    key(SDL_SCANCODE_SPACE, true);
+    CHECK_FALSE(input.playerInput().jumpPressed);
+    input.beginFrame();
+    key(SDL_SCANCODE_SPACE, false);
+    key(SDL_SCANCODE_K, true);
+    PlayerInput state = input.playerInput();
+    CHECK(state.jumpPressed);
+    CHECK(state.action("pular")->pressed);
+
+    // Ação nova: segurar, soltar.
+    input.beginFrame();
+    key(SDL_SCANCODE_LSHIFT, true);
+    state = input.playerInput();
+    REQUIRE(state.action("correr"));
+    CHECK(state.action("correr")->pressed);
+    CHECK(state.action("correr")->held);
+    CHECK(state.action("correr")->value == 1.0f);
+    input.beginFrame();
+    key(SDL_SCANCODE_LSHIFT, false);
+    state = input.playerInput();
+    CHECK(state.action("correr")->released);
+    CHECK_FALSE(state.action("correr")->held);
+
+    // Captura para a tela de controles: Esc não conta.
+    input.beginFrame();
+    key(SDL_SCANCODE_ESCAPE, true);
+    CHECK_FALSE(input.capturedBinding().has_value());
+    input.beginFrame();
+    key(SDL_SCANCODE_J, true);
+    CHECK(input.capturedBinding() == "tecla:J");
+
+    CHECK(Input::isValidBinding("tecla:Left Shift"));
+    CHECK(Input::isValidBinding("botao:a"));
+    CHECK(Input::isValidBinding("eixo:lefty-"));
+    CHECK_FALSE(Input::isValidBinding("eixo:lefty"));
+    CHECK_FALSE(Input::isValidBinding("tecla:NãoExiste"));
+    CHECK_FALSE(Input::isValidBinding("mouse:1"));
+    CHECK(Input::bindingLabel("tecla:Space") == "Espaço");
+    CHECK(Input::bindingLabel("botao:a") == "A / Cruz");
+    CHECK(Input::bindingLabel("eixo:lefty-") == "Analógico esq. cima");
+    CHECK(Input::isGamepadBinding("eixo:lefty-"));
+    CHECK_FALSE(Input::isGamepadBinding("tecla:K"));
+}
+
+TEST_CASE("ações: gatilho analógico vira ação com valor e borda") {
+    if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
+        MESSAGE("SDL sem suporte a controles aqui: ", SDL_GetError());
+        return;
+    }
+    {
+        Input input;
+        InputMap map = InputMap::defaults();
+        map.actions.push_back({"acelerar", "Acelerar", {"eixo:righttrigger+"}});
+        input.setMap(map);
+        VirtualGamepad pad;
+        REQUIRE(pad.joystick != nullptr);
+        pump(input);
+
+        // Gatilho no joystick virtual vai de -32768 (solto) a 32767: -16384 é ~1/4 do curso.
+        SDL_SetJoystickVirtualAxis(pad.joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -16384);
+        input.beginFrame();
+        pump(input);
+        PlayerInput state = input.playerInput();
+        CHECK(state.action("acelerar")->value == doctest::Approx(0.25f).epsilon(0.05));
+        CHECK_FALSE(state.action("acelerar")->held);
+
+        SDL_SetJoystickVirtualAxis(pad.joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767);
+        input.beginFrame();
+        pump(input);
+        state = input.playerInput();
+        CHECK(state.action("acelerar")->pressed);
+        CHECK(state.action("acelerar")->held);
+        CHECK(input.capturedBinding() == "eixo:righttrigger+");
+
+        input.beginFrame();
+        pump(input);
+        CHECK_FALSE(input.playerInput().action("acelerar")->pressed);
+
+        // Botão capturado pelo nome do SDL.
+        SDL_SetJoystickVirtualButton(pad.joystick, SDL_GAMEPAD_BUTTON_EAST, true);
+        input.beginFrame();
+        pump(input);
+        CHECK(input.capturedBinding() == "botao:b");
+    }
+    SDL_Quit();
+}

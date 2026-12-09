@@ -1093,6 +1093,26 @@ AssetManager& Editor::assets() {
     return app_.renderDevice().assets();
 }
 
+const InputMap& Editor::inputMap() {
+    const std::filesystem::path& root = projectRoot();
+    if (root != inputMapRoot_) {
+        inputMapRoot_ = root;
+        const auto info = project::open(root);
+        inputMap_ = info ? info->input : InputMap::defaults();
+    }
+    return inputMap_;
+}
+
+void Editor::setInputMap(InputMap map) {
+    inputMap(); // garante que o projeto atual foi lido
+    std::string error;
+    if (!project::saveInputMap(projectRoot(), map, &error)) {
+        notify("Não foi possível salvar os controles: " + error, true);
+        return;
+    }
+    inputMap_ = std::move(map);
+}
+
 const std::filesystem::path& Editor::projectRoot() {
     if (assets().root().empty()) {
         setProjectRoot(std::filesystem::current_path());
@@ -1615,6 +1635,7 @@ void Editor::startExport() {
     options.projectRoot = root;
     options.playerExecutable = playerExecutablePath();
     options.shaderDir = shaderDirectory();
+    options.resourceDir = shaderDirectory().parent_path() / "resources"; // fonte do menu de pausa
     options.output = utf8Path(exportDraft_.output);
     options.manifest = exportDraft_.manifest;
     exportDraft_.report.reset();

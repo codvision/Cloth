@@ -58,6 +58,9 @@ public:
     static bool revertPrefab(Scene& scene, Entity root, std::string_view text, std::string* error = nullptr);
     // A instância vira entidades comuns.
     static void unlinkPrefab(Scene& scene, Entity root);
+    // Sincroniza todas as instâncias com os arquivos de prefab do projeto `root` (o jogo faz
+    // isso ao abrir uma cena, para nunca mostrar uma cópia velha). Devolve quantas mudaram.
+    static int syncPrefabsFromDisk(Scene& scene, const std::filesystem::path& root);
     // Raízes das instâncias de `path` (vazio: de todos os prefabs).
     static std::vector<Entity> prefabInstances(Scene& scene, std::string_view path = {});
     // Raiz da instância a que a entidade pertence (ou nula).

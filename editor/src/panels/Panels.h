@@ -24,6 +24,7 @@ struct ImFont;
 struct SDL_GPUCommandBuffer;
 
 namespace izi {
+class Input;
 class RenderDevice;
 class SceneRenderer;
 } // namespace izi
@@ -41,7 +42,24 @@ inline constexpr const char* kEnvironment = "Ambiente";
 inline constexpr const char* kConsole = "Console";
 inline constexpr const char* kAssets = "Assets";
 inline constexpr const char* kCode = "Código";
+inline constexpr const char* kControls = "Controles do jogo";
 } // namespace window
+
+// Ações do jogo (pular, atacar...) e as teclas e botões de cada uma.
+class ControlsPanel {
+public:
+    void draw(Editor& editor, const Input& input, bool* open);
+
+private:
+    struct Capture {
+        std::size_t action = 0;
+        bool gamepad = false;
+        int sinceFrame = 0;
+    };
+    std::optional<Capture> capture_;
+    std::string newName_;
+    std::string error_;
+};
 
 // Lista de entidades agrupadas por camada de profundidade.
 class HierarchyPanel {

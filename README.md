@@ -137,6 +137,7 @@ Linux. O ícone é gerado por `tools/gerar_icone.py`.
 | Névoa volumétrica | **Ambiente → Névoa volumétrica**: a luz do sol e das lâmpadas aparece no ar, e as sombras cortam essa luz em feixes (luz entrando por uma janela gradeada, lanterna na neblina). A névoa é mais densa embaixo e rareia com a altura. Em lugares abertos use pouca densidade (0,01 a 0,03). Veja `cenas/porao.izscene`. |
 | Sombras das luzes | Luzes pontuais e spots projetam sombra (**Projeta sombra** no inspetor da luz). Um spot custa uma vista extra da cena; uma pontual custa seis, então deixe a sombra só nas luzes importantes. **Ambiente → Sombras → Das luzes** liga e desliga todas. Veja `cenas/porao.izscene` na demo. |
 | Física | Crie **Caixa física**, **Bola física** ou **Rampa** em **+ Criar**. Um colisor sem **Corpo físico** é estático. O botão de colisores na barra da Cena mostra todos os contornos. |
+| Controles do jogo | **Janela → Controles do jogo**: as ações (andar, pular, ação e as que você criar, como `atacar` ou `correr`) e as teclas e botões de cada uma. **+** espera a tecla ou o botão; clicar numa tecla a tira. A bolinha acende quando a ação está acionada, bom para testar o controle. Nos scripts: `input.pressed("atacar")`. Fica salvo no `projeto.izproject`. |
 | Scripts | **Adicionar componente → Script** e **+** para criar um `.lua`, ou arraste um `.lua` sobre uma entidade. Salvar o arquivo com o jogo rodando recarrega na hora. Guia e API: [docs/SCRIPTS.md](docs/SCRIPTS.md). |
 | Gatilhos e eventos | **Criar → Gatilho** põe uma caixa invisível (verde na cena) que chama `onEnter(outro)` e `onExit(outro)` no script quando o jogador entra e sai. Também dá para disparar com qualquer personagem ou com tudo que se move, e só uma vez. Corpos e personagens recebem `onTouch(outro)` ao encostar em algo. `spawn(function() ... wait(1.5) ... end)` espera sem travar o jogo. As moedas da demo usam tudo isso. |
 | Programar | A janela **Código** (aba ao lado da Cena) edita os scripts dentro do editor. Clique duplo num `.lua` no Assets ou o botão de código no inspetor abre o arquivo. Tem realce de Lua, números de linha, várias abas e **Ctrl+S** para salvar: com o jogo rodando, o script recarrega na hora. Um erro aparece sublinhado na linha enquanto você digita, e os erros do jogo rodando também, com explicação em português. Clique num erro do Console para ir até a linha. **Ctrl+Espaço** (ou digitar `scene.`, `input.`, `self.entity:`) sugere os nomes da API com a descrição de cada um. Passe o mouse num nome para ver o que ele faz. **Ctrl+F** busca, **Ctrl+H** troca, **Ctrl+G** vai para a linha, **Ctrl+/** comenta, **Alt+↑/↓** move linhas, **Ctrl+roda** muda o tamanho da letra. Para usar outro programa (VS Code), desmarque em **Editar → Preferências → Scripts**. |
@@ -203,6 +204,7 @@ exportar/Meu Jogo-linux/
   Meu Jogo          executável (Meu Jogo.exe no Windows)
   jogo.json         nome, cena inicial, tela cheia ou janela, tamanho, vsync
   shaders/          shaders compilados
+  resources/        fonte do menu de pausa
   jogo/             conteúdo do projeto: cenas, modelos, sons, scripts, prefabs
 ```
 
@@ -215,7 +217,11 @@ exportar/Meu Jogo-linux/
 - Exportar de novo na mesma pasta substitui a exportação anterior. Uma pasta com outros
   arquivos é recusada, para nada ser apagado por engano.
 - **Jogar** abre o jogo exportado como um jogador abriria. No jogo, F11 ou Alt+Enter
-  alternam a tela cheia, e Esc sai da tela cheia ou fecha.
+  alternam a tela cheia. **Esc** (ou **Start** no controle) abre o menu de pausa:
+  continuar, **Controles**, tela cheia e sair.
+- Em **Controles**, quem joga escolhe uma ação e aperta a tecla ou o botão novo. A troca
+  fica salva no computador do jogador (`%APPDATA%\IziEngine\<jogo>\preferencias.json`),
+  não na pasta do jogo, e **Restaurar padrão** volta ao que o projeto definiu.
 - O jogo exportado é um `.exe` do Windows.
 - Exporte com a engine compilada em **release**: o jogo fica menor e mais rápido.
 

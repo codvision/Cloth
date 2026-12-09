@@ -10,6 +10,7 @@
 
 #include "izi/core/Log.h"
 #include "izi/physics/PhysicsWorld.h"
+#include "izi/scene/InputMap.h"
 #include "izi/scene/Scene.h"
 #include "izi/scene/SceneSerializer.h"
 
@@ -496,7 +497,7 @@ int sceneInstantiate(lua_State* L) {
         return luaL_error(L, "prefab não encontrado: %s", path.c_str());
     }
     std::string error;
-    const std::vector<Entity> roots = SceneSerializer::instantiate(scene, *text, &error);
+    const std::vector<Entity> roots = SceneSerializer::instantiatePrefab(scene, *text, path, &error);
     if (roots.empty()) {
         return luaL_error(L, "prefab inválido (%s): %s", path.c_str(), error.c_str());
     }
@@ -591,6 +592,71 @@ int inputActionPressed(lua_State* L) {
 }
 int inputActionHeld(lua_State* L) {
     lua_pushboolean(L, State::from(L).input.actionHeld);
+    return 1;
+}
+
+// Ações nomeadas do mapa de controles: input.down("correr"), input.pressed("atacar")...
+// Sem mapa (testes que só preenchem os campos do personagem), as ações embutidas vêm deles.
+struct ActionQuery {
+    float value = 0.0f;
+    bool held = false;
+    bool pressed = false;
+    bool released = false;
+};
+
+ActionQuery queryAction(lua_State* L) {
+    const State& state = State::from(L);
+    const std::string name = luaL_checkstring(L, 1);
+    ActionQuery query;
+    if (const ActionState* action = state.input.action(name)) {
+        query.value = action->value;
+        query.held = action->held;
+    } else if (state.input.actions.empty() && InputMap::isBuiltin(name)) {
+        const PlayerInput& in = state.input;
+        if (name == InputMap::kRight) {
+            query.value = std::max(in.moveX, 0.0f);
+        } else if (name == InputMap::kLeft) {
+            query.value = std::max(-in.moveX, 0.0f);
+        } else if (name == InputMap::kForward) {
+            query.value = std::max(in.moveY, 0.0f);
+        } else if (name == InputMap::kBack) {
+            query.value = std::max(-in.moveY, 0.0f);
+        } else if (name == InputMap::kJump) {
+            query.value = in.jumpHeld ? 1.0f : 0.0f;
+            query.pressed = state.jumpPressed;
+        } else {
+            query.value = in.actionHeld ? 1.0f : 0.0f;
+            query.pressed = state.actionPressed;
+        }
+        query.held = query.value >= 0.5f;
+        return query;
+    } else if (!state.input.actions.empty()) {
+        std::string names;
+        for (const ActionState& known : state.input.actions) {
+            names += (names.empty() ? "" : ", ") + known.name;
+        }
+        luaL_error(L, "a ação '%s' não existe. Crie em Janela > Controles do jogo. Ações: %s", name.c_str(),
+                   names.c_str());
+    }
+    query.pressed = state.pressedActions.contains(name);
+    query.released = state.releasedActions.contains(name);
+    return query;
+}
+
+int inputDown(lua_State* L) {
+    lua_pushboolean(L, queryAction(L).held);
+    return 1;
+}
+int inputPressed(lua_State* L) {
+    lua_pushboolean(L, queryAction(L).pressed);
+    return 1;
+}
+int inputReleased(lua_State* L) {
+    lua_pushboolean(L, queryAction(L).released);
+    return 1;
+}
+int inputValue(lua_State* L) {
+    lua_pushnumber(L, queryAction(L).value);
     return 1;
 }
 
@@ -891,6 +957,10 @@ void registerApi(lua_State* L) {
         {"jumpHeld", inputJumpHeld},
         {"actionPressed", inputActionPressed},
         {"actionHeld", inputActionHeld},
+        {"down", inputDown},
+        {"pressed", inputPressed},
+        {"released", inputReleased},
+        {"value", inputValue},
         {nullptr, nullptr},
     };
     registerTable(L, "input", inputFunctions);

@@ -97,6 +97,34 @@ Com isso a física é determinística e não depende do FPS, e a imagem continua
 144 Hz. O `InterpolationComponent` guarda a posição anterior e a atual de cada corpo
 simulado, e `Scene::worldMatrix` já devolve a matriz interpolada.
 
+## Controles: ações nomeadas
+
+O jogo pergunta por **ações** (`pular`, `atacar`), nunca por teclas. Assim o jogador pode
+trocar os controles sem mexer no jogo.
+
+- `InputMap` (`scene/InputMap.h`, no `izi::core`): lista de `InputAction {name, label,
+  bindings}`. As ligações são texto: `"tecla:Space"`, `"botao:a"` (nomes do SDL) e
+  `"eixo:leftx+"` (metade de um eixo). `direita`, `esquerda`, `frente`, `tras`, `pular` e
+  `acao` sempre existem e movem o personagem; as outras são do jogo. O mapa fica em
+  `"controles"` no `projeto.izproject` (`project::saveInputMap`), só se diferir do padrão.
+- `Input::playerInput()` (`izi::engine`) avalia o mapa: cada ação tem `value` (0 a 1),
+  `held` (a partir de 0,5), `pressed` e `released`. Teclas e botões usam os eventos do
+  quadro (um toque rápido não se perde); analógicos usam a travessia de 0,5 entre um
+  quadro e o seguinte. Para andar, teclas e direcional têm prioridade sobre o analógico.
+  O resultado vai em `PlayerInput::actions`, e os campos antigos (`moveX`, `jumpPressed`...)
+  vêm das ações embutidas.
+- `Input::capturedBinding()` devolve a primeira tecla, botão ou eixo acionado no quadro, no
+  formato das ligações: é o que as telas de "aperte a tecla" usam.
+- Scripts: `input.pressed/down/released/value("nome")`. Como no pulo, `pressed` fica
+  guardado até o próximo passo fixo. Um nome desconhecido é erro, com a lista de ações.
+- Editor: **Janela → Controles do jogo** (`ControlsPanel`).
+- Jogo: `GameMenu` (`player/src`) é o menu de pausa em Dear ImGui, navegável por teclado e
+  controle. Na tela **Controles**, a tecla nova substitui as teclas da ação; um botão
+  substitui os botões e um analógico substitui os analógicos. As trocas são gravadas como
+  diferença do mapa do projeto (`InputMap::differencesFrom`) em
+  `SDL_GetPrefPath("IziEngine", <jogo>)/preferencias.json`. Uma atualização do jogo que
+  mude o mapa do projeto continua valendo para o que o jogador não trocou.
+
 ## Cena e componentes
 
 A `Scene` envolve um `entt::registry`. Ela guarda a ordem das entidades (para a hierarquia
@@ -509,7 +537,11 @@ arquivos, então é testada sem tela (`test_package.cpp`). O que ela faz:
 
 O player, aberto sem argumentos, procura `jogo.json` ao lado do executável
 (`SDL_GetBasePath`). Se achar, usa `jogo/` como raiz do projeto, o título e o modo de tela
-do manifesto, e desliga os atalhos de desenvolvimento, como o R para recarregar.
+do manifesto, e desliga os atalhos de desenvolvimento, como o R para recarregar. Ao abrir
+uma cena, o player sincroniza as cópias de prefab com os arquivos
+(`SceneSerializer::syncPrefabsFromDisk`): um prefab alterado depois que a cena foi salva
+já aparece certo no jogo. A fonte do menu de pausa vai em `resources/`
+(`PackageOptions::resourceDir`).
 
 No editor, `Editor::startExport` roda `packageGame` numa `std::async`. O editor continua
 respondendo, e `finishExport` recolhe o resultado no começo de cada quadro. O player e os
@@ -641,7 +673,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem
 - [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
-- [ ] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
+- [x] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
 - [ ] Streaming de níveis por segmentos em X
 
 ### Fase 6: Produção

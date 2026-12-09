@@ -564,6 +564,14 @@ void ScriptRuntime::setInput(const PlayerInput& input) {
     state.input = input;
     state.jumpPressed = state.jumpPressed || input.jumpPressed;
     state.actionPressed = state.actionPressed || input.actionPressed;
+    for (const ActionState& action : input.actions) {
+        if (action.pressed) {
+            state.pressedActions.insert(action.name);
+        }
+        if (action.released) {
+            state.releasedActions.insert(action.name);
+        }
+    }
 }
 
 void ScriptRuntime::update(Scene& scene, float dt) {
@@ -637,6 +645,8 @@ void ScriptRuntime::update(Scene& scene, float dt) {
     script::processDestroyQueue(state, scene);
     state.jumpPressed = false;
     state.actionPressed = false;
+    state.pressedActions.clear();
+    state.releasedActions.clear();
     lua_settop(state.L, 0);
     state.scene = nullptr;
 }

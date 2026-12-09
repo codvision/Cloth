@@ -241,6 +241,32 @@ como chave de tabela.
 "Pressed" vale para o passo em que o botão foi apertado. Ele não se perde mesmo se o
 quadro for mais rápido que o passo fixo.
 
+#### Ações com nome (controles que o jogador pode trocar)
+
+Para um comando novo (correr, atacar, abrir o mapa), crie uma **ação** em
+**Janela → Controles do jogo** e pergunte por ela, não pela tecla:
+
+| Função | Responde |
+|---|---|
+| `input.pressed("atacar")` | `true` no passo em que a ação começou |
+| `input.down("atacar")` | `true` enquanto está acionada |
+| `input.released("atacar")` | `true` no passo em que terminou |
+| `input.value("acelerar")` | 0 a 1 (gatilho ou analógico pela metade dão valores intermediários) |
+
+As ações que já vêm no projeto são `direita`, `esquerda`, `frente`, `tras`, `pular` e
+`acao`. O jogador troca as teclas e botões de qualquer ação no menu de pausa do jogo
+(**Esc** ou **Start** → **Controles**), e a troca fica salva no computador dele. Um nome
+que não existe dá erro com a lista das ações do projeto, para pegar erros de digitação.
+
+```lua
+function Heroi:update(dt)
+    if input.pressed("atacar") then
+        self:golpe()
+    end
+    local velocidade = input.down("correr") and 12 or 6
+end
+```
+
 ### Outros
 
 - `print(...)` e `log.info/warn/error(...)` aparecem no Console, com arquivo e linha.

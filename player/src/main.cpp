@@ -6,7 +6,10 @@
 //   - senão, roda a cena de demonstração.
 //
 //   WASD ou setas: andar (W/↑ entra na cena)   Espaço: pular   E: ação   F11/Alt+Enter: tela cheia
-//   R: reiniciar (só no modo de desenvolvimento)   Esc: sai da tela cheia / sai do jogo
+//   Esc ou Start: menu de pausa (controles, tela cheia, sair)   R: reiniciar (desenvolvimento)
+//   As teclas são as do mapa de controles do projeto, com as trocas que o jogador fez no menu.
+
+#include "GameMenu.h"
 
 #include <izi/Izi.h>
 
@@ -17,8 +20,28 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace {
+
+// Preferências do jogador (controles trocados no menu), fora da pasta do jogo:
+// no Windows, %APPDATA%/IziEngine/<jogo>/preferencias.json.
+std::filesystem::path preferencesFile(const std::string& game) {
+    std::string folder = game.empty() ? "Jogo" : game;
+    for (char& c : folder) {
+        if (std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos || static_cast<unsigned char>(c) < 32) {
+            c = '_';
+        }
+    }
+    char* pref = SDL_GetPrefPath("IziEngine", folder.c_str());
+    if (!pref) {
+        return "preferencias.json";
+    }
+    std::filesystem::path path(reinterpret_cast<const char8_t*>(pref));
+    SDL_free(pref);
+    return path / "preferencias.json";
+}
 
 // O que abrir: uma cena solta (desenvolvimento) ou um jogo exportado.
 struct Launch {
@@ -41,7 +64,15 @@ public:
         loadScene();
     }
 
+    bool onEvent(const SDL_Event& event) override {
+        if (menu_) {
+            menu_->processEvent(event);
+        }
+        return false;
+    }
+
     void onDetach() override {
+        menu_.reset();
         audio_.reset();
         target_.reset();
         renderer_.reset();
@@ -54,29 +85,41 @@ public:
         if (input.pressed(SDL_SCANCODE_F11) || (alt && input.pressed(SDL_SCANCODE_RETURN))) {
             window.setFullscreen(!window.isFullscreen());
         }
-        if (input.pressed(SDL_SCANCODE_ESCAPE)) {
-            if (window.isFullscreen()) {
-                window.setFullscreen(false);
-            } else {
-                app().quit();
-            }
-        }
         const bool developer = !launch_.game.has_value();
-        if (developer && (input.pressed(SDL_SCANCODE_R) || input.pressed(SDL_GAMEPAD_BUTTON_START))) {
+        const GameMenu::Result menu = menu_->update(app().input(), window, developer);
+        if (menu.quit) {
+            app().quit();
+            return;
+        }
+        paused_ = menu.paused;
+        if (menu.restart || (developer && !paused_ && input.pressed(SDL_SCANCODE_R))) {
             loadScene();
         }
+        app().input().setMap(menu_->map()); // controles do projeto + trocas do jogador
         app().renderDevice().assets().checkForChanges(); // modelos editados aparecem na hora
+        if (paused_) {
+            return;
+        }
         scene_.update(dt, input.playerInput());
         audio_->update(scene_, dt);
     }
 
-    void onFixedUpdate(float dt) override { scene_.fixedUpdate(dt); }
-    void onLateUpdate(float dt, float alpha) override { scene_.lateUpdate(dt, alpha); }
+    void onFixedUpdate(float dt) override {
+        if (!paused_) {
+            scene_.fixedUpdate(dt);
+        }
+    }
+    void onLateUpdate(float dt, float alpha) override {
+        if (!paused_) {
+            scene_.lateUpdate(dt, alpha);
+        }
+    }
 
     void onRender(izi::FrameContext& frame) override {
         target_->useSwapchain(frame.swapchain, frame.swapchainSize);
         renderer_->render(frame.commandBuffer, *target_, scene_,
                           scene_.activeCamera().value_or(izi::CameraData{}));
+        menu_->render(frame);
     }
 
 private:
@@ -85,18 +128,34 @@ private:
             audio_->stopAll(); // recomeçar a fase recomeça os sons
         }
         std::string error;
+        std::optional<izi::project::Info> project;
+        std::filesystem::path root;
         if (!scenePath_.empty()) {
             // Assets e scripts da cena ("modelos/x.glb") são relativos à pasta do projeto.
-            const std::filesystem::path root =
-                launch_.projectRoot.empty() ? izi::project::findRoot(scenePath_) : launch_.projectRoot;
+            root = launch_.projectRoot.empty() ? izi::project::findRoot(scenePath_) : launch_.projectRoot;
             app().renderDevice().assets().setRoot(root);
             scene_.setScriptLoader(izi::fileScriptLoader(root));
+            project = izi::project::open(root);
+        }
+        if (!menu_) {
+            const std::string title = launch_.game ? launch_.game->name
+                                      : project && !project->name.empty() ? project->name
+                                                                           : "IziEngine";
+            menu_ = std::make_unique<GameMenu>(app().window(), app().renderDevice(), title,
+                                               preferencesFile(title));
+            menu_->setProjectMap(project ? project->input : izi::InputMap::defaults());
         }
         if (scenePath_.empty()) {
             izi::buildDemoScene(scene_);
         } else if (!izi::SceneSerializer::load(scene_, scenePath_, &error)) {
             izi::log::error("{} (usando a cena de demonstração)", error);
             izi::buildDemoScene(scene_);
+        } else {
+            // Cópias de prefab sempre iguais ao arquivo (menos o que cada uma mudou), mesmo
+            // que a cena não tenha sido salva de novo depois de mexer no prefab.
+            if (const int updated = izi::SceneSerializer::syncPrefabsFromDisk(scene_, root); updated > 0) {
+                izi::log::info("{} cópia(s) de prefab atualizada(s) ao abrir a cena", updated);
+            }
         }
         scene_.beginPlay();
         app().window().setTitle(launch_.game ? launch_.game->name : "IziEngine — " + scene_.name());
@@ -109,6 +168,8 @@ private:
     std::unique_ptr<izi::SceneRenderer> renderer_;
     std::unique_ptr<izi::RenderTarget> target_;
     std::unique_ptr<izi::SceneAudio> audio_;
+    std::unique_ptr<GameMenu> menu_;
+    bool paused_ = false;
 };
 
 izi::AppConfig appConfig(const Launch& launch) {

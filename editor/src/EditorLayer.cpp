@@ -94,6 +94,7 @@ bool EditorLayer::onQuitRequested() {
 // ---------------------------------------------------------------------------
 void EditorLayer::onUpdate(float dt) {
     editor_->updateAudio(dt);
+    app().input().setMap(editor_->inputMap()); // controles do projeto (Janela > Controles do jogo)
     if (editor_->mode() != Mode::Play) {
         return;
     }
@@ -143,6 +144,9 @@ void EditorLayer::drawInterface() {
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
     if (showAssets_) assets_.draw(*editor_, &showAssets_);
     code_.draw(*editor_, &showCode_, imgui_->monospaceFont()); // abre sozinho ao pedir um script
+    if (showControls_) {
+        controls_.draw(*editor_, app().input(), &showControls_);
+    }
     if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
     editor_->processDrops(); // o que nenhum painel pegou vai para a pasta padrão do tipo
 
@@ -311,6 +315,7 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kConsole, nullptr, &showConsole_);
         ImGui::MenuItem(window::kAssets, nullptr, &showAssets_);
         ImGui::MenuItem(window::kCode, nullptr, &showCode_);
+        ImGui::MenuItem(window::kControls, nullptr, &showControls_);
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
             showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;

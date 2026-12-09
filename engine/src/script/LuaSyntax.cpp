@@ -170,6 +170,10 @@ constexpr ApiEntry kApi[] = {
     {"input", "jumpHeld", "()", "Espaço / botão A está apertado", F},
     {"input", "actionPressed", "()", "E / botão X acabou de ser apertado", F},
     {"input", "actionHeld", "()", "E / botão X está apertado", F},
+    {"input", "pressed", "(\"acao\")", "A ação do mapa de controles começou neste passo", F},
+    {"input", "down", "(\"acao\")", "A ação do mapa de controles está acionada", F},
+    {"input", "released", "(\"acao\")", "A ação do mapa de controles terminou neste passo", F},
+    {"input", "value", "(\"acao\")", "0 a 1: quanto a ação está acionada (gatilhos e analógicos)", F},
 
     // log
     {"log", "info", "(...)", "Mensagem no Console", F},

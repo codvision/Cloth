@@ -33,6 +33,7 @@ struct PackageOptions {
     std::filesystem::path projectRoot;
     std::filesystem::path playerExecutable; // iziengine-player compilado
     std::filesystem::path shaderDir;        // pasta com os .spv
+    std::filesystem::path resourceDir;      // fontes do menu do jogo (opcional; vai para resources/)
     std::filesystem::path output;           // pasta que vai receber o jogo
     GameManifest manifest;
 };
@@ -50,6 +51,7 @@ struct PackageReport {
 //   <output>/<Nome>[.exe]   player renomeado
 //   <output>/jogo.json      manifesto
 //   <output>/shaders/       shaders compilados
+//   <output>/resources/     fonte do menu de pausa (se resourceDir tiver)
 //   <output>/jogo/          conteúdo do projeto (sem pastas ocultas, builds e arte-fonte)
 // Uma exportação anterior na mesma pasta é substituída. Uma pasta com outros arquivos
 // é recusada, para nunca apagar nada que não seja do jogo.

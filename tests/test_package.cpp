@@ -66,10 +66,13 @@ struct FakeSetup {
         writeFile(temp.path / "bin/iziengine-player", "executavel");
         writeFile(temp.path / "bin/shaders/lit.frag.spv", "spirv");
         writeFile(temp.path / "bin/shaders/leia-me.txt", "não é shader");
+        writeFile(temp.path / "bin/resources/fonts/Roboto-Medium.ttf", "fonte");
+        writeFile(temp.path / "bin/resources/fonts/notas.txt", "não vai");
 
         options.projectRoot = project;
         options.playerExecutable = temp.path / "bin/iziengine-player";
         options.shaderDir = temp.path / "bin/shaders";
+        options.resourceDir = temp.path / "bin/resources";
         options.output = temp.path / "saida/Fuga";
         options.manifest.name = "Fuga: a Cidade?";
         options.manifest.startScene = "cenas/fase1.izscene";
@@ -96,6 +99,8 @@ TEST_CASE("exporta o jogo com executável, shaders, conteúdo e manifesto") {
 #endif
     CHECK(fs::is_regular_file(out / "shaders/lit.frag.spv"));
     CHECK_FALSE(fs::exists(out / "shaders/leia-me.txt"));
+    CHECK(fs::is_regular_file(out / "resources/fonts/Roboto-Medium.ttf")); // menu de pausa
+    CHECK_FALSE(fs::exists(out / "resources/fonts/notas.txt"));
 
     CHECK(fs::is_regular_file(out / "jogo/projeto.izproject"));
     CHECK(fs::is_regular_file(out / "jogo/cenas/fase1.izscene"));
