@@ -20,6 +20,7 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -147,6 +148,12 @@ struct CharacterRecord {
 class WorldOnlyLayerFilter final : public JPH::ObjectLayerFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != Layers::kCharacter; }
+};
+
+// Consultas da câmera: só o cenário parado.
+class StaticOnlyLayerFilter final : public JPH::ObjectLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer == Layers::kStatic; }
 };
 
 // Consultas de gatilho: só o que se move (corpos e personagens).
@@ -778,6 +785,49 @@ void PhysicsWorld::moveCharacter(entt::entity e, const CharacterControllerCompon
     state.grounded = grounded;
     state.groundNormal = grounded ? toGlm(character.GetGroundNormal()) : glm::vec3(0.0f, 0.0f, 1.0f);
     state.groundVelocity = grounded ? ground : glm::vec3(0.0f);
+}
+
+std::optional<float> PhysicsWorld::sphereCastStatic(const glm::vec3& from, const glm::vec3& to, float radius,
+                                                    const std::function<bool(entt::entity)>& accept) const {
+    const glm::vec3 delta = to - from;
+    if (glm::dot(delta, delta) < 1e-8f) {
+        return std::nullopt;
+    }
+    JPH::SphereShape sphere(std::max(radius, 0.01f));
+    sphere.SetEmbedded(); // na pilha: a contagem de referências não pode chegar a zero
+    const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+        &sphere, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(toJR(from)), toJ(delta));
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+    settings.mBackFaceModeConvex = JPH::EBackFaceMode::IgnoreBackFaces;
+    // Toques que já começam encostados (fração 0) ficam de fora: o personagem encostado
+    // numa parede não deve puxar a câmera para dentro da cabeça dele.
+    class Collector final : public JPH::CastShapeCollector {
+    public:
+        void AddHit(const JPH::ShapeCastResult& result) override {
+            if (result.mFraction > 1e-4f && result.mFraction < best) {
+                best = result.mFraction;
+                UpdateEarlyOutFraction(best);
+            }
+        }
+        float best = 1.0f;
+        bool hit() const { return best < 1.0f; }
+    } collector;
+    class Accept final : public JPH::BodyFilter {
+    public:
+        explicit Accept(const std::function<bool(entt::entity)>& f) : filter(f) {}
+        bool ShouldCollideLocked(const JPH::Body& body) const override {
+            return !filter || filter(fromUserData(body.GetUserData()));
+        }
+        const std::function<bool(entt::entity)>& filter;
+    } bodyFilter(accept);
+    const StaticOnlyLayerFilter staticOnly;
+    impl_->system->GetNarrowPhaseQueryNoLock().CastShape(cast, settings, JPH::RVec3::sZero(), collector, {},
+                                                        staticOnly, bodyFilter);
+    if (!collector.hit()) {
+        return std::nullopt;
+    }
+    return collector.best;
 }
 
 std::optional<PhysicsWorld::RayHit> PhysicsWorld::raycast(const glm::vec3& from, const glm::vec3& to) const {

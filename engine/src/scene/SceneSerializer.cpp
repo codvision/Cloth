@@ -375,6 +375,9 @@ void write(json& j, const CameraComponent& c) {
         {"roll", number(f.roll)},
         {"nearZ", number(f.nearZ)},
         {"farZ", number(f.farZ)},
+        {"avoidWalls", f.avoidWalls},
+        {"wallRadius", number(f.wallRadius)},
+        {"fadeOccluders", f.fadeOccluders},
     };
 }
 void read(const json& j, CameraComponent& c) {
@@ -394,6 +397,9 @@ void read(const json& j, CameraComponent& c) {
         read(*it, "roll", f.roll);
         read(*it, "nearZ", f.nearZ);
         read(*it, "farZ", f.farZ);
+        read(*it, "avoidWalls", f.avoidWalls);
+        read(*it, "wallRadius", f.wallRadius);
+        read(*it, "fadeOccluders", f.fadeOccluders);
     }
 }
 

@@ -412,6 +412,18 @@ profundidade, enquadramentos planejados e movimentos lentos. O `CameraRig`
   - **Trilho**: corre num segmento (dolly), no ponto mais perto do alvo, olhando para ele.
 - **Mistura**: ao trocar de tomada, a câmera parte da imagem atual (mesmo no meio de outra
   mistura) e chega à nova com *smootherstep* no `blendTime` da zona.
+- **Cenário no caminho** (`CameraFollow::avoidWalls`): depois do rig, uma esfera
+  (`wallRadius`) vai da altura da mira até a lente (`PhysicsWorld::sphereCastStatic`).
+  Contam só colisores estáticos com malha visível: limites invisíveis da fase seguram o
+  jogador, não a câmera. Bateu: a lente chega na hora para a frente da parede (nunca mostra
+  o lado de dentro); abriu: volta à distância da tomada com suavização. No corte seco do
+  renascer, a colisão recomeça junto.
+- **Quem tapa o alvo** (`CameraFollow::fadeOccluders`): a `CameraData` da câmera de jogo
+  leva os pés e a altura do alvo. O `SceneRenderer` testa a caixa de cada entidade contra
+  três segmentos da lente até o corpo (canelas, meio, cabeça; `geometry/Occlusion.h`) e
+  esmaece quem cruza: o `lit.frag` descarta pixels por um padrão de Bayer 4x4 (sem ordenar
+  transparências). Some em ~0,1 s e volta em ~0,4 s. Caixas que envolvem o alvo ou a lente
+  não contam (o próprio corpo, o chão, uma sala). A sombra continua.
 - A direção horizontal da câmera (`Scene::cameraYaw`) é a base da entrada do jogador; o
   foco (`Scene::cameraFocus`) é o ouvinte do áudio.
 
@@ -662,7 +674,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Personagem 3D: rampas, degraus, plataformas móveis, empurrar objetos
 - [x] Câmera cinematográfica: zona morta, profundidade parcial, mira, balanço de mão
 - [x] Zonas de câmera (seguir, fixa, trilho) com mistura suave entre tomadas
-- [ ] Colisão da câmera com o cenário e oclusão do jogador (recortar ou esmaecer)
+- [x] Colisão da câmera com o cenário e oclusão do jogador (recortar ou esmaecer)
 - [ ] Trilhos com curvas (spline) e tomadas acionadas por script
 - [ ] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles

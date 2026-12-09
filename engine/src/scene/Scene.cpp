@@ -385,7 +385,13 @@ std::optional<CameraData> Scene::activeCamera() const {
         return std::nullopt;
     }
     if (const auto* state = registry_.try_get<CameraStateComponent>(chosen)) {
-        return state->rig.data();
+        CameraData data = state->rig.data();
+        const auto& camera = registry_.get<CameraComponent>(chosen);
+        data.hasSubject = state->hasSubject;
+        data.subject = state->subject;
+        data.subjectHeight = std::max(camera.framing.aimHeight * 1.7f, 0.5f);
+        data.fadeOccluders = camera.follow.fadeOccluders;
+        return data;
     }
     // Prévia (editor): a tomada em que o jogo começaria.
     const auto& camera = registry_.get<CameraComponent>(chosen);

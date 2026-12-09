@@ -608,6 +608,17 @@ void drawComponent(DrawContext& ctx, CameraComponent& c) {
         ui::floatProperty(ed, "Corte longe", f.farZ, 1.0f, 10.0f, 10000.0f, kUndo, "%.0f m");
         ui::endProperties();
     }
+    ImGui::SeparatorText("Cenário no caminho");
+    if (ui::beginProperties("cenario")) {
+        ui::checkboxProperty(ed, "Não atravessar paredes", f.avoidWalls, kUndo,
+                             "Com um colisor parado entre o alvo e a câmera, ela chega mais perto do alvo.");
+        if (f.avoidWalls) {
+            ui::floatProperty(ed, "Folga da parede", f.wallRadius, 0.01f, 0.05f, 2.0f, kUndo, "%.2f m");
+        }
+        ui::checkboxProperty(ed, "Esmaecer o que tapa", f.fadeOccluders, kUndo,
+                             "Objetos entre a câmera e o alvo ficam vazados para o jogador continuar visível.");
+        ui::endProperties();
+    }
 }
 
 void drawComponent(DrawContext& ctx, CameraZoneComponent& c) {

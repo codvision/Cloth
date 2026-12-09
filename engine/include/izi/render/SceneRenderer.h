@@ -3,11 +3,14 @@
 #include "izi/geometry/Aabb.h"
 #include "izi/scene/CameraData.h"
 
+#include <entt/entity/entity.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 struct SDL_GPUCommandBuffer;
@@ -70,6 +73,7 @@ private:
         bool castShadows;
         bool doubleSided;
         int palette; // índice em palettes_ (malhas com skin), -1 = estática
+        entt::entity entity;
     };
 
     // Luz local: pontual ou spot (cosOuter < -1 = pontual).
@@ -103,6 +107,8 @@ private:
     void releaseFrameTextures();
 
     void collectDrawItems(const Scene& scene);
+    // Câmera de jogo: o que fica entre ela e o alvo esmaece (alpha.y no shader).
+    void fadeOccluders(const CameraData& camera);
     void collectPointLights(const Scene& scene, const CameraData& camera,
                             const glm::mat4& viewProjection);
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
@@ -157,6 +163,8 @@ private:
     std::uint32_t shadowFormat_ = 0;
     FrameTextures frame_;
     std::vector<DrawItem> items_;
+    std::unordered_map<entt::entity, float> fades_; // esmaecimento atual de quem tapa o alvo
+    std::chrono::steady_clock::time_point fadeClock_{};
     // Matrizes de skinning de cada entidade animada no quadro (sempre kMaxJoints, para o
     // bloco de uniforms do shader ter o tamanho certo).
     std::vector<std::vector<glm::mat4>> palettes_;

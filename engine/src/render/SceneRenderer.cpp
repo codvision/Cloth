@@ -1,5 +1,7 @@
 #include "izi/render/SceneRenderer.h"
 
+#include "izi/geometry/Occlusion.h"
+
 #include "izi/core/Log.h"
 #include "izi/geometry/Frustum.h"
 #include "izi/geometry/LightShadows.h"
@@ -653,6 +655,7 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             item.castShadows = renderer.castShadows;
             item.doubleSided = m.doubleSided;
             item.palette = part.skinBuffer ? palette : -1;
+            item.entity = e;
             items_.push_back(item);
         }
     }
@@ -734,6 +737,7 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
 
     collectDrawItems(scene);
+    fadeOccluders(camera);
     collectPointLights(scene, camera, viewProjection);
 
     const bool sunShadows = env.shadows && env.sunIntensity > 0.0f;
@@ -750,6 +754,39 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     }
     renderBloom(cmd);
     renderComposite(cmd, target, env);
+}
+
+void SceneRenderer::fadeOccluders(const CameraData& camera) {
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = fadeClock_ == std::chrono::steady_clock::time_point{}
+                         ? 0.0f
+                         : std::min(std::chrono::duration<float>(now - fadeClock_).count(), 0.1f);
+    fadeClock_ = now;
+    const bool active = camera.hasSubject && camera.fadeOccluders;
+    if (!active && fades_.empty()) {
+        return;
+    }
+    // Caixa de cada entidade (todas as partes juntas): decide uma vez por entidade.
+    std::unordered_map<entt::entity, Aabb> bounds;
+    for (const DrawItem& item : items_) {
+        bounds[item.entity].expand(item.worldBounds);
+    }
+    std::unordered_map<entt::entity, float> next;
+    for (const auto& [entity, box] : bounds) {
+        const bool occluding =
+            active && occludesSubject(box, camera.position, camera.subject, camera.subjectHeight);
+        const auto it = fades_.find(entity);
+        const float fade = stepOccluderFade(it == fades_.end() ? 0.0f : it->second, occluding, dt);
+        if (occluding || fade > 0.01f) {
+            next[entity] = fade;
+        }
+    }
+    fades_ = std::move(next);
+    for (DrawItem& item : items_) {
+        if (const auto it = fades_.find(item.entity); it != fades_.end()) {
+            item.alpha.y = it->second;
+        }
+    }
 }
 
 void SceneRenderer::bindGeometry(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,

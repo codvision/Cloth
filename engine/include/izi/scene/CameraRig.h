@@ -48,6 +48,9 @@ struct CameraFollow {
     float roll = 0.0f;              // graus: inclinação (ângulo holandês)
     float nearZ = 0.1f;
     float farZ = 500.0f;
+    bool avoidWalls = true;    // não entra no cenário: chega mais perto do alvo
+    float wallRadius = 0.3f;   // m: folga entre a lente e a parede
+    bool fadeOccluders = true; // o que fica entre a câmera e o alvo esmaece
 };
 
 // Tomada atual: modo, enquadramento e pontos já no espaço do mundo.
@@ -84,6 +87,9 @@ public:
     void update(const CameraShot& shot, const CameraFollow& follow, const CameraTarget& target, float dt);
 
     CameraData data() const;
+    // Troca a posição da lente deste quadro (colisão com o cenário). A próxima update()
+    // recalcula a partir da tomada: o ajuste não se acumula.
+    void constrainEye(const glm::vec3& eye) { outEye_ = eye; }
     glm::vec3 position() const { return outEye_; }
     glm::quat rotation() const { return outRotation_; }
     glm::vec3 focus() const { return focus_; }

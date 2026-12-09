@@ -5,6 +5,7 @@
 #include <glm/vec3.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -67,6 +68,12 @@ public:
     };
     // Primeiro colisor no caminho de `from` a `to` (ignora personagens).
     std::optional<RayHit> raycast(const glm::vec3& from, const glm::vec3& to) const;
+    // Esfera de raio `radius` lançada de `from` a `to`, só contra o cenário parado (corpos
+    // estáticos). Fração do caminho até o primeiro toque. Uma esfera que já começa dentro
+    // de algo não conta (fração 0 é descartada). Usado pela câmera para não entrar em paredes.
+    // `accept` (opcional) escolhe quais entidades contam.
+    std::optional<float> sphereCastStatic(const glm::vec3& from, const glm::vec3& to, float radius,
+                                          const std::function<bool(entt::entity)>& accept = {}) const;
 
     // Corpos dinâmicos (usados pelos scripts). Sem corpo dinâmico na entidade: nada muda e
     // velocity() devolve nullopt. Corpos criados neste passo só existem após o sync().

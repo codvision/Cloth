@@ -49,7 +49,7 @@ layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
     vec4 baseColor;
     vec4 emissive;       // rgb * intensidade
     vec4 params;         // x: metálico, y: rugosidade, z: força do normal map, w: força da oclusão
-    vec4 alpha;          // x: limite de recorte (< 0 = sem recorte)
+    vec4 alpha;          // x: limite de recorte (< 0 = sem recorte), y: esmaecimento (0 = opaco)
 } m;
 
 float distributionGGX(float NdotH, float a) {
@@ -157,9 +157,22 @@ float localShadow(int i, vec3 worldPos, vec3 n, float NdotL, float distance) {
     return sum / 9.0;
 }
 
+// Limiar de Bayer 4x4: esmaecer sem ordenar transparências (os pixels somem em padrão fino).
+float bayer4(vec2 pixel) {
+    ivec2 p = ivec2(mod(pixel, 4.0));
+    int index = p.x + p.y * 4;
+    const float matrix[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+                                       3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (matrix[index] + 0.5) / 16.0;
+}
+
 void main() {
     vec4 base = m.baseColor * texture(baseColorMap, vUv);
     if (m.alpha.x >= 0.0 && base.a < m.alpha.x) {
+        discard;
+    }
+    // Objeto entre a câmera e o jogador: vazado.
+    if (m.alpha.y > 0.0 && bayer4(gl_FragCoord.xy) < m.alpha.y) {
         discard;
     }
 

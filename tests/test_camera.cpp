@@ -275,3 +275,64 @@ TEST_CASE("Controle segue o ângulo da tomada, não a lente que gira atrás do a
     rig.update(follow, still(), target, kDt);
     CHECK(rig.controlYaw() == doctest::Approx(15.0f));
 }
+
+TEST_CASE("Câmera não atravessa paredes: chega na hora e volta devagar") {
+    Scene scene;
+    Entity player = scene.createEntity("Jogador");
+    Entity camera = scene.createEntity("Câmera");
+    CameraComponent component;
+    component.target = player.id();
+    component.follow.handheld = 0.0f;
+    camera.add<CameraComponent>(component);
+    // Parede entre o alvo (y = 0) e a lente (y ~ -8,4).
+    Entity wall = scene.createEntity("Parede");
+    wall.get<TransformComponent>().position = {0, -4, 2};
+    wall.get<TransformComponent>().scale = {20, 0.5f, 10};
+    wall.add<BoxColliderComponent>();
+    wall.add<MeshRendererComponent>();
+    // Limite invisível da fase (colisor sem malha) mais perto da lente: não conta.
+    Entity limit = scene.createEntity("Limite invisível");
+    limit.get<TransformComponent>().position = {0, -6, 1.5f};
+    limit.get<TransformComponent>().scale = {20, 0.5f, 3};
+    limit.add<BoxColliderComponent>();
+    scene.beginPlay();
+    scene.fixedUpdate(kDt);
+    scene.lateUpdate(kDt, 1.0f);
+
+    auto data = scene.activeCamera();
+    REQUIRE(data);
+    const glm::vec3 aim{0, 0, component.framing.aimHeight};
+    const float blocked = glm::distance(data->position, aim);
+    CHECK(blocked < 4.0f);       // na frente da parede (que começa em y = -3,75)
+    CHECK(data->position.y > -3.75f);
+    CHECK(data->hasSubject);
+
+    // Parede some: a câmera volta para a distância da tomada aos poucos.
+    scene.destroyEntity(wall);
+    scene.fixedUpdate(kDt);
+    scene.lateUpdate(kDt, 1.0f);
+    data = scene.activeCamera();
+    const float oneFrame = glm::distance(data->position, aim);
+    CHECK(oneFrame > blocked);
+    CHECK(oneFrame < blocked + 1.0f);
+    for (int i = 0; i < 240; ++i) {
+        scene.fixedUpdate(kDt);
+        scene.lateUpdate(kDt, 1.0f);
+    }
+    data = scene.activeCamera();
+    CHECK(glm::distance(data->position, aim) == doctest::Approx(component.framing.distance).epsilon(0.05));
+    CHECK(data->position.y < -6.0f); // passou do limite invisível
+
+    // Desligado: atravessa.
+    scene.endPlay();
+    camera.get<CameraComponent>().follow.avoidWalls = false;
+    Entity again = scene.createEntity("Parede 2");
+    again.get<TransformComponent>().position = {0, -4, 2};
+    again.get<TransformComponent>().scale = {20, 0.5f, 10};
+    again.add<BoxColliderComponent>();
+    again.add<MeshRendererComponent>();
+    scene.beginPlay();
+    scene.fixedUpdate(kDt);
+    scene.lateUpdate(kDt, 1.0f);
+    CHECK(scene.activeCamera()->position.y < -6.0f);
+}

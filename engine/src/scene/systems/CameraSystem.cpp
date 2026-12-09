@@ -1,5 +1,6 @@
 // Câmera cinematográfica: escolhe a tomada (zonas de câmera) e atualiza o rig.
 
+#include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
 #include "izi/scene/Systems.h"
@@ -7,6 +8,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace izi::systems {
@@ -25,6 +27,51 @@ glm::mat4 rigidWorld(const Scene& scene, entt::entity e) {
         }
     }
     return world;
+}
+
+constexpr float kMinWallDistance = 0.8f; // m: mais perto que isso a lente entraria no alvo
+constexpr float kWallRecover = 2.5f;     // 1/s: volta à distância da tomada sem tranco
+
+// Colisão com o cenário: uma esfera vai da altura da mira até a lente. Se bater, a
+// câmera chega na hora para a frente da parede (nunca mostra o lado de dentro) e volta
+// devagar quando o caminho abre.
+void constrainToWalls(Scene& scene, const CameraComponent& camera, CameraStateComponent& state,
+                      const CameraTarget& target, bool hasTarget, float dt) {
+    const PhysicsWorld* physics = scene.physics();
+    if (!hasTarget || !physics || !camera.follow.avoidWalls) {
+        state.wallDistance = -1.0f;
+        return;
+    }
+    const glm::vec3 eye = state.rig.position();
+    const glm::vec3 origin = target.position + glm::vec3(0.0f, 0.0f, camera.framing.aimHeight);
+    const glm::vec3 toEye = eye - origin;
+    const float full = glm::length(toEye);
+    if (full < kMinWallDistance) {
+        state.wallDistance = -1.0f;
+        return;
+    }
+    float allowed = full;
+    // Só o que se vê: limites invisíveis da fase (que seguram o jogador) não empurram a lente.
+    const entt::registry& registry = scene.registry();
+    const auto visible = [&registry](entt::entity e) {
+        const auto* mesh = registry.try_get<MeshRendererComponent>(e);
+        return mesh && mesh->visible;
+    };
+    if (const auto fraction = physics->sphereCastStatic(origin, eye, camera.follow.wallRadius, visible)) {
+        allowed = std::max(full * *fraction, kMinWallDistance);
+    }
+    float current = state.wallDistance < 0.0f ? full : std::min(state.wallDistance, full);
+    if (allowed < current) {
+        current = allowed; // bater: na hora
+    } else {
+        current += (allowed - current) * (1.0f - std::exp(-kWallRecover * dt)); // abrir: devagar
+    }
+    if (full - current < 1e-3f) {
+        state.wallDistance = -1.0f;
+        return;
+    }
+    state.wallDistance = current;
+    state.rig.constrainEye(origin + toEye * (current / full));
 }
 
 } // namespace
@@ -110,9 +157,14 @@ void updateCameras(Scene& scene, float dt) {
         if (character && character->respawns != state.targetRespawns) {
             state.targetRespawns = character->respawns;
             state.rig.reset(shot, camera.follow, focus);
+            state.wallDistance = -1.0f; // corte seco: a colisão também recomeça
         } else {
             state.rig.update(shot, camera.follow, focus, dt);
         }
+
+        constrainToWalls(scene, camera, state, focus, target != entt::null, dt);
+        state.hasSubject = target != entt::null;
+        state.subject = focus.position;
 
         if (auto* transform = registry.try_get<TransformComponent>(e); transform && scene.parentOf(e) == entt::null) {
             transform->position = state.rig.position();

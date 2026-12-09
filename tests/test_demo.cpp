@@ -127,6 +127,11 @@ TEST_CASE("Demo: cair no abismo renasce no início e a câmera corta na hora") {
     const glm::vec3 start = demo.position();
     const auto startCamera = demo.scene.activeCamera();
     REQUIRE(startCamera);
+    // Nada visível entre o jogador e a lente no começo: a câmera fica na distância da tomada
+    // (o limite da frente é invisível e não empurra a câmera).
+    for (auto [e, state] : demo.scene.registry().view<const CameraStateComponent>().each()) {
+        CHECK(state.wallDistance < 0.0f);
+    }
     const std::uint32_t before = demo.player.get<CharacterStateComponent>().respawns;
     // Leva o jogador para cima do vão entre os chãos.
     const glm::vec3 pit{6.5f, 0.0f, 1.0f};

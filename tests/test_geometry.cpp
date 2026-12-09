@@ -1,4 +1,5 @@
 #include "izi/geometry/Frustum.h"
+#include "izi/geometry/Occlusion.h"
 #include "izi/geometry/Primitives.h"
 
 #include <doctest/doctest.h>
@@ -65,4 +66,34 @@ TEST_CASE("frustum: caixa na frente é visível, atrás e ao lado não") {
     CHECK_FALSE(frustum.intersects({glm::vec3(50, -1, -1), glm::vec3(52, 1, 1)}));   // ao lado
     CHECK_FALSE(frustum.intersects({glm::vec3(-1, -1, -200), glm::vec3(1, 1, -150)})); // longe
     CHECK(frustum.intersects({glm::vec3(-100, -1, -1), glm::vec3(100, 1, 1)}));      // atravessa
+}
+
+TEST_CASE("Oclusão: o que fica entre a câmera e o alvo, e o que não conta") {
+    const glm::vec3 eye{0, -8, 2};
+    const glm::vec3 feet{0, 0, 0};
+    // Coluna na frente do alvo.
+    CHECK(occludesSubject(Aabb{{-0.5f, -4.5f, 0}, {0.5f, -3.5f, 5}}, eye, feet, 1.7f));
+    // Coluna ao lado: não tapa.
+    CHECK_FALSE(occludesSubject(Aabb{{3, -4.5f, 0}, {4, -3.5f, 5}}, eye, feet, 1.7f));
+    // Atrás do alvo (fundo): não tapa.
+    CHECK_FALSE(occludesSubject(Aabb{{-5, 2, 0}, {5, 3, 10}}, eye, feet, 1.7f));
+    // Chão em que ele pisa e o próprio corpo: não contam.
+    CHECK_FALSE(occludesSubject(Aabb{{-50, -50, -1}, {50, 50, 0}}, eye, feet, 1.7f));
+    CHECK_FALSE(occludesSubject(Aabb{{-0.4f, -0.4f, 0}, {0.4f, 0.4f, 1.8f}}, eye, feet, 1.7f));
+    // Mureta baixa na frente: tapa as canelas.
+    CHECK(occludesSubject(Aabb{{-3, -2, 0}, {3, -1.5f, 0.9f}}, eye, feet, 1.7f));
+
+    CHECK(segmentHitsBox(Aabb{{-1, -1, -1}, {1, 1, 1}}, {-5, 0, 0}, {5, 0, 0}));
+    CHECK_FALSE(segmentHitsBox(Aabb{{-1, -1, -1}, {1, 1, 1}}, {-5, 0, 0}, {-2, 0, 0}));
+    CHECK_FALSE(segmentHitsBox(Aabb{{-1, -1, -1}, {1, 1, 1}}, {-5, 2, 0}, {5, 2, 0}));
+
+    // Esmaece rápido e volta devagar.
+    float fade = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        fade = stepOccluderFade(fade, true, 1.0f / 60.0f);
+    }
+    CHECK(fade == doctest::Approx(kOccluderFade).epsilon(0.02));
+    const float back = stepOccluderFade(fade, false, 1.0f / 60.0f);
+    CHECK(back < fade);
+    CHECK(back > fade * 0.85f);
 }

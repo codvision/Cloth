@@ -458,6 +458,9 @@ struct CameraStateComponent {
     CameraRig rig;
     entt::entity zone = entt::null; // zona de câmera em uso (entt::null = enquadramento da câmera)
     std::uint32_t targetRespawns = 0; // último renascer do alvo visto (muda = corte seco)
+    float wallDistance = -1.0f;       // m livres até a parede (-1 = nada no caminho)
+    bool hasSubject = false;
+    glm::vec3 subject{0.0f};          // pés do alvo neste quadro
 };
 
 // ---------------------------------------------------------------------------
