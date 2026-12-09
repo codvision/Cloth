@@ -520,6 +520,21 @@ ScriptLoader fileScriptLoader(std::filesystem::path projectRoot) {
     return loader;
 }
 
+std::string checkScriptSyntax(const std::string& source, const std::string& chunkName) {
+    lua_State* L = luaL_newstate();
+    if (!L) {
+        return "sem memória para o Lua";
+    }
+    const std::string name = "@" + chunkName; // mesmo nome do runChunk: "scripts/x.lua:3: ..."
+    std::string error;
+    if (luaL_loadbufferx(L, source.data(), source.size(), name.c_str(), "t") != LUA_OK) {
+        const char* message = lua_tostring(L, -1);
+        error = script::cleanMessage(message ? message : "erro de sintaxe");
+    }
+    lua_close(L);
+    return error;
+}
+
 ScriptInfo inspectScript(const std::string& source, const std::string& chunkName) {
     ScriptInfo info;
     script::State state;

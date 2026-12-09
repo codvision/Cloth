@@ -40,6 +40,9 @@ struct ScriptInfo {
 };
 ScriptInfo inspectScript(const std::string& source, const std::string& chunkName);
 
+// Só compila o texto (não executa nada): devolve o erro de sintaxe com a linha, ou vazio.
+std::string checkScriptSyntax(const std::string& source, const std::string& chunkName);
+
 // Texto inicial de um script novo (usado pelo editor).
 std::string scriptTemplate(const std::string& className);
 

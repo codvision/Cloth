@@ -222,5 +222,6 @@ TEST_CASE("Código: erros do Lua viram arquivo e linha") {
     CHECK(location->message.starts_with("attempt to index"));
     CHECK_FALSE(findErrorLocation(runtime, "scripts/outro.lua"));
     CHECK_FALSE(findErrorLocation("nada aqui.lua: sem linha"));
+    CHECK_FALSE(findErrorLocation("a.lua:99999999999999999999: linha grande demais")); // sem exceção
     CHECK_FALSE(explainLuaError(location->message).empty());
 }

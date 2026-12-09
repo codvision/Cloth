@@ -658,7 +658,7 @@ std::optional<ErrorLocation> findErrorLocation(std::string_view text, std::strin
         while (digits < text.size() && isDigit(text[digits])) {
             ++digits;
         }
-        if (digits == at + 5 || digits >= text.size() || text[digits] != ':') {
+        if (digits == at + 5 || digits - (at + 5) > 9 || digits >= text.size() || text[digits] != ':') {
             continue;
         }
         std::size_t begin = at;

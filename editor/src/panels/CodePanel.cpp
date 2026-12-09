@@ -240,6 +240,8 @@ void CodePanel::closeTab(Editor& editor, std::size_t index) {
 }
 
 bool CodePanel::saveTab(Editor& editor, Tab& tab) {
+    std::error_code existsError;
+    const bool created = !fs::exists(tab.path, existsError);
     std::string error;
     if (!SceneSerializer::saveText(tab.doc.text(), tab.path, &error)) {
         editor.notify("Não foi possível salvar " + tab.title + ": " + error, true);
@@ -260,7 +262,9 @@ bool CodePanel::saveTab(Editor& editor, Tab& tab) {
     } else {
         editor.notify(tab.title + " salvo");
     }
-    editor.assets().refresh();
+    if (created) {
+        editor.assets().refresh(); // arquivo novo: aparece na lista de scripts
+    }
     return true;
 }
 
@@ -371,7 +375,11 @@ void CodePanel::checkSyntax(Tab& tab, bool now) {
         return; // espera parar de digitar
     }
     tab.checkedRevision = tab.doc.revision();
-    const ScriptInfo info = inspectScript(tab.doc.text(), tab.relative);
+    // Enquanto digita, só compila: o texto pela metade nunca roda (um laço no topo do
+    // arquivo não segura o editor). Ao abrir e salvar, confere também o "return" do fim.
+    ScriptInfo info;
+    info.error = now ? inspectScript(tab.doc.text(), tab.relative).error
+                     : checkScriptSyntax(tab.doc.text(), tab.relative);
     tab.syntaxError.reset();
     if (info.error.empty()) {
         return;
@@ -567,10 +575,12 @@ void CodePanel::drawToolbar(Editor& editor) {
         scriptFilter_.clear();
         std::error_code ec;
         const fs::path& root = editor.projectRoot();
+        std::size_t visited = 0;
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-             it != end && !ec; it.increment(ec)) {
+             it != end && !ec && ++visited <= 20000; it.increment(ec)) { // projeto gigante: para no limite
             const std::string name = text::fromPath(it->path().filename());
-            if (it->is_directory(ec) && (name.starts_with('.') || name == "build" || name == "exportado")) {
+            if (it->is_directory(ec) && (project::isIgnoredFolder(name) || name.starts_with('.') ||
+                                         name == "build" || name == "exportado")) {
                 it.disable_recursion_pending();
                 continue;
             }
@@ -916,13 +926,27 @@ void CodePanel::drawCode(Editor& editor, Tab& tab, ImFont* monospace) {
     };
 
     // ---- Foco e mouse --------------------------------------------------------
+    const bool hovered = ImGui::IsWindowHovered() && inner.Contains(io.MousePos);
+    // Como um campo de texto: um clique fora do texto, ou o foco indo para outra janela
+    // (a cena ao apertar F5, por exemplo), devolve o teclado e o mouse ao resto do editor.
+    // Sem isso o texto ficava com o teclado para sempre: W A S D iam para o script e a cena,
+    // a câmera e o jogo não respondiam.
+    if (g.ActiveId == id) {
+        const bool clickedOutside = !hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                                                 ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+                                                 ImGui::IsMouseClicked(ImGuiMouseButton_Middle));
+        if (clickedOutside || g.NavWindow != window) {
+            ImGui::ClearActiveID();
+            dragging_ = gutterDrag_ = false;
+            completion_.open = false;
+        }
+    }
     if (std::exchange(focusCode_, false)) {
         ImGui::FocusWindow(window);
         ImGui::SetActiveID(id, window);
         ImGui::SetFocusID(id, window);
         blinkStart_ = ImGui::GetTime();
     }
-    const bool hovered = ImGui::IsWindowHovered() && inner.Contains(io.MousePos);
     const bool overScrollbar = io.MousePos.x > inner.Max.x - (window->ScrollbarY ? ImGui::GetStyle().ScrollbarSize : 0.0f) ||
                                io.MousePos.y > inner.Max.y - (window->ScrollbarX ? ImGui::GetStyle().ScrollbarSize : 0.0f);
     const bool inGutter = io.MousePos.x < inner.Min.x + gutterWidth;

@@ -606,6 +606,10 @@ TEST_CASE("inspectScript lista propriedades e acusa erros") {
     const ScriptInfo broken = inspectScript("return {", "scripts/x.lua");
     CHECK(broken.error.find("scripts/x.lua:1") != std::string::npos);
 
+    // Só compilar acusa a mesma linha, sem rodar nada (um laço infinito não trava).
+    CHECK(checkScriptSyntax("return {", "scripts/x.lua").find("scripts/x.lua:1") != std::string::npos);
+    CHECK(checkScriptSyntax("while true do end\nreturn {}", "scripts/l.lua").empty());
+
     const ScriptInfo templ = inspectScript(scriptTemplate("Porta"), "scripts/porta.lua");
     CHECK(templ.error.empty());
     CHECK(templ.properties.size() == 1);
