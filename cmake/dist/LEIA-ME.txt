@@ -14,6 +14,18 @@ A/D ou setas andam, Espaço pula, E é a ação. F5 de novo volta a editar.
 Para começar o seu jogo: Arquivo -> Novo projeto...
 Para gerar o jogo para os jogadores: Arquivo -> Exportar jogo... (Ctrl+Shift+E)
 
+Aviso "O Windows protegeu o computador"
+---------------------------------------
+O SmartScreen avisa ao abrir qualquer programa baixado da internet que ainda não tem
+assinatura digital de um fornecedor conhecido. Não é vírus nem erro da engine.
+Para não ver o aviso em nenhum arquivo da pasta:
+  1. Antes de descompactar, clique com o botão direito no .zip -> Propriedades.
+  2. Embaixo, marque "Desbloquear" e clique em OK.
+  3. Descompacte de novo, por cima ou em outra pasta.
+Ou, no aviso, clique em "Mais informações" -> "Executar assim mesmo".
+Se o zip foi descompactado sem desbloquear, rode no PowerShell, dentro da pasta:
+  Get-ChildItem -Recurse | Unblock-File
+
 Requisitos
 ----------
   - Windows 10 ou 11 (64 bits) ou Linux x64

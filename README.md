@@ -42,6 +42,21 @@ Não é preciso instalar nada, nem o Visual C++ Redistributable: a pasta abre de
 lugar. Na primeira vez, o editor abre a demo. É preciso uma placa de vídeo com Vulkan e o
 driver atualizado.
 
+**Aviso "O Windows protegeu o computador":** é o SmartScreen. Ele avisa ao abrir qualquer
+`.exe` baixado da internet sem assinatura digital de um fornecedor conhecido; não é erro da
+engine. Para não ver o aviso, **antes de descompactar** clique com o botão direito no
+`.zip` → **Propriedades** → marque **Desbloquear** → **OK**, e então descompacte. Assim
+nenhum arquivo da pasta fica marcado como "veio da internet", nem o player copiado para os
+jogos exportados. Se já descompactou, rode `Get-ChildItem -Recurse | Unblock-File` no
+PowerShell, dentro da pasta. Outra saída é clicar em **Mais informações → Executar assim
+mesmo** no aviso. Um build compilado no seu próprio PC não mostra o aviso.
+
+O aviso só some para todo mundo quando o `.exe` é assinado com um certificado de
+assinatura de código (pago, emitido no nome de quem publica). A assinatura troca
+"Fornecedor desconhecido" pelo nome de quem publica. Mesmo assinado, um programa novo
+ainda pode mostrar o aviso por um tempo, até o Windows ver muitos downloads dele. Este é o
+caminho para quem vai entregar jogos a jogadores.
+
 Para gerar o mesmo pacote a partir de um build seu:
 
 ```bash
