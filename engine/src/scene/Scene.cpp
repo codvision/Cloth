@@ -96,6 +96,12 @@ Entity Scene::duplicateEntity(Entity source) {
                 camera->target = it->second;
             }
         }
+        // Junta presa a algo copiado junto: a cópia prende na cópia.
+        if (auto* joint = registry_.try_get<JointComponent>(copies[i])) {
+            if (const auto it = remap.find(joint->connectedTo); it != remap.end()) {
+                joint->connectedTo = it->second;
+            }
+        }
     }
 
     // Coloca as cópias logo depois da subárvore original.
@@ -318,7 +324,7 @@ void Scene::endPlay() {
     physics_.reset();
     registry_.clear<CharacterStateComponent, InterpolationComponent, CameraStateComponent,
                     AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent,
-                    TriggerStateComponent>();
+                    TriggerStateComponent, JointStateComponent>();
 }
 
 void Scene::update(float dt, const PlayerInput& input) {

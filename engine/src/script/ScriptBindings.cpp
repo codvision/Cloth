@@ -211,6 +211,52 @@ int entityApplyImpulse(lua_State* L) {
     return 0;
 }
 
+// Juntas: ângulo (graus), força (N), quebra e motor. Sem junta: 0, false, nada acontece.
+int entityJointAngle(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* state = entity.tryGet<JointStateComponent>();
+    lua_pushnumber(L, state ? state->angle : 0.0);
+    return 1;
+}
+
+int entityJointForce(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* state = entity.tryGet<JointStateComponent>();
+    lua_pushnumber(L, state && state->active ? state->force : 0.0);
+    return 1;
+}
+
+int entityJointBroken(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const auto* state = entity.tryGet<JointStateComponent>();
+    lua_pushboolean(L, state && state->broken);
+    return 1;
+}
+
+// e:breakJoint(): solta a junta no próximo passo (onJointBreak é chamado como se arrebentasse).
+int entityBreakJoint(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* state = entity.tryGet<JointStateComponent>()) {
+        state->broken = true;
+    }
+    return 0;
+}
+
+// e:setMotor(velocidade [, força]): graus por segundo e N·m. Sem força, usa a do inspetor
+// (ou 1000 N·m se a junta estava sem motor). setMotor(0, 0) desliga.
+int entitySetMotor(lua_State* L) {
+    Entity entity = checkEntity(L, 1);
+    if (auto* joint = entity.tryGet<JointComponent>()) {
+        joint->motorSpeed = checkFloat(L, 2);
+        if (!lua_isnoneornil(L, 3)) {
+            joint->motorTorque = std::max(checkFloat(L, 3), 0.0f);
+        } else if (joint->motorTorque <= 0.0f) {
+            joint->motorTorque = 1000.0f;
+        }
+    }
+    return 0;
+}
+
 int entityGrounded(lua_State* L) {
     const Entity entity = checkEntity(L, 1);
     const auto* character = entity.tryGet<CharacterStateComponent>();
@@ -891,6 +937,11 @@ void registerApi(lua_State* L) {
         {"setVelocity", entitySetVelocity},
         {"applyImpulse", entityApplyImpulse},
         {"grounded", entityGrounded},
+        {"jointAngle", entityJointAngle},
+        {"jointForce", entityJointForce},
+        {"jointBroken", entityJointBroken},
+        {"breakJoint", entityBreakJoint},
+        {"setMotor", entitySetMotor},
         {"parent", entityParent},
         {"children", entityChildren},
         {"child", entityChild},

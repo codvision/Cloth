@@ -997,3 +997,42 @@ TEST_CASE("gatilho é salvo e lido") {
     CHECK(read.target == TriggerTarget::Anything);
     CHECK(read.once);
 }
+
+TEST_CASE("scripts leem e controlam juntas; onJointBreak avisa uma vez") {
+    FakeProject project;
+    project.write("scripts/alavanca.lua", R"(
+local A = {}
+function A:start() self.quebras = 0; self.entity:setMotor(90, 100000) end
+function A:onJointBreak(outro) self.quebras = self.quebras + 1; self.outro = outro end
+function A:update(dt)
+    local e = self.entity
+    if e:jointAngle() > 45 and not self.parou then
+        self.parou = true
+        e:setMotor(0)
+    end
+    if self.parou and not self.cortou then
+        self.cortou = true
+        self.forca = e:jointForce()
+        e:breakJoint()
+    end
+    local outro = self.outro and self.outro:name() or "mundo"
+    e:setName(self.quebras .. ":" .. tostring(e:jointBroken()) .. ":" .. outro)
+end
+return A
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    scene.physicsSettings().gravity = {0, 0, 0};
+    Entity lever = addScripted(scene, "Alavanca", "scripts/alavanca.lua", {0, 0, 2});
+    lever.get<TransformComponent>().scale = {2, 0.2f, 0.2f};
+    lever.add<BoxColliderComponent>();
+    lever.add<RigidBodyComponent>();
+    lever.add<JointComponent>();
+    scene.beginPlay();
+    run(scene, 90);
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(lever.name() == "1:true:mundo");
+    CHECK(lever.get<JointComponent>().motorTorque == doctest::Approx(100000.0f)); // setMotor(0) manteve a força
+    CHECK(lever.get<JointStateComponent>().angle > 45.0f);
+    CHECK(scene.physics()->jointCount() == 0);
+}

@@ -735,16 +735,69 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         const ImU32 color = ui::color(green, alpha);
         box3(center, axes, color, isSelected || occupied ? 1.8f : 1.0f);
     };
+    // Juntas: ponto laranja na âncora, linha até o outro lado (ou o ponto do mundo) e, na
+    // dobradiça selecionada, o eixo com um círculo de giro. No jogo, usa as pontas reais.
+    const auto drawJoint = [&](Entity entity, bool isSelected) {
+        const auto* joint = entity.tryGet<JointComponent>();
+        if (!joint) {
+            return;
+        }
+        const auto* state = entity.tryGet<JointStateComponent>();
+        if (state && state->broken) {
+            return; // arrebentou: não há mais junta
+        }
+        const glm::mat4 world = scene.worldMatrix(entity.handle());
+        const bool live = state && state->active;
+        const glm::vec3 point = live ? state->point : glm::vec3(world * glm::vec4(joint->anchor, 1.0f));
+        Entity other = scene.findById(joint->connectedTo);
+        std::optional<glm::vec3> otherPoint;
+        if (live) {
+            otherPoint = state->otherPoint;
+        } else if (joint->type == JointType::Distance) {
+            otherPoint = other ? glm::vec3(scene.worldMatrix(other.handle()) * glm::vec4(joint->connectedAnchor, 1.0f))
+                               : point + joint->connectedAnchor;
+        } else if (other) {
+            otherPoint = scene.worldPosition(other.handle());
+        }
+        const float alpha = isSelected ? 0.95f : 0.45f;
+        const ImU32 orange = ui::color({1.0f, 0.62f, 0.22f, 1.0f}, alpha);
+        if (otherPoint && glm::distance(point, *otherPoint) > 1e-4f) {
+            const bool rope = joint->type == JointType::Distance;
+            line3(point, *otherPoint, rope ? orange : ui::color({1.0f, 0.62f, 0.22f, 1.0f}, alpha * 0.5f),
+                  rope ? 2.0f : 1.0f);
+            if (rope || !other) {
+                if (const auto p = toScreen(*otherPoint)) {
+                    dl->AddRectFilled(*p - ImVec2(s * 0.12f, s * 0.12f), *p + ImVec2(s * 0.12f, s * 0.12f), orange);
+                }
+            }
+        }
+        if (isSelected && joint->type == JointType::Hinge) {
+            const glm::vec3 local = glm::length(joint->axis) > 1e-6f ? glm::normalize(joint->axis) : glm::vec3(0, 1, 0);
+            glm::vec3 axis = glm::vec3(world * glm::vec4(local, 0.0f));
+            axis = glm::length(axis) > 1e-6f ? glm::normalize(axis) : glm::vec3(0, 1, 0);
+            const glm::vec3 u = glm::normalize(
+                glm::cross(axis, std::abs(axis.z) > 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 0, 1)));
+            const glm::vec3 v = glm::cross(axis, u);
+            line3(point - axis * 0.5f, point + axis * 0.5f, orange, 2.0f);
+            circle3(point, u, v, 0.3f, orange, 1.5f);
+        }
+        if (const auto p = toScreen(point)) {
+            dl->AddCircleFilled(*p, s * (isSelected ? 0.2f : 0.14f), ui::color({0.08f, 0.09f, 0.11f, 0.85f}));
+            dl->AddCircleFilled(*p, s * (isSelected ? 0.14f : 0.09f), orange);
+        }
+    };
     for (entt::entity handle : scene.entities()) {
         Entity entity = scene.wrap(handle);
         if (entity != selected) {
             drawCameraZone(entity, false);
             drawTrigger(entity, false);
+            drawJoint(entity, false);
         }
     }
     if (selected) {
         drawCameraZone(selected, true);
         drawTrigger(selected, true);
+        drawJoint(selected, true);
     }
     if (editor.tools().showColliders) {
         for (entt::entity handle : scene.entities()) {
@@ -800,7 +853,7 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         const bool sound = entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>();
         const bool empty = !light && !spot && !camera && !sound && !entity.has<MeshRendererComponent>() &&
                            !entity.has<CharacterControllerComponent>() && !entity.has<CameraZoneComponent>() &&
-                           !entity.has<TriggerComponent>();
+                           !entity.has<TriggerComponent>() && !entity.has<JointComponent>();
         if (!light && !spot && !camera && !sound && !empty) {
             continue;
         }

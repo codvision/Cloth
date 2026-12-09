@@ -690,6 +690,108 @@ void drawComponent(DrawContext& ctx, TriggerComponent& c) {
     ImGui::PopTextWrapPos();
 }
 
+bool hasCollider(const Entity& e) {
+    return e.has<BoxColliderComponent>() || e.has<SphereColliderComponent>() || e.has<CapsuleColliderComponent>();
+}
+
+void drawComponent(DrawContext& ctx, JointComponent& c) {
+    Editor& ed = ctx.editor;
+    Scene& scene = ed.scene();
+    constexpr const char* kUndo = "Ajustar junta";
+    // O corpo preso é o da entidade ou o do pai mais próximo com colisor.
+    Entity owner = ctx.entity;
+    while (owner && !hasCollider(owner)) {
+        owner = scene.wrap(scene.parentOf(owner.handle()));
+    }
+    if (!owner) {
+        ImGui::TextColored(theme::kWarning, "Sem corpo: adicione um colisor e um corpo dinâmico.");
+    } else if (owner != ctx.entity) {
+        ImGui::TextDisabled("Prende o corpo de \"%s\".", owner.name().c_str());
+    }
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Tipo", "Dobradiça gira num eixo (portas, alavancas, tábuas). Bola gira para todo lado "
+                                "(correntes, pêndulos). Corda segura a distância. Solda gruda os dois.");
+        if (ImGui::BeginCombo("##tipo", jointTypeLabel(c.type))) {
+            for (const JointType type : {JointType::Hinge, JointType::Point, JointType::Distance, JointType::Fixed}) {
+                if (ImGui::Selectable(jointTypeLabel(type), type == c.type) && type != c.type) {
+                    ed.execute("Mudar tipo de junta", [&] { c.type = type; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::propertyRow("Presa em", "O outro corpo. Nenhum = preso no mundo (no lugar onde está).");
+        Entity connected = scene.findById(c.connectedTo);
+        if (ImGui::BeginCombo("##presa", connected ? connected.name().c_str() : "(mundo)")) {
+            if (ImGui::Selectable("(mundo)", !connected)) {
+                ed.execute("Prender junta no mundo", [&] { c.connectedTo = UUID::null(); });
+            }
+            for (entt::entity handle : scene.entities()) {
+                Entity candidate = scene.wrap(handle);
+                if (candidate == ctx.entity || candidate == owner || !hasCollider(candidate)) {
+                    continue;
+                }
+                ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
+                if (ImGui::Selectable(candidate.name().c_str(), candidate == connected)) {
+                    const UUID id = candidate.id();
+                    ed.execute("Prender junta", [&] { c.connectedTo = id; });
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ui::vec3Property(ed, "Âncora", c.anchor, 0.02f, kUndo);
+        ImGui::SetItemTooltip("Ponto da junta, local à entidade (gira e cresce com ela).");
+        if (c.type == JointType::Distance) {
+            ui::vec3Property(ed, "Outra ponta", c.connectedAnchor, 0.02f, kUndo);
+            ImGui::SetItemTooltip(connected ? "Ponto local ao outro corpo."
+                                            : "Onde a corda está presa no mundo, a partir da âncora.");
+            ui::floatProperty(ed, "Comprimento", c.maxDistance, 0.02f, 0.0f, 1000.0f, kUndo, "%.2f m",
+                              "Até onde a corda estica. 0 = a distância entre as pontas no começo do jogo.");
+            ui::floatProperty(ed, "Mínimo", c.minDistance, 0.02f, 0.0f, 1000.0f, kUndo, "%.2f m",
+                              "Até onde as pontas se aproximam (0 = corda frouxa; igual ao comprimento = barra).");
+            ui::floatProperty(ed, "Elástico", c.spring, 0.05f, 0.0f, 30.0f, kUndo, "%.2f Hz",
+                              "0 = corda firme. Acima de 0 estica e volta (bungee), em oscilações por segundo.");
+        }
+        if (c.type == JointType::Hinge) {
+            ui::vec3Property(ed, "Eixo", c.axis, 0.02f, kUndo);
+            ImGui::SetItemTooltip("Eixo local de giro. Y (0, 1, 0) gira no plano da tela, visto de lado.");
+            ui::checkboxProperty(ed, "Limitar ângulo", c.limitAngle, kUndo,
+                                 "Gira só entre o mínimo e o máximo (alavancas, portas que batem no batente).");
+            if (c.limitAngle) {
+                ui::floatProperty(ed, "Ângulo mínimo", c.minAngle, 0.5f, -180.0f, 0.0f, kUndo, "%.0f°");
+                ui::floatProperty(ed, "Ângulo máximo", c.maxAngle, 0.5f, 0.0f, 180.0f, kUndo, "%.0f°");
+            }
+            ui::floatProperty(ed, "Atrito", c.friction, 0.5f, 0.0f, 100000.0f, kUndo, "%.0f N·m",
+                              "Força que segura a dobradiça parada: alavancas que ficam onde foram deixadas.");
+            ui::floatProperty(ed, "Motor: força", c.motorTorque, 1.0f, 0.0f, 1000000.0f, kUndo, "%.0f N·m",
+                              "0 = sem motor. Com força, gira sozinha (moinhos, engrenagens, pontes levadiças).");
+            if (c.motorTorque > 0.0f) {
+                ui::floatProperty(ed, "Motor: velocidade", c.motorSpeed, 1.0f, -3600.0f, 3600.0f, kUndo, "%.0f°/s",
+                                  "Velocidade de giro. 0 com força = trava no lugar.");
+            }
+        }
+        ui::floatProperty(ed, "Arrebenta com", c.breakForce, 10.0f, 0.0f, 10000000.0f, kUndo, "%.0f N",
+                          "Força que quebra a junta (0 = nunca). Uma caixa de 20 kg pendurada puxa ~400 N.");
+        ui::checkboxProperty(ed, "Batem entre si", c.collideConnected, kUndo,
+                             "Os dois corpos presos colidem um com o outro. Desligado, tábuas vizinhas "
+                             "podem se encostar na dobradiça sem tremer.");
+        ui::endProperties();
+    }
+    if (const auto* state = ctx.entity.tryGet<JointStateComponent>(); state && scene.isPlaying()) {
+        if (state->broken) {
+            ImGui::TextColored(theme::kWarning, "Arrebentou.");
+        } else if (!state->active) {
+            ImGui::TextColored(theme::kWarning, "Inativa: precisa de um corpo dinâmico de um dos lados.");
+        } else if (c.type == JointType::Hinge) {
+            ImGui::TextDisabled("Ângulo %.0f°  ·  força %.0f N", state->angle, state->force);
+        } else if (c.type == JointType::Distance) {
+            ImGui::TextDisabled("Distância %.2f m  ·  força %.0f N", state->distance, state->force);
+        } else {
+            ImGui::TextDisabled("Força %.0f N", state->force);
+        }
+    }
+}
+
 // "velocidade_max" -> "Velocidade max"
 std::string prettyName(const std::string& name) {
     std::string out = name;

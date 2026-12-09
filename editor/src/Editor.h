@@ -48,11 +48,15 @@ enum class EntityPreset {
     Spotlight,
     CameraZone,
     Trigger,
+    Bridge,
+    Rope,
+    Lever,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
+    EntityPreset::Bridge,    EntityPreset::Rope,     EntityPreset::Lever,
     EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };

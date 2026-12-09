@@ -115,6 +115,24 @@ function Jogador:onTriggerEnter(area)  -- esta entidade entrou num gatilho
 end
 function Jogador:onTriggerExit(area)   -- saiu de um gatilho
 end
+
+function Corda:onJointBreak(outro) -- a junta desta entidade arrebentou
+end
+```
+
+Uma alavanca que abre uma porta quando o jogador a empurra até o fim:
+
+```lua
+local Alavanca = { properties = { porta = "Porta" } }
+
+function Alavanca:update(dt)
+    if not self.aberta and self.entity:jointAngle() > 35 then
+        self.aberta = true
+        scene.find(self.porta):script():abrir()
+    end
+end
+
+return Alavanca
 ```
 
 - `outro` e `area` são entidades: `outro:name()`, `outro == scene.find("Jogador")`.
@@ -133,6 +151,9 @@ end
   inicial já vem com `onEnter` e `onExit`.
 - Os eventos chegam no passo seguinte ao da física, antes do `update`. Um evento pode
   apagar entidades: o resto dos eventos continua.
+- **onJointBreak(outro)** chega no script da entidade com Junta quando ela arrebenta
+  (passou da força **Arrebenta com**) ou quando um script chama `e:breakJoint()`.
+  `outro` é o corpo que estava preso, ou `nil` se era o mundo.
 - Para perguntar em vez de esperar o evento:
   - `e:touching()` devolve a lista do que está encostado agora.
   - `e:isTouching(outra)` diz se está encostada na outra.
@@ -199,6 +220,11 @@ Convenções:
 | `e:velocity()`, `e:setVelocity(vx, vy [, vz])` | Velocidade (3 valores) de um corpo dinâmico ou do personagem. Sem `vz`, mantém a vertical. `vz` positivo no personagem funciona como um trampolim |
 | `e:applyImpulse(ix, iy, iz)` | Impulso (N·s) num corpo dinâmico: empurrões, explosões |
 | `e:grounded()` | Personagem apoiado no chão |
+| `e:jointAngle()` | Ângulo da dobradiça em graus (0 no começo do jogo) |
+| `e:jointForce()` | Força que a junta faz agora, em N |
+| `e:jointBroken()` | A junta arrebentou (ou foi solta)? |
+| `e:breakJoint()` | Solta a junta: corta a corda, derruba a ponte. Chama `onJointBreak` |
+| `e:setMotor(velocidade [, força])` | Motor da dobradiça em graus/s e N·m. Sem força, usa a do inspetor (ou 1000). `setMotor(0)` trava; `setMotor(0, 0)` desliga |
 | `e:parent()`, `e:children()`, `e:child(nome)` | Hierarquia (`child` procura em todos os descendentes) |
 | `e:destroy()` | Exclui a entidade e os filhos no fim do passo |
 | `e:script()` | Instância do script da entidade: `scene.find("Porta"):script():abrir()` |

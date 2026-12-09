@@ -26,6 +26,10 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -139,6 +143,18 @@ struct BodyRecord {
     std::uint64_t seen = 0;
 };
 
+struct JointRecord {
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+    std::vector<float> signature; // muda = recria a junta
+    JPH::BodyID bodyA;
+    JPH::BodyID bodyB; // inválido = mundo
+    entt::entity entityA = entt::null;
+    entt::entity entityB = entt::null;
+    JointType type = JointType::Hinge;
+    glm::vec3 worldAnchorB{0.0f}; // corda presa no mundo
+    std::uint64_t seen = 0;
+};
+
 struct CharacterRecord {
     JPH::Ref<JPH::CharacterVirtual> character;
     std::vector<float> signature;
@@ -173,6 +189,18 @@ EntityPair orderedPair(entt::entity a, entt::entity b) {
 // personagem. O sistema de tarefas é de uma thread só; o mutex é só por garantia.
 class ContactRecorder final : public JPH::ContactListener {
 public:
+    // Corpos presos por uma junta não batem um no outro (tábuas vizinhas de uma ponte se
+    // encostam na dobradiça).
+    JPH::ValidateResult OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg,
+                                          const JPH::CollideShapeResult&) override {
+        if (ignored.empty()) {
+            return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+        }
+        const EntityPair pair = orderedPair(fromUserData(a.GetUserData()), fromUserData(b.GetUserData()));
+        return ignored.contains(pair) ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
+                                      : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+
     void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
                         JPH::ContactSettings&) override {
         record(a, b);
@@ -201,11 +229,35 @@ private:
         pairs_.push_back(orderedPair(ea, eb));
     }
 
+public:
+    std::multiset<EntityPair> ignored; // duas juntas podem prender o mesmo par
+
+private:
     std::mutex mutex_;
     std::vector<EntityPair> pairs_;
 };
 
 } // namespace
+
+const char* jointTypeKey(JointType type) {
+    switch (type) {
+    case JointType::Hinge: return "hinge";
+    case JointType::Fixed: return "fixed";
+    case JointType::Distance: return "distance";
+    case JointType::Point: return "point";
+    }
+    return "hinge";
+}
+
+const char* jointTypeLabel(JointType type) {
+    switch (type) {
+    case JointType::Hinge: return "Dobradiça";
+    case JointType::Fixed: return "Solda";
+    case JointType::Distance: return "Corda";
+    case JointType::Point: return "Bola";
+    }
+    return "Dobradiça";
+}
 
 const char* bodyTypeKey(BodyType type) {
     switch (type) {
@@ -233,8 +285,9 @@ struct PhysicsWorld::Impl {
     std::unique_ptr<JPH::TempAllocatorImpl> temp;
     std::unique_ptr<JPH::JobSystemSingleThreaded> jobs;
     std::unique_ptr<JPH::PhysicsSystem> system;
-    // Depois do system: são destruídos antes dele.
+    // Depois do system: são destruídos antes dele. As juntas antes dos corpos.
     std::unordered_map<entt::entity, BodyRecord> bodies;
+    std::unordered_map<entt::entity, JointRecord> joints;
     std::unordered_map<entt::entity, CharacterRecord> characters;
     std::uint64_t frame = 0;
     bool optimized = false;
@@ -255,8 +308,33 @@ struct PhysicsWorld::Impl {
 
     JPH::BodyInterface& bodyInterface() { return system->GetBodyInterface(); }
 
+    void destroy(JointRecord& record) {
+        if (record.constraint != nullptr) {
+            system->RemoveConstraint(record.constraint);
+            record.constraint = nullptr;
+            // Corpos parados não percebem que ficaram soltos.
+            for (const JPH::BodyID& body : {record.bodyA, record.bodyB}) {
+                if (!body.IsInvalid()) {
+                    bodyInterface().ActivateBody(body);
+                }
+            }
+            if (record.entityA != entt::null && record.entityB != entt::null) {
+                const auto it = contacts.ignored.find(orderedPair(record.entityA, record.entityB));
+                if (it != contacts.ignored.end()) {
+                    contacts.ignored.erase(it);
+                }
+            }
+        }
+    }
+
     void destroy(BodyRecord& record) {
         if (!record.body.IsInvalid()) {
+            // As juntas guardam ponteiros para o corpo: saem antes dele.
+            for (auto& [e, joint] : joints) {
+                if (joint.constraint != nullptr && (joint.bodyA == record.body || joint.bodyB == record.body)) {
+                    destroy(joint);
+                }
+            }
             bodyInterface().RemoveBody(record.body);
             bodyInterface().DestroyBody(record.body);
         }
@@ -395,6 +473,11 @@ struct PhysicsWorld::Impl {
                                                                                    : JPH::EActivation::Activate);
     }
 
+    entt::entity bodyOwner(const Scene& scene, entt::entity e) const;
+    void syncJoints(Scene& scene);
+    void createJoint(Scene& scene, entt::entity e, const JointComponent& joint, JointRecord& record);
+    void readJoints(Scene& scene, float dt);
+
     JPH::CharacterVirtual& characterFor(entt::entity e, const CharacterControllerComponent& controller,
                                         const CharacterCapsule& capsule, const glm::vec3& position) {
         CharacterRecord& record = characters[e];
@@ -458,6 +541,10 @@ PhysicsWorld::~PhysicsWorld() {
     Impl& self = *impl_;
     self.system->SetContactListener(nullptr);
     self.characters.clear();
+    for (auto& [e, record] : self.joints) {
+        self.destroy(record);
+    }
+    self.joints.clear();
     for (auto& [e, record] : self.bodies) {
         self.destroy(record);
     }
@@ -531,6 +618,11 @@ std::size_t PhysicsWorld::bodyCount() const {
     return impl_->bodies.size() + impl_->characters.size();
 }
 
+std::size_t PhysicsWorld::jointCount() const {
+    return static_cast<std::size_t>(std::count_if(impl_->joints.begin(), impl_->joints.end(),
+                                                  [](const auto& entry) { return entry.second.constraint != nullptr; }));
+}
+
 void PhysicsWorld::setGravity(const glm::vec3& gravity) {
     impl_->settings.gravity = gravity;
     impl_->system->SetGravity(toJ(gravity));
@@ -544,6 +636,245 @@ void PhysicsWorld::setGravity(const glm::vec3& gravity) {
 
 glm::vec3 PhysicsWorld::gravity() const {
     return impl_->settings.gravity;
+}
+
+// O corpo que a junta da entidade prende: o dela ou o do pai mais próximo que tenha um.
+entt::entity PhysicsWorld::Impl::bodyOwner(const Scene& scene, entt::entity e) const {
+    while (e != entt::null) {
+        const auto it = bodies.find(e);
+        if (it != bodies.end() && !it->second.body.IsInvalid()) {
+            return e;
+        }
+        e = scene.parentOf(e);
+    }
+    return entt::null;
+}
+
+namespace {
+// Assinatura do que exige recriar a junta (motor, atrito e força de quebra mudam ao vivo).
+std::vector<float> jointSignature(const JointComponent& joint) {
+    std::vector<float> s{static_cast<float>(joint.type),
+                         joint.anchor.x,
+                         joint.anchor.y,
+                         joint.anchor.z,
+                         joint.connectedAnchor.x,
+                         joint.connectedAnchor.y,
+                         joint.connectedAnchor.z,
+                         joint.axis.x,
+                         joint.axis.y,
+                         joint.axis.z,
+                         joint.limitAngle ? 1.0f : 0.0f,
+                         joint.minAngle,
+                         joint.maxAngle,
+                         joint.minDistance,
+                         joint.maxDistance,
+                         joint.spring,
+                         joint.collideConnected ? 1.0f : 0.0f};
+    for (float& v : s) {
+        v = std::round(v * 1e4f) / 1e4f;
+    }
+    return s;
+}
+
+// Ponto da junta no mundo, nas coordenadas de um dos corpos (o mundo tem a identidade).
+glm::vec3 constraintPoint(const JPH::TwoBodyConstraint& constraint, bool first) {
+    const JPH::Body& body = first ? *constraint.GetBody1() : *constraint.GetBody2();
+    const JPH::Mat44 local = first ? constraint.GetConstraintToBody1Matrix() : constraint.GetConstraintToBody2Matrix();
+    return toGlm(JPH::Vec3((body.GetCenterOfMassTransform() * local).GetTranslation()));
+}
+} // namespace
+
+void PhysicsWorld::Impl::createJoint(Scene& scene, entt::entity e, const JointComponent& joint, JointRecord& record) {
+    const glm::mat4 world = scene.worldMatrix(e, false);
+    const glm::vec3 point = glm::vec3(world * glm::vec4(joint.anchor, 1.0f));
+    const Pose pose = poseOf(world);
+
+    // O outro lado (ou o mundo) é o corpo 1: o ângulo da dobradiça é o desta entidade.
+    JPH::Ref<JPH::TwoBodyConstraintSettings> jointSettings;
+    switch (joint.type) {
+    case JointType::Hinge: {
+        auto* hinge = new JPH::HingeConstraintSettings();
+        hinge->mSpace = JPH::EConstraintSpace::WorldSpace;
+        hinge->mPoint1 = hinge->mPoint2 = toJR(point);
+        const glm::vec3 local = glm::length(joint.axis) > 1e-6f ? glm::normalize(joint.axis) : glm::vec3(0, 1, 0);
+        const glm::vec3 axis = glm::normalize(pose.rotation * local);
+        const glm::vec3 normal = glm::normalize(
+            glm::cross(axis, std::abs(axis.z) < 0.9f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
+        hinge->mHingeAxis1 = hinge->mHingeAxis2 = toJ(axis);
+        hinge->mNormalAxis1 = hinge->mNormalAxis2 = toJ(normal);
+        if (joint.limitAngle) {
+            hinge->mLimitsMin = glm::radians(std::clamp(joint.minAngle, -180.0f, 0.0f));
+            hinge->mLimitsMax = glm::radians(std::clamp(joint.maxAngle, 0.0f, 180.0f));
+        }
+        jointSettings = hinge;
+        break;
+    }
+    case JointType::Fixed: {
+        auto* fixed = new JPH::FixedConstraintSettings();
+        fixed->mSpace = JPH::EConstraintSpace::WorldSpace;
+        fixed->mPoint1 = fixed->mPoint2 = toJR(point);
+        jointSettings = fixed;
+        break;
+    }
+    case JointType::Point: {
+        auto* ball = new JPH::PointConstraintSettings();
+        ball->mSpace = JPH::EConstraintSpace::WorldSpace;
+        ball->mPoint1 = ball->mPoint2 = toJR(point);
+        jointSettings = ball;
+        break;
+    }
+    case JointType::Distance: {
+        glm::vec3 other = point + joint.connectedAnchor;
+        if (!joint.connectedTo.isNull()) {
+            if (const Entity connected = scene.findById(joint.connectedTo)) {
+                other = glm::vec3(scene.worldMatrix(connected.handle(), false) * glm::vec4(joint.connectedAnchor, 1.0f));
+            }
+        }
+        auto* rope = new JPH::DistanceConstraintSettings();
+        rope->mSpace = JPH::EConstraintSpace::WorldSpace;
+        rope->mPoint1 = toJR(other);
+        rope->mPoint2 = toJR(point);
+        const float initial = glm::distance(point, other);
+        rope->mMaxDistance = joint.maxDistance > 0.0f ? joint.maxDistance : initial;
+        rope->mMinDistance = std::clamp(joint.minDistance, 0.0f, rope->mMaxDistance);
+        if (joint.spring > 0.0f) {
+            rope->mLimitsSpringSettings.mFrequency = joint.spring;
+            rope->mLimitsSpringSettings.mDamping = 0.3f;
+        }
+        record.worldAnchorB = other;
+        jointSettings = rope;
+        break;
+    }
+    }
+
+    record.constraint = bodyInterface().CreateConstraint(jointSettings, record.bodyB, record.bodyA);
+    if (record.constraint == nullptr) {
+        return;
+    }
+    system->AddConstraint(record.constraint);
+    for (const JPH::BodyID& body : {record.bodyA, record.bodyB}) {
+        if (!body.IsInvalid()) {
+            bodyInterface().ActivateBody(body);
+        }
+    }
+    if (record.entityA != entt::null && record.entityB != entt::null) {
+        contacts.ignored.insert(orderedPair(record.entityA, record.entityB));
+    }
+}
+
+void PhysicsWorld::Impl::syncJoints(Scene& scene) {
+    entt::registry& registry = scene.registry();
+    for (auto [e, joint] : registry.view<JointComponent>().each()) {
+        auto& state = registry.get_or_emplace<JointStateComponent>(e);
+        JointRecord& record = joints[e];
+        record.seen = frame;
+        state.active = false;
+        if (state.broken) {
+            destroy(record);
+            continue;
+        }
+        const entt::entity a = bodyOwner(scene, e);
+        entt::entity b = entt::null;
+        if (!joint.connectedTo.isNull()) {
+            if (const Entity other = scene.findById(joint.connectedTo)) {
+                b = bodyOwner(scene, other.handle());
+            }
+        }
+        const auto moves = [this](entt::entity owner) {
+            return owner != entt::null && bodies.at(owner).type == BodyType::Dynamic;
+        };
+        // Sem corpo, preso nele mesmo ou entre dois corpos que não se movem: não há o que prender.
+        if (a == entt::null || a == b || (!moves(a) && !moves(b))) {
+            destroy(record);
+            continue;
+        }
+        const JPH::BodyID bodyA = bodies.at(a).body;
+        const JPH::BodyID bodyB = b != entt::null ? bodies.at(b).body : JPH::BodyID();
+        std::vector<float> signature = jointSignature(joint);
+        if (record.constraint == nullptr || record.signature != signature || record.bodyA != bodyA ||
+            record.bodyB != bodyB) {
+            destroy(record);
+            record.bodyA = bodyA;
+            record.bodyB = bodyB;
+            record.entityA = a;
+            record.entityB = joint.collideConnected ? entt::null : b;
+            record.type = joint.type;
+            record.signature = std::move(signature);
+            createJoint(scene, e, joint, record);
+            if (record.constraint == nullptr) {
+                continue;
+            }
+        }
+        if (record.type == JointType::Hinge) {
+            auto& hinge = static_cast<JPH::HingeConstraint&>(*record.constraint);
+            hinge.SetMaxFrictionTorque(std::max(joint.friction, 0.0f));
+            if (joint.motorTorque > 0.0f) {
+                hinge.GetMotorSettings().SetTorqueLimit(joint.motorTorque);
+                hinge.SetMotorState(JPH::EMotorState::Velocity);
+                hinge.SetTargetAngularVelocity(glm::radians(joint.motorSpeed));
+                if (std::abs(joint.motorSpeed) > 1e-4f) {
+                    bodyInterface().ActivateBody(bodyA); // corpo parado não sente o motor
+                }
+            } else {
+                hinge.SetMotorState(JPH::EMotorState::Off);
+            }
+        }
+        state.active = true;
+    }
+
+    // Junta removida (ou a entidade): sai da física.
+    for (auto it = joints.begin(); it != joints.end();) {
+        if (!registry.valid(it->first) || it->second.seen != frame) {
+            destroy(it->second);
+            it = joints.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+// Depois do passo: ângulo, distância e força de cada junta; as que passaram da força de
+// quebra arrebentam (o script recebe onJointBreak).
+void PhysicsWorld::Impl::readJoints(Scene& scene, float dt) {
+    entt::registry& registry = scene.registry();
+    const float solveDt = dt / static_cast<float>(std::clamp(settings.subSteps, 1, 8));
+    for (auto& [e, record] : joints) {
+        if (record.constraint == nullptr || !registry.valid(e)) {
+            continue;
+        }
+        auto* state = registry.try_get<JointStateComponent>(e);
+        const auto* joint = registry.try_get<JointComponent>(e);
+        if (state == nullptr || joint == nullptr) {
+            continue;
+        }
+        float impulse = 0.0f;
+        switch (record.type) {
+        case JointType::Hinge: {
+            const auto& hinge = static_cast<const JPH::HingeConstraint&>(*record.constraint);
+            impulse = hinge.GetTotalLambdaPosition().Length();
+            state->angle = glm::degrees(hinge.GetCurrentAngle());
+            break;
+        }
+        case JointType::Fixed:
+            impulse = static_cast<const JPH::FixedConstraint&>(*record.constraint).GetTotalLambdaPosition().Length();
+            break;
+        case JointType::Point:
+            impulse = static_cast<const JPH::PointConstraint&>(*record.constraint).GetTotalLambdaPosition().Length();
+            break;
+        case JointType::Distance:
+            impulse = std::abs(static_cast<const JPH::DistanceConstraint&>(*record.constraint).GetTotalLambdaPosition());
+            break;
+        }
+        state->otherPoint = constraintPoint(*record.constraint, true);
+        state->point = constraintPoint(*record.constraint, false);
+        state->distance = glm::distance(state->point, state->otherPoint);
+        state->force = solveDt > 0.0f ? impulse / solveDt : 0.0f;
+        if (joint->breakForce > 0.0f && state->force > joint->breakForce) {
+            destroy(record);
+            state->broken = true;
+            state->active = false;
+        }
+    }
 }
 
 void PhysicsWorld::sync(Scene& scene, float dt) {
@@ -635,6 +966,8 @@ void PhysicsWorld::sync(Scene& scene, float dt) {
         }
     }
 
+    self.syncJoints(scene);
+
     if (!self.optimized && !self.bodies.empty()) {
         self.system->OptimizeBroadPhase(); // uma vez, com o cenário inteiro carregado
         self.optimized = true;
@@ -671,6 +1004,8 @@ void PhysicsWorld::step(Scene& scene, float dt) {
         }
         self.touching.assign(now.begin(), now.end());
     }
+
+    self.readJoints(scene, dt);
 
     entt::registry& registry = scene.registry();
     const JPH::BodyInterface& bodies = self.system->GetBodyInterfaceNoLock();

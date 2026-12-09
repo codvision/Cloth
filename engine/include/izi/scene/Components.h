@@ -366,6 +366,45 @@ struct TriggerComponent {
     bool once = false; // dispara só na primeira entrada (cutscene, checkpoint)
 };
 
+// Junta: prende o corpo desta entidade a outro corpo (ou ao mundo). Pontes de tábuas,
+// cordas, pêndulos, alavancas, portas e plataformas que balançam.
+//
+// O corpo preso é o desta entidade ou, se ela não tiver colisor, o do pai mais próximo
+// que tiver: para pôr duas juntas no mesmo corpo, crie uma entidade filha só com a junta.
+// `anchor` é um ponto local da entidade (gira e cresce com ela). As juntas são montadas
+// com os corpos na pose em que estão quando o jogo começa.
+enum class JointType : std::uint8_t {
+    Hinge,    // dobradiça: gira só em volta de um eixo (portas, alavancas, tábuas de ponte)
+    Fixed,    // solda: os dois corpos se movem como um só (até quebrar)
+    Distance, // corda: a distância entre as pontas fica entre um mínimo e um máximo
+    Point,    // bola: o ponto fica preso, mas gira para qualquer lado (correntes, pêndulos)
+};
+const char* jointTypeKey(JointType type);   // "hinge", "fixed", "distance", "point"
+const char* jointTypeLabel(JointType type); // "Dobradiça", "Solda", "Corda", "Bola"
+
+struct JointComponent {
+    static constexpr const char* kKey = "joint";
+    static constexpr const char* kLabel = "Junta";
+
+    JointType type = JointType::Hinge;
+    UUID connectedTo = UUID::null(); // nulo = preso no mundo
+    glm::vec3 anchor{0.0f};          // ponto local da junta
+    // Corda: a outra ponta. Local ao outro corpo; presa no mundo, é relativa à âncora.
+    glm::vec3 connectedAnchor{0.0f, 0.0f, 2.0f};
+    glm::vec3 axis{0.0f, 1.0f, 0.0f}; // dobradiça: eixo local (Y = profundidade da cena)
+    bool limitAngle = false;
+    float minAngle = -45.0f; // graus, de -180 a 0
+    float maxAngle = 45.0f;  // graus, de 0 a 180
+    float motorSpeed = 0.0f;  // dobradiça: graus por segundo
+    float motorTorque = 0.0f; // N·m (0 = sem motor)
+    float friction = 0.0f;    // dobradiça: torque que segura parada (N·m)
+    float minDistance = 0.0f; // corda: pode encurtar até aqui (m)
+    float maxDistance = 0.0f; // corda: comprimento (0 = a distância no começo do jogo)
+    float spring = 0.0f;      // corda: elástica, oscilações por segundo (0 = firme)
+    float breakForce = 0.0f;  // N: força que arrebenta a junta (0 = nunca)
+    bool collideConnected = false; // os dois corpos presos batem um no outro
+};
+
 // ---------------------------------------------------------------------------
 // Script de jogo (Lua). As propriedades declaradas no script (`properties = {...}`)
 // podem ser ajustadas por entidade: aqui ficam só os valores que mudaram.
@@ -424,6 +463,18 @@ struct TriggerStateComponent {
     bool fired = false; // gatilho "uma vez" que já disparou
 };
 
+// Estado de execução de uma junta (a física preenche a cada passo).
+struct JointStateComponent {
+    bool active = false;   // existe na física neste passo
+    bool broken = false;   // arrebentou (ou foi quebrada por script): não volta
+    bool breakReported = false; // onJointBreak já foi chamado
+    float angle = 0.0f;    // dobradiça: graus desde o começo
+    float force = 0.0f;    // N que a junta faz para segurar
+    float distance = 0.0f; // corda: distância atual entre as pontas
+    glm::vec3 point{0.0f};      // ponta desta entidade, no mundo
+    glm::vec3 otherPoint{0.0f}; // ponta do outro lado (ou do mundo)
+};
+
 // Estado de execução do áudio (criado em beginPlay).
 struct AudioSourceStateComponent {
     std::uint32_t voice = 0; // VoiceId do mixer
@@ -472,6 +523,7 @@ using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent, SpotLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, RigidBodyComponent,
-             CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, ScriptComponent>;
+             CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, JointComponent,
+             ScriptComponent>;
 
 } // namespace izi

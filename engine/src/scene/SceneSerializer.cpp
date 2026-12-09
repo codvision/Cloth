@@ -422,6 +422,49 @@ void read(const json& j, TriggerComponent& c) {
     read(j, "once", c.once);
 }
 
+void write(json& j, const JointComponent& c) {
+    j["type"] = jointTypeKey(c.type);
+    j["connectedTo"] = c.connectedTo.isNull() ? "" : c.connectedTo.toString();
+    j["anchor"] = vec(c.anchor);
+    j["connectedAnchor"] = vec(c.connectedAnchor);
+    j["axis"] = vec(c.axis);
+    j["limitAngle"] = c.limitAngle;
+    j["minAngle"] = number(c.minAngle);
+    j["maxAngle"] = number(c.maxAngle);
+    j["motorSpeed"] = number(c.motorSpeed);
+    j["motorTorque"] = number(c.motorTorque);
+    j["friction"] = number(c.friction);
+    j["minDistance"] = number(c.minDistance);
+    j["maxDistance"] = number(c.maxDistance);
+    j["spring"] = number(c.spring);
+    j["breakForce"] = number(c.breakForce);
+    j["collideConnected"] = c.collideConnected;
+}
+void read(const json& j, JointComponent& c) {
+    std::string type;
+    read(j, "type", type);
+    for (const JointType candidate : {JointType::Hinge, JointType::Fixed, JointType::Distance, JointType::Point}) {
+        if (type == jointTypeKey(candidate)) {
+            c.type = candidate;
+        }
+    }
+    c.connectedTo = readUuid(j, "connectedTo");
+    read(j, "anchor", c.anchor);
+    read(j, "connectedAnchor", c.connectedAnchor);
+    read(j, "axis", c.axis);
+    read(j, "limitAngle", c.limitAngle);
+    read(j, "minAngle", c.minAngle);
+    read(j, "maxAngle", c.maxAngle);
+    read(j, "motorSpeed", c.motorSpeed);
+    read(j, "motorTorque", c.motorTorque);
+    read(j, "friction", c.friction);
+    read(j, "minDistance", c.minDistance);
+    read(j, "maxDistance", c.maxDistance);
+    read(j, "spring", c.spring);
+    read(j, "breakForce", c.breakForce);
+    read(j, "collideConnected", c.collideConnected);
+}
+
 void write(json& j, const CameraZoneComponent& c) {
     j["size"] = vec(c.size);
     j["priority"] = c.priority;
@@ -947,6 +990,11 @@ std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std
                     camera->target = it->second;
                 }
             }
+            if (auto* joint = entity.tryGet<JointComponent>()) {
+                if (const auto it = remap.find(joint->connectedTo); it != remap.end()) {
+                    joint->connectedTo = it->second;
+                }
+            }
         }
     } catch (const json::exception& e) {
         fail(error, std::string("Erro ao ler o prefab: ") + e.what());
@@ -1156,14 +1204,19 @@ Instance gatherInstance(Scene& scene, entt::entity root) {
     return instance;
 }
 
-// Referências entre entidades guardadas nos componentes (alvo da câmera).
+// Referências entre entidades guardadas nos componentes (alvo da câmera, junta).
 void translateReferences(json& components, const std::unordered_map<UUID, UUID>& map) {
-    if (const auto camera = components.find("camera"); camera != components.end() && camera->is_object()) {
-        const UUID target = readUuid(*camera, "target");
-        if (const auto it = map.find(target); it != map.end()) {
-            (*camera)["target"] = it->second.toString();
+    const auto translate = [&](const char* component, const char* field) {
+        const auto it = components.find(component);
+        if (it == components.end() || !it->is_object()) {
+            return;
         }
-    }
+        if (const auto found = map.find(readUuid(*it, field)); found != map.end()) {
+            (*it)[field] = found->second.toString();
+        }
+    };
+    translate("camera", "target");
+    translate("joint", "connectedTo");
 }
 
 json instanceComponents(const entt::registry& registry, entt::entity handle, const Instance& instance) {

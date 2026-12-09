@@ -109,6 +109,7 @@ constexpr ApiEntry kApi[] = {
     {"", "onExit", "(outro)", "No gatilho: alguém saiu da caixa", CompletionKind::Snippet},
     {"", "onTriggerEnter", "(gatilho)", "Esta entidade entrou num gatilho", CompletionKind::Snippet},
     {"", "onTriggerExit", "(gatilho)", "Esta entidade saiu de um gatilho", CompletionKind::Snippet},
+    {"", "onJointBreak", "(outro)", "A junta desta entidade arrebentou (outro = o que estava preso, ou nil)", CompletionKind::Snippet},
     {"", "properties", "", "Tabela de propriedades: aparecem no inspetor (número, texto, caixa)", V},
 
     // self
@@ -131,6 +132,11 @@ constexpr ApiEntry kApi[] = {
     {":", "setVelocity", "(vx, vy [, vz])", "Muda a velocidade. Sem vz, mantém a vertical; vz no personagem é um trampolim", M},
     {":", "applyImpulse", "(ix, iy, iz)", "Impulso (N·s) num corpo dinâmico: empurrões, explosões", M},
     {":", "grounded", "()", "O personagem está apoiado no chão?", M},
+    {":", "jointAngle", "()", "Ângulo da dobradiça em graus (alavancas: passou de 30?)", M},
+    {":", "jointForce", "()", "Força que a junta faz agora, em N", M},
+    {":", "jointBroken", "()", "A junta arrebentou?", M},
+    {":", "breakJoint", "()", "Solta a junta (corta a corda, derruba a ponte)", M},
+    {":", "setMotor", "(velocidade [, força])", "Motor da dobradiça: graus/s e N·m. setMotor(0, 0) desliga", M},
     {":", "parent", "()", "Entidade pai (ou nil)", M},
     {":", "children", "()", "Lista dos filhos diretos", M},
     {":", "child", "(nome)", "Procura um descendente pelo nome", M},

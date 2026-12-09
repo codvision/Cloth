@@ -151,8 +151,9 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `CameraComponent` | sim | Câmera cinematográfica que segue um alvo (por UUID): enquadramento padrão e reação ao alvo |
 | `CameraZoneComponent` | sim | Volume (caixa) que troca a tomada quando o alvo entra: seguir, fixa ou trilho, com prioridade e tempo de mistura |
 | `TriggerComponent` | sim | Gatilho: caixa invisível (cresce com a escala) que avisa os scripts quando o jogador, um personagem ou qualquer coisa que se move entra e sai. Pode disparar só uma vez |
+| `JointComponent` | sim | Junta: prende o corpo a outro (por UUID) ou ao mundo. Dobradiça, bola, corda ou solda, com limites, motor e força de quebra |
 | `ScriptComponent` | sim | Script Lua do projeto e os ajustes das propriedades declaradas nele |
-| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent`, `TriggerStateComponent` | não | Estado de execução, criado em `beginPlay()` (o dos gatilhos também ao aparecer durante o jogo) |
+| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent`, `TriggerStateComponent`, `JointStateComponent` | não | Estado de execução, criado em `beginPlay()` (o dos gatilhos e das juntas também ao aparecer durante o jogo) |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -383,6 +384,40 @@ Ambiente → Física) e mudam ao vivo durante o jogo.
 No editor, a seleção sempre mostra o contorno 3D do colisor. O botão de colisores na barra
 da Cena mostra todos: verde para estático, laranja para dinâmico, roxo para cinemático e
 azul para personagem.
+
+### Juntas
+
+O `JointComponent` prende o corpo da entidade a outro corpo (`connectedTo`) ou ao mundo
+(UUID nulo). O corpo preso é o da entidade ou, se ela não tiver colisor, o do pai mais
+próximo que tiver: para pôr duas juntas no mesmo corpo, crie uma entidade filha só com a
+junta (a ponta direita da ponte faz isso).
+
+| Tipo | Jolt | Para quê |
+|---|---|---|
+| Dobradiça (`hinge`) | `HingeConstraint` | Portas, alavancas, tábuas de ponte. Eixo local, limite de ângulo, atrito e motor |
+| Bola (`point`) | `PointConstraint` | Correntes e pêndulos: o ponto fica preso, o corpo gira para todo lado |
+| Corda (`distance`) | `DistanceConstraint` | Distância entre mínimo e comprimento; elástica com `spring` (Hz) |
+| Solda (`fixed`) | `FixedConstraint` | Dois corpos como um só, até arrebentar |
+
+- As juntas são montadas no `sync()`, depois dos corpos, em espaço do mundo, com os corpos
+  na pose em que estão. O outro lado (ou o mundo) é o corpo 1; assim o ângulo da dobradiça
+  é o desta entidade.
+- Mudar um campo que define a forma da junta (tipo, âncoras, eixo, limites, corda) a recria.
+  Motor, atrito e força de quebra mudam ao vivo, sem recriar.
+- Recriar um corpo (escala, colisor) remove antes as juntas que apontam para ele; elas
+  voltam no mesmo `sync()`. Remover uma junta acorda os corpos, que podiam estar dormindo.
+- Os dois corpos presos não colidem entre si (`OnContactValidate` rejeita o par), a menos
+  que `collideConnected` esteja ligado. Tábuas vizinhas encostam na dobradiça sem tremer.
+- Depois do `step()`, `JointStateComponent` recebe ângulo, distância, força (impulso do
+  último subpasso ÷ tempo do subpasso) e as pontas no mundo. Passou de `breakForce`, a
+  junta sai da física e fica `broken`; o `ScriptRuntime` chama `onJointBreak(outro)` uma vez.
+- Junta sem corpo dinâmico em nenhum dos lados fica inativa (o inspetor avisa).
+- `connectedTo` é uma referência entre entidades como o alvo da câmera: duplicar, colar e
+  instanciar prefabs prendem a cópia na cópia.
+
+No editor, as juntas aparecem como pontos laranja com uma linha até o outro lado; a corda é
+uma linha cheia até a ponta presa. A dobradiça selecionada mostra o eixo e o círculo de
+giro. **Criar → Ponte de tábuas / Corda com peso / Alavanca** montam exemplos prontos.
 
 ## Câmera cinematográfica
 
@@ -676,7 +711,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Zonas de câmera (seguir, fixa, trilho) com mistura suave entre tomadas
 - [x] Colisão da câmera com o cenário e oclusão do jogador (recortar ou esmaecer)
 - [ ] Trilhos com curvas (spline) e tomadas acionadas por script
-- [ ] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
+- [x] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento

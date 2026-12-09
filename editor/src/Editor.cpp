@@ -95,6 +95,9 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Camera:               return "Câmera";
     case EntityPreset::CameraZone:           return "Zona de câmera";
     case EntityPreset::Trigger:              return "Gatilho";
+    case EntityPreset::Bridge:               return "Ponte de tábuas";
+    case EntityPreset::Rope:                 return "Corda com peso";
+    case EntityPreset::Lever:                return "Alavanca";
     case EntityPreset::Backdrop:             return "Cenário de fundo";
     case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
     }
@@ -423,6 +426,137 @@ Entity Editor::buildPreset(EntityPreset preset) {
         trigger.size = {2.0f, 3.0f, 3.0f};
         e.add<TriggerComponent>(trigger);
         transform.position.z = trigger.size.z * 0.5f;
+        break;
+    }
+    case EntityPreset::Bridge: {
+        // Tábuas presas umas nas outras por dobradiças (eixo Y: balançam no plano da tela),
+        // entre dois pilares. A ponta direita é uma entidade filha com a segunda junta.
+        constexpr int kPlanks = 8;
+        constexpr float kGap = 0.95f; // tábua de 0,95 m a cada 1 m
+        const float height = 3.0f;
+        const float left = -static_cast<float>(kPlanks) * 0.5f;
+        auto part = [&](const char* name, glm::vec3 position, glm::vec3 scale, glm::vec4 color) {
+            Entity child = scene_.createEntity(name);
+            auto& t = child.get<TransformComponent>();
+            t.position = ground + position;
+            t.scale = scale;
+            MeshRendererComponent renderer;
+            renderer.mesh = "cube";
+            renderer.color = color;
+            renderer.roughness = 0.8f;
+            child.add<MeshRendererComponent>(renderer);
+            child.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+            child.add<BoxColliderComponent>();
+            scene_.setParent(child, e);
+            return child;
+        };
+        const glm::vec4 stone{0.45f, 0.43f, 0.40f, 1.0f};
+        part("Pilar esquerdo", {left - 0.6f, 0.0f, height * 0.5f}, {1.2f, 2.5f, height}, stone);
+        part("Pilar direito", {-left + 0.6f, 0.0f, height * 0.5f}, {1.2f, 2.5f, height}, stone);
+        Entity previous;
+        for (int i = 0; i < kPlanks; ++i) {
+            Entity plank = part("Tábua", {left + 0.5f + static_cast<float>(i), 0.0f, height - 0.08f},
+                                {kGap, 2.0f, 0.15f}, {0.48f, 0.32f, 0.18f, 1.0f});
+            RigidBodyComponent body;
+            body.mass = 8.0f;
+            body.lockDepth = true;
+            plank.add<RigidBodyComponent>(body);
+            JointComponent hinge;
+            hinge.anchor = {-0.5f / kGap, 0.0f, 0.0f}; // ponta esquerda (a escala multiplica)
+            if (previous) {
+                hinge.connectedTo = previous.id();
+            }
+            plank.add<JointComponent>(hinge);
+            previous = plank;
+        }
+        Entity end = scene_.createEntity("Ponta direita");
+        scene_.setParent(end, previous, false);
+        end.get<TransformComponent>().position = {0.5f / kGap, 0.0f, 0.0f};
+        end.add<JointComponent>();
+        break;
+    }
+    case EntityPreset::Rope: {
+        // Gomos curtos presos por bolas, com um peso na ponta: empurre para balançar.
+        constexpr int kSegments = 10;
+        constexpr float kLength = 0.35f;
+        const float top = 6.0f;
+        Entity previous;
+        for (int i = 0; i <= kSegments; ++i) {
+            const bool weight = i == kSegments;
+            Entity piece = scene_.createEntity(weight ? "Peso" : "Gomo");
+            auto& t = piece.get<TransformComponent>();
+            MeshRendererComponent renderer;
+            RigidBodyComponent body;
+            body.lockDepth = true;
+            JointComponent ball;
+            ball.type = JointType::Point;
+            ball.anchor = {0.0f, 0.0f, 0.5f}; // topo (a escala multiplica)
+            if (weight) {
+                t.scale = glm::vec3(0.6f);
+                t.position = ground + glm::vec3(0.0f, 0.0f, top - kLength * kSegments - 0.3f);
+                renderer.mesh = "sphere";
+                renderer.color = {0.25f, 0.25f, 0.28f, 1.0f};
+                renderer.metallic = 0.8f;
+                piece.add<SphereColliderComponent>();
+                body.mass = 15.0f;
+            } else {
+                t.scale = {0.1f, 0.1f, kLength * 0.95f};
+                t.position = ground + glm::vec3(0.0f, 0.0f, top - kLength * (static_cast<float>(i) + 0.5f));
+                renderer.mesh = "cube";
+                renderer.color = {0.62f, 0.50f, 0.30f, 1.0f};
+                piece.add<BoxColliderComponent>();
+                body.mass = 0.5f;
+                ball.anchor = {0.0f, 0.0f, 0.5f / 0.95f};
+            }
+            renderer.roughness = 0.85f;
+            piece.add<MeshRendererComponent>(renderer);
+            piece.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+            piece.add<RigidBodyComponent>(body);
+            if (previous) {
+                ball.connectedTo = previous.id();
+            }
+            piece.add<JointComponent>(ball);
+            scene_.setParent(piece, e);
+            previous = piece;
+        }
+        break;
+    }
+    case EntityPreset::Lever: {
+        // Base parada e cabo que gira na base (até 40° para cada lado). O atrito segura o
+        // cabo onde o jogador deixou; um script lê e:jointAngle() para abrir portas.
+        Entity base = scene_.createEntity("Base");
+        base.get<TransformComponent>().position = ground + glm::vec3(0.0f, 0.0f, 0.15f);
+        base.get<TransformComponent>().scale = {0.9f, 0.9f, 0.3f};
+        MeshRendererComponent stone;
+        stone.mesh = "cube";
+        stone.color = {0.35f, 0.34f, 0.33f, 1.0f};
+        base.add<MeshRendererComponent>(stone);
+        base.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        base.add<BoxColliderComponent>();
+        scene_.setParent(base, e);
+
+        Entity handle = scene_.createEntity("Cabo");
+        handle.get<TransformComponent>().position = ground + glm::vec3(0.0f, 0.0f, 0.3f + 0.6f);
+        handle.get<TransformComponent>().scale = {0.15f, 0.15f, 1.2f};
+        MeshRendererComponent wood;
+        wood.mesh = "cube";
+        wood.color = {0.70f, 0.22f, 0.12f, 1.0f};
+        handle.add<MeshRendererComponent>(wood);
+        handle.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        handle.add<BoxColliderComponent>();
+        RigidBodyComponent body;
+        body.mass = 6.0f;
+        body.lockDepth = true;
+        handle.add<RigidBodyComponent>(body);
+        JointComponent hinge;
+        hinge.anchor = {0.0f, 0.0f, -0.5f};
+        hinge.limitAngle = true;
+        hinge.minAngle = -40.0f;
+        hinge.maxAngle = 40.0f;
+        hinge.friction = 40.0f;
+        hinge.connectedTo = base.id(); // presa na base: os dois não batem um no outro
+        handle.add<JointComponent>(hinge);
+        scene_.setParent(handle, e);
         break;
     }
     case EntityPreset::Backdrop:

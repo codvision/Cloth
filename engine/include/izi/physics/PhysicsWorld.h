@@ -40,7 +40,9 @@ struct CharacterCapsule {
 //   moveCharacter() move cada personagem (CharacterVirtual da Jolt): desliza em paredes,
 //            sobe rampas e degraus, gruda no chão ao descer, empurra objetos e é levado
 //            por plataformas;
-//   step()   avança a simulação e devolve as poses dos corpos dinâmicos às entidades.
+//   step()   avança a simulação, devolve as poses dos corpos dinâmicos às entidades e
+//            lê as juntas (ângulo, força; quebra as que passaram do limite).
+// As juntas (JointComponent) são montadas no sync(), depois dos corpos.
 class PhysicsWorld {
 public:
     explicit PhysicsWorld(const PhysicsSettings& settings);
@@ -92,6 +94,7 @@ public:
                                          const glm::vec3& halfExtents) const;
 
     std::size_t bodyCount() const;
+    std::size_t jointCount() const; // juntas montadas agora (sem as quebradas)
     void setGravity(const glm::vec3& gravity);
     glm::vec3 gravity() const;
 

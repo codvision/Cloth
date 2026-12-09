@@ -13,6 +13,7 @@ add_executable(izi_tests
     test_animation.cpp
     test_audio.cpp
     test_physics.cpp
+    test_joints.cpp
     test_script.cpp
     test_package.cpp
     test_demo.cpp

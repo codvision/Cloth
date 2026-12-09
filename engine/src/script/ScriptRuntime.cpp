@@ -327,7 +327,8 @@ void notify(State& state, Scene& scene, UUID target, const char* name, UUID othe
     }
     const auto it = state.instances.find(entity.handle());
     if (it != state.instances.end() && it->second.started && it->second.id == target) {
-        callMethod(state, entity.handle(), it->second, name, Argument::of(other));
+        // Outro nulo (junta presa no mundo) chega como nil.
+        callMethod(state, entity.handle(), it->second, name, other.isNull() ? Argument{} : Argument::of(other));
     }
 }
 
@@ -392,6 +393,18 @@ void dispatchEvents(State& state, Scene& scene) {
         trigger.previous = trigger.inside; // cada mudança vira evento uma vez só
     }
 
+    struct JointBreak {
+        UUID joint;
+        UUID other;
+    };
+    std::vector<JointBreak> breaks;
+    for (auto [e, id, joint, jointState] : registry.view<IdComponent, JointComponent, JointStateComponent>().each()) {
+        if (jointState.broken && !jointState.breakReported) {
+            jointState.breakReported = true;
+            breaks.push_back({id.id, joint.connectedTo});
+        }
+    }
+
     // Os scripts podem criar e apagar entidades: os eventos já foram copiados acima.
     for (const IdPair& pair : began) {
         notify(state, scene, UUID(pair.first), "onTouch", UUID(pair.second));
@@ -409,6 +422,9 @@ void dispatchEvents(State& state, Scene& scene) {
         }
         notify(state, scene, event.trigger, event.enter ? "onEnter" : "onExit", event.other);
         notify(state, scene, event.other, event.enter ? "onTriggerEnter" : "onTriggerExit", event.trigger);
+    }
+    for (const JointBreak& event : breaks) {
+        notify(state, scene, event.joint, "onJointBreak", event.other);
     }
 }
 
