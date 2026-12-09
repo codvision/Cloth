@@ -675,3 +675,243 @@ return H
     CHECK(spot.innerAngle == doctest::Approx(10.0f));
     CHECK(scene.scripts()->failedCount() == 0);
 }
+
+// ---------------------------------------------------------------------------
+// Eventos: gatilhos, toques e corrotinas
+// ---------------------------------------------------------------------------
+namespace {
+
+// Chão grande e um jogador em `x`, de pé no chão.
+Entity addFloorAndPlayer(Scene& scene, float x) {
+    Entity floor = scene.createEntity("Chão");
+    floor.get<TransformComponent>().position = {0, 0, -0.5f};
+    floor.get<TransformComponent>().scale = {60, 20, 1};
+    floor.add<BoxColliderComponent>();
+    Entity player = scene.createEntity("Jogador");
+    player.get<TransformComponent>().position = {x, 0, 0};
+    CapsuleColliderComponent capsule;
+    capsule.offset = {0, 0, 0.85f};
+    player.add<CapsuleColliderComponent>(capsule);
+    player.add<CharacterControllerComponent>();
+    return player;
+}
+
+const char* kCounter = R"(
+local C = {}
+function C:start() self.enter, self.exit, self.last = 0, 0, "" end
+function C:onEnter(other) self.enter = self.enter + 1; self.last = other:name() end
+function C:onExit(other) self.exit = self.exit + 1 end
+function C:update(dt) self.entity:setName(self.enter .. "/" .. self.exit .. ":" .. self.last) end
+return C
+)";
+
+} // namespace
+
+TEST_CASE("gatilho avisa quando o jogador entra e sai") {
+    FakeProject project;
+    project.write("scripts/contador.lua", kCounter);
+    project.write("scripts/jogador.lua", R"(
+local J = {}
+function J:start() self.areas = 0 end
+function J:onTriggerEnter(area) self.areas = self.areas + 1; self.entity:setName("Jogador em " .. area:id()) end
+return J
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity player = addFloorAndPlayer(scene, -4.0f);
+    ScriptComponent playerScript;
+    playerScript.path = "scripts/jogador.lua";
+    player.add<ScriptComponent>(playerScript);
+    Entity area = addScripted(scene, "Area", "scripts/contador.lua", {0, 0, 1});
+    TriggerComponent trigger;
+    trigger.size = {1, 4, 3};
+    area.add<TriggerComponent>(trigger);
+    // Uma caixa que cai dentro da área não conta: o gatilho é só do jogador.
+    Entity crate = scene.createEntity("Caixa");
+    crate.get<TransformComponent>().position = {0, 0, 2};
+    crate.add<BoxColliderComponent>();
+    crate.add<RigidBodyComponent>();
+
+    scene.beginPlay();
+    run(scene, 10);
+    CHECK(area.name() == "0/0:");
+    PlayerInput right;
+    right.moveX = 1.0f;
+    for (int i = 0; i < 240 && player.get<TransformComponent>().position.x < 4.0f; ++i) {
+        run(scene, 1, right);
+    }
+    REQUIRE(player.get<TransformComponent>().position.x > 4.0f);
+    run(scene, 2);
+    CHECK(area.name() == "1/1:Jogador");
+    CHECK(player.name() == "Jogador em " + area.id().toString());
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("gatilho de uma vez só dispara na primeira entrada") {
+    FakeProject project;
+    project.write("scripts/contador.lua", kCounter);
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addFloorAndPlayer(scene, -3.0f);
+    Entity area = addScripted(scene, "Area", "scripts/contador.lua", {0, 0, 1});
+    TriggerComponent trigger;
+    trigger.size = {1, 4, 3};
+    trigger.once = true;
+    area.add<TriggerComponent>(trigger);
+    scene.beginPlay();
+    PlayerInput input;
+    for (const float direction : {1.0f, -1.0f, 1.0f}) {
+        input.moveX = direction;
+        run(scene, 90, input); // 1,5 s a 5 m/s: atravessa a área de um lado ao outro
+    }
+    run(scene, 2);
+    CHECK(area.name() == "1/1:Jogador");
+}
+
+TEST_CASE("onTouch avisa uma vez, mesmo com o corpo parado no chão") {
+    FakeProject project;
+    project.write("scripts/caixa.lua", R"(
+local B = {}
+function B:start() self.touches, self.ends = 0, 0 end
+function B:onTouch(other) self.touches = self.touches + 1; self.other = other end
+function B:onTouchEnd(other) self.ends = self.ends + 1 end
+function B:update(dt)
+    local list = self.entity:touching()
+    local name = self.other and self.other:name() or "-"
+    self.entity:setName(self.touches .. "/" .. self.ends .. ":" .. name .. ":" .. #list)
+end
+return B
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity floor = scene.createEntity("Chão");
+    floor.get<TransformComponent>().position = {0, 0, -0.5f};
+    floor.get<TransformComponent>().scale = {20, 20, 1};
+    floor.add<BoxColliderComponent>();
+    Entity crate = addScripted(scene, "Caixa", "scripts/caixa.lua", {0, 0, 2});
+    crate.add<BoxColliderComponent>();
+    crate.add<RigidBodyComponent>();
+    scene.beginPlay();
+    run(scene, 300); // cai, quica e dorme (a Jolt para de relatar o contato)
+    CHECK(crate.name() == "1/0:Chão:1");
+    CHECK(scene.scripts()->failedCount() == 0);
+
+    // Tirar a caixa do chão termina o toque.
+    crate.get<TransformComponent>().position = {0, 0, 6};
+    run(scene, 10);
+    CHECK(crate.name() == "1/1:Chão:0");
+}
+
+TEST_CASE("personagem recebe onTouch do que encosta") {
+    FakeProject project;
+    project.write("scripts/toque.lua", R"(
+local T = {}
+function T:onTouch(other) if other:name() == "Parede" then self.entity:setName("bateu") end end
+return T
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity player = addFloorAndPlayer(scene, 0.0f);
+    ScriptComponent script;
+    script.path = "scripts/toque.lua";
+    player.add<ScriptComponent>(script);
+    Entity wall = scene.createEntity("Parede");
+    wall.get<TransformComponent>().position = {2, 0, 1.5f};
+    wall.get<TransformComponent>().scale = {0.5f, 6, 3};
+    wall.add<BoxColliderComponent>();
+    scene.beginPlay();
+    PlayerInput right;
+    right.moveX = 1.0f;
+    run(scene, 60, right);
+    CHECK(player.name() == "bateu");
+}
+
+TEST_CASE("spawn e wait esperam sem travar o jogo") {
+    FakeProject project;
+    project.write("scripts/espera.lua", R"(
+local W = {}
+function W:start()
+    self.passos = 0
+    spawn(function()
+        self.entity:setName("comecou")
+        wait(0.5)
+        self.entity:setName("meio")
+        wait(0.5)
+        self.entity:setName("fim " .. self.passos)
+    end)
+    local outra = spawn(function() wait(0.2); self.entity:setName("cancelada não roda") end)
+    cancel(outra)
+end
+function W:update(dt) self.passos = self.passos + 1 end
+return W
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity e = addScripted(scene, "E", "scripts/espera.lua");
+    scene.beginPlay();
+    run(scene, 1);
+    CHECK(e.name() == "comecou");
+    run(scene, 25); // 0,43 s
+    CHECK(e.name() == "comecou");
+    run(scene, 10); // 0,6 s
+    CHECK(e.name() == "meio");
+    run(scene, 40); // 1,27 s
+    CHECK(e.name().starts_with("fim "));
+    CHECK(scene.scripts()->failedCount() == 0);
+}
+
+TEST_CASE("wait fora de spawn e erro numa corrotina desligam só o script") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/fora.lua", R"(
+local F = {}
+function F:start() wait(1) end
+return F
+)");
+    project.write("scripts/quebra.lua", R"(
+local Q = {}
+function Q:start() spawn(function() wait(0.1); local x = nil; x.campo = 1 end) end
+return Q
+)");
+    project.write("scripts/some.lua", R"(
+local S = {}
+function S:start()
+    spawn(function() while true do wait(0.05); self.entity:move(1, 0) end end)
+    spawn(function() wait(0.3); self.entity:destroy() end)
+end
+return S
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Fora", "scripts/fora.lua");
+    addScripted(scene, "Quebra", "scripts/quebra.lua");
+    addScripted(scene, "Some", "scripts/some.lua");
+    scene.beginPlay();
+    run(scene, 60);
+    const std::string errors = capture.errors();
+    CHECK(errors.find("wait() só funciona dentro de spawn") != std::string::npos);
+    CHECK(errors.find("scripts/quebra.lua:3") != std::string::npos);
+    CHECK(scene.scripts()->failedCount() == 2);
+    CHECK_FALSE(scene.findByName("Some")); // a corrotina sem fim sumiu junto com a entidade
+}
+
+TEST_CASE("gatilho é salvo e lido") {
+    Scene scene;
+    Entity area = scene.createEntity("Area");
+    TriggerComponent trigger;
+    trigger.size = {3, 4, 5};
+    trigger.offset = {0, 0, 1};
+    trigger.target = TriggerTarget::Anything;
+    trigger.once = true;
+    area.add<TriggerComponent>(trigger);
+    Scene loaded;
+    REQUIRE(SceneSerializer::fromString(loaded, SceneSerializer::toString(scene)));
+    Entity again = loaded.findByName("Area");
+    REQUIRE(again);
+    REQUIRE(again.has<TriggerComponent>());
+    const auto& read = again.get<TriggerComponent>();
+    CHECK(read.size == glm::vec3(3, 4, 5));
+    CHECK(read.offset == glm::vec3(0, 0, 1));
+    CHECK(read.target == TriggerTarget::Anything);
+    CHECK(read.once);
+}

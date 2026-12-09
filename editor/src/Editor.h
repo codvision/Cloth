@@ -46,12 +46,13 @@ enum class EntityPreset {
     Ramp,
     Spotlight,
     CameraZone,
+    Trigger,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
-    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
+    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
@@ -141,9 +142,10 @@ public:
     // Propriedades e erro de um script do projeto (relido quando o arquivo muda).
     const ScriptInfo& scriptInfo(const std::string& path);
     // Cria scripts/<nome>.lua a partir do modelo e devolve o caminho relativo (vazio se falhar).
-    std::string createScript(const std::string& baseName);
+    std::string createScript(const std::string& baseName, bool trigger = false);
     // O mesmo numa pasta qualquer do projeto (caminho absoluto do arquivo, ou vazio).
-    std::filesystem::path createScriptIn(const std::filesystem::path& folder, const std::string& baseName);
+    std::filesystem::path createScriptIn(const std::filesystem::path& folder, const std::string& baseName,
+                                         bool trigger = false);
     // Anexa (ou troca) o script da entidade, com desfazer.
     void attachScript(Entity entity, const std::string& path);
     // Abre um arquivo do projeto no programa padrão do sistema (editor de texto, por exemplo).

@@ -65,6 +65,7 @@ struct CompletionContext {
     int prefixBegin = 0; // coluna (bytes) onde o prefixo começa
     bool insideString = false;
     bool insideComment = false;
+    bool declaringFunction = false; // "function Nome:" — sugere os eventos (onTouch, onEnter...)
 };
 CompletionContext completionContext(std::string_view line, int column, LineState lineStart = {});
 

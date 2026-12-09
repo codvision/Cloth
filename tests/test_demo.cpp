@@ -90,6 +90,18 @@ TEST_CASE("Demo: o jogador anda para os lados, para dentro e para fora da cena")
     CHECK(demo.player.get<CharacterStateComponent>().grounded);
 }
 
+TEST_CASE("Demo: andar sobre a moeda coleta pelo gatilho") {
+    Demo demo;
+    REQUIRE(demo.scene.findByName("Moeda 1").has<TriggerComponent>());
+    demo.step(move(1, 0), 40); // passa pela Moeda 1 (x = -10), ainda longe da Moeda 2 (x = -7)
+    CHECK(demo.position().x < -8.6f);
+    demo.step({}, 20);         // a animação de saída dura 8 passos
+    CHECK_FALSE(demo.scene.findByName("Moeda 1"));
+    CHECK(demo.scene.findByName("Moeda 2"));
+    REQUIRE(demo.scene.scripts());
+    CHECK(demo.scene.scripts()->failedCount() == 0);
+}
+
 TEST_CASE("Demo: a mureta do fundo e o limite da frente seguram o jogador") {
     Demo demo;
     demo.step(move(0, 1), 240);

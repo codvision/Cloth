@@ -3,6 +3,7 @@
 #include "ScriptInternal.h"
 
 #include "izi/core/Log.h"
+#include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Scene.h"
 #include "izi/scene/SceneSerializer.h"
 
@@ -187,7 +188,22 @@ void createInstance(State& state, entt::entity handle, const ScriptComponent& co
     state.instances[handle] = std::move(instance);
 }
 
-bool callMethod(State& state, Instance& instance, const char* name, std::optional<double> argument = {}) {
+void reportFailure(State& state, Instance& instance, const std::string& error) {
+    instance.failed = true;
+    const std::string who = state.scene ? entityLabel(*state.scene, instance.id) : instance.id.toString();
+    log::error("Script '{}' em '{}' parou: {}", instance.path, who, cleanMessage(error));
+}
+
+// Argumento opcional de um método: número (dt) ou entidade (o outro de um evento).
+struct Argument {
+    std::optional<double> number = std::nullopt;
+    std::optional<UUID> entity = std::nullopt;
+
+    static Argument of(double value) { return Argument{value, std::nullopt}; }
+    static Argument of(UUID value) { return Argument{std::nullopt, value}; }
+};
+
+bool callMethod(State& state, entt::entity handle, Instance& instance, const char* name, Argument argument = {}) {
     if (instance.failed || instance.self == LUA_NOREF) {
         return false;
     }
@@ -200,15 +216,20 @@ bool callMethod(State& state, Instance& instance, const char* name, std::optiona
     }
     lua_insert(L, -2); // função, self
     int arguments = 1;
-    if (argument) {
-        lua_pushnumber(L, *argument);
+    if (argument.number) {
+        lua_pushnumber(L, *argument.number);
         ++arguments;
     }
+    if (argument.entity) {
+        pushEntity(L, *argument.entity);
+        ++arguments;
+    }
+    const entt::entity previous = std::exchange(state.current, handle);
     std::string error;
-    if (!protectedCall(L, arguments, 0, error)) {
-        instance.failed = true;
-        const std::string who = state.scene ? entityLabel(*state.scene, instance.id) : instance.id.toString();
-        log::error("Script '{}' em '{}' parou: {}", instance.path, who, cleanMessage(error));
+    const bool ok = protectedCall(L, arguments, 0, error);
+    state.current = previous;
+    if (!ok) {
+        reportFailure(state, instance, error);
         return false;
     }
     return true;
@@ -245,7 +266,7 @@ void processDestroyQueue(State& state, Scene& scene) {
                     continue;
                 }
                 if (it->second.started) {
-                    callMethod(state, it->second, "onDestroy");
+                    callMethod(state, handle, it->second, "onDestroy");
                 }
                 releaseInstance(state, it->second);
                 state.instances.erase(handle);
@@ -291,14 +312,180 @@ void checkForChanges(State& state) {
                             true);
             lua_pop(L, 1);
             if (instance.started) {
-                callMethod(state, instance, "onReload");
+                callMethod(state, it->first, instance, "onReload");
             }
             ++it;
         }
     }
 }
 
+// Chama o método na instância da entidade, se ela tiver script rodando.
+void notify(State& state, Scene& scene, UUID target, const char* name, UUID other) {
+    const Entity entity = scene.findById(target);
+    if (!entity) {
+        return;
+    }
+    const auto it = state.instances.find(entity.handle());
+    if (it != state.instances.end() && it->second.started && it->second.id == target) {
+        callMethod(state, entity.handle(), it->second, name, Argument::of(other));
+    }
+}
+
+// Folga para um contato sumir de verdade: 3 passos (50 ms). Evita onTouchEnd seguido de
+// onTouch quando o personagem treme sobre uma emenda do chão.
+constexpr int kTouchGrace = 3;
+
+// Eventos do passo de física anterior: toques (onTouch/onTouchEnd) e gatilhos
+// (onEnter/onExit no gatilho, onTriggerEnter/onTriggerExit em quem entrou).
+void dispatchEvents(State& state, Scene& scene) {
+    entt::registry& registry = scene.registry();
+    using IdPair = std::pair<std::uint64_t, std::uint64_t>;
+    std::vector<IdPair> began;
+    std::vector<IdPair> ended;
+    if (const PhysicsWorld* physics = scene.physics()) {
+        std::vector<IdPair> now;
+        for (const auto& [a, b] : physics->touching()) {
+            if (!registry.valid(a) || !registry.valid(b)) {
+                continue;
+            }
+            const std::uint64_t ia = registry.get<IdComponent>(a).id.value();
+            const std::uint64_t ib = registry.get<IdComponent>(b).id.value();
+            now.push_back(ia < ib ? IdPair{ia, ib} : IdPair{ib, ia});
+        }
+        std::sort(now.begin(), now.end());
+        for (auto it = state.touching.begin(); it != state.touching.end();) {
+            if (std::binary_search(now.begin(), now.end(), it->first)) {
+                it->second = 0;
+                ++it;
+            } else if (++it->second > kTouchGrace || !scene.findById(UUID(it->first.first)) ||
+                       !scene.findById(UUID(it->first.second))) {
+                ended.push_back(it->first);
+                it = state.touching.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const IdPair& pair : now) {
+            if (state.touching.try_emplace(pair, 0).second) {
+                began.push_back(pair);
+            }
+        }
+    }
+
+    struct TriggerEvent {
+        UUID trigger;
+        UUID other;
+        bool enter;
+    };
+    std::vector<TriggerEvent> triggers;
+    for (auto [e, id, trigger] : registry.view<IdComponent, TriggerStateComponent>().each()) {
+        for (const UUID other : trigger.inside) {
+            if (std::find(trigger.previous.begin(), trigger.previous.end(), other) == trigger.previous.end()) {
+                triggers.push_back({id.id, other, true});
+            }
+        }
+        for (const UUID other : trigger.previous) {
+            if (std::find(trigger.inside.begin(), trigger.inside.end(), other) == trigger.inside.end()) {
+                triggers.push_back({id.id, other, false});
+            }
+        }
+        trigger.previous = trigger.inside; // cada mudança vira evento uma vez só
+    }
+
+    // Os scripts podem criar e apagar entidades: os eventos já foram copiados acima.
+    for (const IdPair& pair : began) {
+        notify(state, scene, UUID(pair.first), "onTouch", UUID(pair.second));
+        notify(state, scene, UUID(pair.second), "onTouch", UUID(pair.first));
+    }
+    for (const IdPair& pair : ended) {
+        if (scene.findById(UUID(pair.first)) && scene.findById(UUID(pair.second))) {
+            notify(state, scene, UUID(pair.first), "onTouchEnd", UUID(pair.second));
+            notify(state, scene, UUID(pair.second), "onTouchEnd", UUID(pair.first));
+        }
+    }
+    for (const TriggerEvent& event : triggers) {
+        if (!scene.findById(event.other) || !scene.findById(event.trigger)) {
+            continue;
+        }
+        notify(state, scene, event.trigger, event.enter ? "onEnter" : "onExit", event.other);
+        notify(state, scene, event.other, event.enter ? "onTriggerEnter" : "onTriggerExit", event.trigger);
+    }
+}
+
+void releaseCoroutine(State& state, Coroutine& coroutine) {
+    if (coroutine.ref != LUA_NOREF) {
+        luaL_unref(state.L, LUA_REGISTRYINDEX, coroutine.ref);
+        coroutine.ref = LUA_NOREF;
+    }
+    coroutine.thread = nullptr;
+    coroutine.done = true;
+}
+
+// Retoma as corrotinas cujo wait() acabou. As de instâncias que sumiram ou pararam por
+// erro são descartadas.
+void runCoroutines(State& state) {
+    const std::size_t count = state.coroutines.size(); // as criadas agora já rodaram uma vez
+    for (std::size_t i = 0; i < count; ++i) {
+        Coroutine& coroutine = state.coroutines[i];
+        if (coroutine.done) {
+            continue;
+        }
+        const auto owner = state.instances.find(coroutine.owner);
+        if (owner == state.instances.end() || owner->second.id != coroutine.ownerId || owner->second.failed) {
+            releaseCoroutine(state, coroutine);
+            continue;
+        }
+        if (state.elapsed + 1e-9 >= coroutine.wake) {
+            resumeCoroutine(state, i, state.L, 0);
+        }
+    }
+    // cancel() só marca (a corrotina pode estar rodando): a thread é solta aqui.
+    std::erase_if(state.coroutines, [&state](Coroutine& coroutine) {
+        if (coroutine.done) {
+            releaseCoroutine(state, coroutine);
+        }
+        return coroutine.done;
+    });
+}
+
 } // namespace
+
+void resumeCoroutine(State& state, std::size_t index, lua_State* from, int nargs) {
+    lua_State* thread = state.coroutines[index].thread;
+    const entt::entity owner = state.coroutines[index].owner;
+    const entt::entity previous = std::exchange(state.current, owner);
+    state.hookTicks = 0;
+    int results = 0;
+    const int status = lua_resume(thread, from, nargs, &results);
+    state.current = previous;
+    // A corrotina pode ter criado outras: a referência só vale depois do resume.
+    Coroutine& coroutine = state.coroutines[index];
+    if (status == LUA_YIELD) {
+        double seconds = 0.0;
+        if (results > 0 && lua_isnumber(thread, -results)) {
+            seconds = lua_tonumber(thread, -results);
+        }
+        lua_pop(thread, results);
+        coroutine.wake = state.elapsed + std::max(seconds, 0.0);
+        if (seconds <= 0.0) {
+            coroutine.wake += 1e-6; // wait() sem tempo: no próximo passo, não neste
+        }
+        return;
+    }
+    if (status != LUA_OK) {
+        const char* message = lua_tostring(thread, -1);
+        luaL_traceback(from, thread, message ? message : "erro desconhecido", 0);
+        const std::string error = lua_tostring(from, -1);
+        lua_pop(from, 1);
+        const auto it = state.instances.find(owner);
+        if (it != state.instances.end()) {
+            reportFailure(state, it->second, error);
+        } else {
+            log::error("Script parou: {}", cleanMessage(error));
+        }
+    }
+    releaseCoroutine(state, coroutine);
+}
 
 bool protectedCall(lua_State* L, int nargs, int nresults, std::string& error) {
     State& state = State::from(L);
@@ -406,7 +593,7 @@ void ScriptRuntime::update(Scene& scene, float dt) {
         auto it = state.instances.find(handle);
         if (it != state.instances.end() && (it->second.id != id || it->second.path != component->path)) {
             if (it->second.started) {
-                script::callMethod(state, it->second, "onDestroy");
+                script::callMethod(state, handle, it->second, "onDestroy");
             }
             script::releaseInstance(state, it->second);
             state.instances.erase(it);
@@ -434,15 +621,18 @@ void ScriptRuntime::update(Scene& scene, float dt) {
         const auto it = state.instances.find(handle);
         if (it != state.instances.end() && !it->second.started && !it->second.failed) {
             it->second.started = true;
-            script::callMethod(state, it->second, "start");
+            script::callMethod(state, handle, it->second, "start");
         }
     }
+    // --- eventos da física (toques e gatilhos), depois update e corrotinas
+    script::dispatchEvents(state, scene);
     for (const entt::entity handle : order) {
         const auto it = state.instances.find(handle);
         if (it != state.instances.end() && it->second.started) {
-            script::callMethod(state, it->second, "update", static_cast<double>(dt));
+            script::callMethod(state, handle, it->second, "update", script::Argument::of(static_cast<double>(dt)));
         }
     }
+    script::runCoroutines(state);
 
     script::processDestroyQueue(state, scene);
     state.jumpPressed = false;
@@ -460,9 +650,14 @@ void ScriptRuntime::shutdown(Scene& scene) {
     for (const entt::entity handle : scene.entities()) {
         const auto it = state.instances.find(handle);
         if (it != state.instances.end() && it->second.started) {
-            script::callMethod(state, it->second, "onDestroy");
+            script::callMethod(state, handle, it->second, "onDestroy");
         }
     }
+    for (script::Coroutine& coroutine : state.coroutines) {
+        script::releaseCoroutine(state, coroutine);
+    }
+    state.coroutines.clear();
+    state.touching.clear();
     for (auto& [handle, instance] : state.instances) {
         script::releaseInstance(state, instance);
     }
@@ -568,7 +763,37 @@ ScriptInfo inspectScript(const std::string& source, const std::string& chunkName
     return info;
 }
 
-std::string scriptTemplate(const std::string& className) {
+std::string scriptTemplate(const std::string& className, bool trigger) {
+    if (trigger) {
+        return std::format(R"(-- {0}: gatilho da IziEngine (Lua 5.4).
+-- Guia da API: docs/SCRIPTS.md. Salve o arquivo com o jogo rodando: ele recarrega sozinho.
+
+local {0} = {{
+    -- Propriedades aparecem no inspetor e podem mudar em cada entidade.
+    properties = {{
+        mensagem = "Entrou na área",
+    }},
+}}
+
+-- Alguém entrou na caixa do gatilho (quem conta: "Dispara com", no inspetor).
+function {0}:onEnter(outro)
+    log.info(self.mensagem .. ": " .. outro:name())
+end
+
+-- Saiu da caixa.
+function {0}:onExit(outro)
+end
+
+-- Exemplo de espera sem travar o jogo:
+--   spawn(function()
+--       wait(1.5)
+--       scene.find("Porta"):setPosition(0, 0, 3)
+--   end)
+
+return {0}
+)",
+                           className);
+    }
     return std::format(R"(-- {0}: script de jogo da IziEngine (Lua 5.4).
 -- Guia da API: docs/SCRIPTS.md. Salve o arquivo com o jogo rodando: ele recarrega sozinho.
 
@@ -587,6 +812,9 @@ end
 -- A cada passo fixo (60 vezes por segundo). dt = duração do passo em segundos.
 function {0}:update(dt)
 end
+
+-- Encostou em algo (chão, parede, caixa, personagem).
+-- function {0}:onTouch(outro) end
 
 return {0}
 )",

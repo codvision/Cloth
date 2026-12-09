@@ -79,6 +79,9 @@ constexpr ApiEntry kApi[] = {
     {"", "coroutine", "", "Corrotinas", G},
     {"", "print", "(...)", "Escreve no Console, com arquivo e linha", F},
     {"", "require", "(\"scripts/modulo\")", "Carrega um módulo do projeto, uma vez só", F},
+    {"", "spawn", "(função, ...)", "Roda a função em paralelo; dentro dela, wait() pausa sem travar o jogo. Devolve um número para cancel()", F},
+    {"", "wait", "([segundos])", "Dentro de spawn: espera os segundos (sem número: o próximo passo)", F},
+    {"", "cancel", "(número)", "Para uma corrotina criada com spawn", F},
     {"", "pairs", "(tabela)", "Percorre chave e valor de uma tabela: for k, v in pairs(t) do", F},
     {"", "ipairs", "(lista)", "Percorre uma lista em ordem: for i, v in ipairs(t) do", F},
     {"", "tostring", "(valor)", "Converte para texto", F},
@@ -100,6 +103,12 @@ constexpr ApiEntry kApi[] = {
     {"", "update", "(dt)", "A cada passo fixo (60 por segundo): function Nome:update(dt)", CompletionKind::Snippet},
     {"", "onDestroy", "()", "Antes de a entidade sumir: function Nome:onDestroy()", CompletionKind::Snippet},
     {"", "onReload", "()", "Depois de o arquivo recarregar com o jogo rodando", CompletionKind::Snippet},
+    {"", "onTouch", "(outro)", "Encostou em algo (chão, parede, caixa, personagem): function Nome:onTouch(outro)", CompletionKind::Snippet},
+    {"", "onTouchEnd", "(outro)", "Deixou de encostar", CompletionKind::Snippet},
+    {"", "onEnter", "(outro)", "No gatilho: alguém entrou na caixa", CompletionKind::Snippet},
+    {"", "onExit", "(outro)", "No gatilho: alguém saiu da caixa", CompletionKind::Snippet},
+    {"", "onTriggerEnter", "(gatilho)", "Esta entidade entrou num gatilho", CompletionKind::Snippet},
+    {"", "onTriggerExit", "(gatilho)", "Esta entidade saiu de um gatilho", CompletionKind::Snippet},
     {"", "properties", "", "Tabela de propriedades: aparecem no inspetor (número, texto, caixa)", V},
 
     // self
@@ -139,6 +148,9 @@ constexpr ApiEntry kApi[] = {
     {":", "playSound", "()", "Toca de novo o componente Som da entidade", M},
     {":", "stopSound", "()", "Para o som da entidade", M},
     {":", "playAnimation", "(clipe [, laço])", "Toca um clipe do modelo", M},
+    {":", "touching", "()", "Lista das entidades encostadas nesta agora", M},
+    {":", "isTouching", "(outra)", "Está encostada na outra entidade?", M},
+    {":", "inside", "()", "Num gatilho: lista de quem está dentro da caixa", M},
 
     // scene
     {"scene", "find", "(nome)", "Primeira entidade com o nome, ou nil", F},
@@ -507,6 +519,12 @@ CompletionContext completionContext(std::string_view line, int column, LineState
             --scopeBegin;
         }
         context.scope = std::string(line.substr(static_cast<std::size_t>(scopeBegin), static_cast<std::size_t>(scopeEnd - scopeBegin)));
+        std::string_view before = line.substr(0, static_cast<std::size_t>(scopeBegin));
+        while (!before.empty() && (before.back() == ' ' || before.back() == '\t')) {
+            before.remove_suffix(1);
+        }
+        context.declaringFunction = separator == ':' && before.ends_with("function") &&
+                                    (before.size() == 8 || !isIdentifierChar(before[before.size() - 9]));
         // "self.entity.x" -> escopo "entity"; "a.b:c" -> só ":" importa.
     }
     return context;
@@ -575,7 +593,18 @@ std::vector<Completion> complete(const CompletionContext& context, std::string_v
         }
     }
 
-    if (context.separator == ':') {
+    if (context.declaringFunction) {
+        // "function Nome:": os eventos que a engine chama.
+        for (const ApiEntry& entry : kApi) {
+            if (entry.scope.empty() && entry.kind == CompletionKind::Snippet) {
+                const std::size_t before = ranked.size();
+                offerApi(entry, 20);
+                if (ranked.size() > before) {
+                    ranked.back().second.insertText = std::string(entry.name) + std::string(entry.signature);
+                }
+            }
+        }
+    } else if (context.separator == ':') {
         // Métodos da entidade (e funções do próprio script, quando é self:).
         for (const ApiEntry& entry : kApi) {
             if (entry.scope == ":") {

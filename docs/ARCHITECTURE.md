@@ -122,8 +122,9 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `CharacterControllerComponent` | sim | Movimento livre em 3D: velocidade, acelerações, pulo (coyote, buffer, altura variável), rampa máxima, altura de degrau, massa, virar para onde anda |
 | `CameraComponent` | sim | Câmera cinematográfica que segue um alvo (por UUID): enquadramento padrão e reação ao alvo |
 | `CameraZoneComponent` | sim | Volume (caixa) que troca a tomada quando o alvo entra: seguir, fixa ou trilho, com prioridade e tempo de mistura |
+| `TriggerComponent` | sim | Gatilho: caixa invisível (cresce com a escala) que avisa os scripts quando o jogador, um personagem ou qualquer coisa que se move entra e sai. Pode disparar só uma vez |
 | `ScriptComponent` | sim | Script Lua do projeto e os ajustes das propriedades declaradas nele |
-| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent` | não | Estado de execução, criado em `beginPlay()` |
+| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent`, `TriggerStateComponent` | não | Estado de execução, criado em `beginPlay()` (o dos gatilhos também ao aparecer durante o jogo) |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -368,8 +369,36 @@ A lógica de cada fase fica em scripts **Lua 5.4** (guia para quem escreve scrip
 
 1. cria as instâncias novas (inclusive de entidades criadas durante o jogo), troca as
    que mudaram de script e solta as das entidades que sumiram;
-2. chama `start` (uma vez) e `update(dt)` na ordem da cena;
-3. aplica as exclusões pedidas com `e:destroy()`, chamando `onDestroy` antes.
+2. chama `start` (uma vez);
+3. entrega os eventos do passo de física anterior: `onTouch`/`onTouchEnd`,
+   `onEnter`/`onExit` no gatilho e `onTriggerEnter`/`onTriggerExit` em quem entrou;
+4. chama `update(dt)` na ordem da cena e retoma as corrotinas cujo `wait` acabou;
+5. aplica as exclusões pedidas com `e:destroy()`, chamando `onDestroy` antes.
+
+### Eventos de física
+
+- **Toques.** A `PhysicsWorld` junta, a cada `step()`, os pares de entidades
+  encostadas (`touching()`):
+  - os contatos entre corpos vêm do `ContactListener` da Jolt (novos e que continuam);
+  - os do personagem vêm de `CharacterVirtual::GetActiveContacts()`, só os que colidiram
+    de verdade;
+  - quando um corpo dorme, a Jolt deixa de relatar o contato: um par em que todos os
+    corpos estão parados (ou são cenário) continua encostado.
+
+  O runtime compara os pares com os do passo anterior. Um par novo vira `onTouch` nas
+  duas entidades. Um par só termina (`onTouchEnd`) depois de sumir por 3 passos, para o
+  personagem que treme numa emenda do chão não gerar eventos repetidos.
+- **Gatilhos.** Depois do `step()`, `systems::updateTriggers` consulta a caixa de cada
+  gatilho com `PhysicsWorld::overlapBox` (`CollideShape` da Jolt). Ela vê corpos que se
+  movem e os corpos internos dos personagens, nunca o cenário. O resultado é filtrado
+  pelo alvo (jogador, personagens, tudo) e guardado em `TriggerStateComponent::inside`.
+  O runtime transforma as diferenças entre `inside` e `previous` em eventos.
+- **Corrotinas.** `spawn(f)` cria uma thread Lua presa à instância atual e a roda até o
+  primeiro `wait`. `wait(s)` é um `lua_yield` com o tempo. O runtime retoma cada thread
+  quando o tempo de jogo passa do pedido. A thread herda o gancho de instruções e a
+  mesma proteção contra laços infinitos. Um erro dentro dela desliga a instância dona,
+  com a pilha da corrotina no log. A thread é solta quando termina, quando é cancelada
+  ou quando a instância some.
 
 O que um script move já vale no mesmo passo. Por exemplo, uma plataforma cinemática
 movida pelo script vai para o `sync` da física com a velocidade certa e carrega o
@@ -578,7 +607,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
 - [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento
 - [x] Editor de código Lua no editor: realce, erros na linha, autocompletar da API, busca
-- [ ] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
+- [x] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem
 - [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada

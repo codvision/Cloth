@@ -19,6 +19,8 @@ void updateCharacterInput(Scene& scene, float dt, const PlayerInput& input);
 void stepCharacters(Scene& scene, float dt);
 void updateCameras(Scene& scene, float dt);
 void updateAnimators(Scene& scene, float dt);
+// Depois da física: quem está dentro de cada gatilho (TriggerStateComponent).
+void updateTriggers(Scene& scene);
 
 // Câmera cinematográfica (usadas também pela prévia do editor).
 // Zona de câmera que contém `point` (entt::null = nenhuma). A zona atual ganha uma

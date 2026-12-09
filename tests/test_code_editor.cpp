@@ -207,6 +207,18 @@ TEST_CASE("Código: autocompletar da API e do arquivo") {
     CHECK(findApi("scene", "nada") == nullptr);
 }
 
+TEST_CASE("Código: depois de \"function Nome:\" sugere os eventos com os parâmetros") {
+    const std::string line = "function Moeda:onT";
+    const CompletionContext context = completionContext(line, static_cast<int>(line.size()));
+    CHECK(context.declaringFunction);
+    const auto items = complete(context, line, 20);
+    REQUIRE_FALSE(items.empty());
+    CHECK(items[0].label == "onTouch");
+    CHECK(items[0].insertText == "onTouch(outro)");
+    const std::string call = "self.entity:in";
+    CHECK_FALSE(completionContext(call, static_cast<int>(call.size())).declaringFunction);
+}
+
 TEST_CASE("Código: erros do Lua viram arquivo e linha") {
     const auto syntax = findErrorLocation("scripts/porta.lua:14: '=' expected near 'end'");
     REQUIRE(syntax);

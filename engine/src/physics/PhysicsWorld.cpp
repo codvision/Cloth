@@ -15,6 +15,9 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -33,6 +36,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -145,6 +149,55 @@ public:
     bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != Layers::kCharacter; }
 };
 
+// Consultas de gatilho: só o que se move (corpos e personagens).
+class MovingLayerFilter final : public JPH::ObjectLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != Layers::kStatic; }
+};
+
+using EntityPair = std::pair<entt::entity, entt::entity>;
+
+EntityPair orderedPair(entt::entity a, entt::entity b) {
+    return entt::to_integral(a) < entt::to_integral(b) ? EntityPair{a, b} : EntityPair{b, a};
+}
+
+// Contatos entre corpos relatados pela Jolt neste passo (novos e que continuam). Os
+// corpos internos dos personagens ficam de fora: os contatos deles vêm do próprio
+// personagem. O sistema de tarefas é de uma thread só; o mutex é só por garantia.
+class ContactRecorder final : public JPH::ContactListener {
+public:
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
+                        JPH::ContactSettings&) override {
+        record(a, b);
+    }
+    void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&,
+                            JPH::ContactSettings&) override {
+        record(a, b);
+    }
+
+    std::vector<EntityPair> take() {
+        const std::lock_guard lock(mutex_);
+        return std::exchange(pairs_, {});
+    }
+
+private:
+    void record(const JPH::Body& a, const JPH::Body& b) {
+        if (a.GetObjectLayer() == Layers::kCharacter || b.GetObjectLayer() == Layers::kCharacter) {
+            return;
+        }
+        const entt::entity ea = fromUserData(a.GetUserData());
+        const entt::entity eb = fromUserData(b.GetUserData());
+        if (ea == entt::null || eb == entt::null || ea == eb) {
+            return;
+        }
+        const std::lock_guard lock(mutex_);
+        pairs_.push_back(orderedPair(ea, eb));
+    }
+
+    std::mutex mutex_;
+    std::vector<EntityPair> pairs_;
+};
+
 } // namespace
 
 const char* bodyTypeKey(BodyType type) {
@@ -179,6 +232,19 @@ struct PhysicsWorld::Impl {
     std::uint64_t frame = 0;
     bool optimized = false;
     WorldOnlyLayerFilter worldOnly;
+    MovingLayerFilter movingOnly;
+    ContactRecorder contacts;
+    std::vector<EntityPair> characterContacts; // deste passo (moveCharacter)
+    std::vector<EntityPair> touching;          // resultado do último step()
+
+    // Um corpo que se move está parado (dormindo), ou é cenário: o contato dele não muda.
+    bool resting(entt::entity e) const {
+        const auto it = bodies.find(e);
+        if (it == bodies.end()) {
+            return false; // sumiu ou é personagem: o contato tem de ser relatado de novo
+        }
+        return it->second.type == BodyType::Static || !system->GetBodyInterfaceNoLock().IsActive(it->second.body);
+    }
 
     JPH::BodyInterface& bodyInterface() { return system->GetBodyInterface(); }
 
@@ -378,10 +444,12 @@ PhysicsWorld::PhysicsWorld(const PhysicsSettings& settings) : impl_((initJolt(),
     self.system = std::make_unique<JPH::PhysicsSystem>();
     self.system->Init(16384, 0, 16384, 8192, self.broadPhaseLayers, *self.objectVsBroadPhase, self.layerPairs);
     self.system->SetGravity(toJ(settings.gravity));
+    self.system->SetContactListener(&self.contacts);
 }
 
 PhysicsWorld::~PhysicsWorld() {
     Impl& self = *impl_;
+    self.system->SetContactListener(nullptr);
     self.characters.clear();
     for (auto& [e, record] : self.bodies) {
         self.destroy(record);
@@ -423,6 +491,33 @@ bool PhysicsWorld::applyImpulse(entt::entity e, const glm::vec3& impulse) {
     }
     impl_->bodyInterface().AddImpulse(body, toJ(impulse));
     return true;
+}
+
+const std::vector<std::pair<entt::entity, entt::entity>>& PhysicsWorld::touching() const {
+    return impl_->touching;
+}
+
+std::vector<entt::entity> PhysicsWorld::overlapBox(const glm::vec3& center, const glm::quat& rotation,
+                                                   const glm::vec3& halfExtents) const {
+    const Impl& self = *impl_;
+    const glm::vec3 half = glm::max(glm::abs(halfExtents), glm::vec3(kMinExtent));
+    JPH::BoxShape box(toJ(half), std::min(JPH::cDefaultConvexRadius, std::min({half.x, half.y, half.z}) * 0.5f));
+    box.SetEmbedded(); // na pilha: a contagem de referências não pode chegar a zero
+    const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(toJ(rotation), toJR(center));
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    self.system->GetNarrowPhaseQueryNoLock().CollideShape(&box, JPH::Vec3::sOne(), transform, settings,
+                                                          JPH::RVec3::sZero(), collector, {}, self.movingOnly);
+    std::vector<entt::entity> out;
+    const JPH::BodyInterface& bodies = self.system->GetBodyInterfaceNoLock();
+    for (const JPH::CollideShapeResult& hit : collector.mHits) {
+        const entt::entity e = fromUserData(bodies.GetUserData(hit.mBodyID2));
+        if (e != entt::null && std::find(out.begin(), out.end(), e) == out.end()) {
+            out.push_back(e);
+        }
+    }
+    return out;
 }
 
 std::size_t PhysicsWorld::bodyCount() const {
@@ -551,6 +646,25 @@ void PhysicsWorld::step(Scene& scene, float dt) {
                   static_cast<unsigned>(error));
     }
 
+    // Contatos: os relatados agora, os dos personagens e os de corpos que dormiram
+    // encostados (a Jolt deixa de relatar corpos parados).
+    {
+        std::set<EntityPair> now;
+        for (const EntityPair& pair : self.contacts.take()) {
+            now.insert(pair);
+        }
+        for (const EntityPair& pair : self.characterContacts) {
+            now.insert(pair);
+        }
+        self.characterContacts.clear();
+        for (const EntityPair& pair : self.touching) {
+            if (!now.contains(pair) && self.resting(pair.first) && self.resting(pair.second)) {
+                now.insert(pair);
+            }
+        }
+        self.touching.assign(now.begin(), now.end());
+    }
+
     entt::registry& registry = scene.registry();
     const JPH::BodyInterface& bodies = self.system->GetBodyInterfaceNoLock();
     for (auto& [e, record] : self.bodies) {
@@ -649,6 +763,17 @@ void PhysicsWorld::moveCharacter(entt::entity e, const CharacterControllerCompon
     } else if (own.z > 0.0f && actual.z < own.z * 0.5f) {
         own.z = std::max(actual.z, 0.0f); // bateu a cabeça
     }
+    // O que o personagem tocou neste passo (chão, paredes, caixas, outros personagens).
+    for (const JPH::CharacterVirtual::Contact& contact : character.GetActiveContacts()) {
+        if (!contact.mHadCollision || contact.mIsSensorB) {
+            continue;
+        }
+        const entt::entity other = fromUserData(contact.mUserData);
+        if (other != entt::null && other != e) {
+            self.characterContacts.push_back(orderedPair(e, other));
+        }
+    }
+
     state.velocity = own;
     state.grounded = grounded;
     state.groundNormal = grounded ? toGlm(character.GetGroundNormal()) : glm::vec3(0.0f, 0.0f, 1.0f);

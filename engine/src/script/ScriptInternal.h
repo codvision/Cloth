@@ -14,8 +14,11 @@
 
 #include <entt/entity/entity.hpp>
 
+#include <cstdint>
+#include <map>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace izi::script {
@@ -36,6 +39,17 @@ struct Instance {
     bool failed = false;
 };
 
+// Corrotina criada com spawn(): pertence à instância que a criou e some com ela.
+struct Coroutine {
+    entt::entity owner = entt::null;
+    UUID ownerId;
+    lua_State* thread = nullptr;
+    int ref = LUA_NOREF; // segura a thread contra o coletor de lixo
+    double wake = 0.0;   // retoma quando o tempo de jogo chegar aqui
+    int id = 0;
+    bool done = false;
+};
+
 // Estado de um runtime. Fica no "extra space" do lua_State, de onde as funções da API o leem.
 struct State {
     ScriptLoader loader;
@@ -52,6 +66,13 @@ struct State {
     std::unordered_map<entt::entity, Instance> instances;
     std::vector<UUID> destroyQueue;
     float reloadTimer = 0.0f;
+
+    entt::entity current = entt::null; // instância cujo código está rodando (dona do spawn)
+    std::vector<Coroutine> coroutines;
+    int nextCoroutine = 1;
+    // Pares de entidades encostadas (ids, o menor primeiro) -> passos seguidos sem o
+    // contato aparecer. Uma folga curta evita onTouchEnd/onTouch repetidos ao tremer.
+    std::map<std::pair<std::uint64_t, std::uint64_t>, int> touching;
 
     static State& from(lua_State* L) { return **static_cast<State**>(lua_getextraspace(L)); }
 };
@@ -75,5 +96,9 @@ void pushScriptValue(lua_State* L, const ScriptValue& value);
 // Chama a função no topo com `nargs` argumentos, com limite de instruções e mensagem com
 // o rastro da pilha. Em erro, deixa a mensagem em `error`.
 bool protectedCall(lua_State* L, int nargs, int nresults, std::string& error);
+
+// Roda a corrotina `index` até o próximo wait() ou o fim. `from` é quem está chamando.
+// Em erro, desliga a instância dona e escreve no log.
+void resumeCoroutine(State& state, std::size_t index, lua_State* from, int nargs);
 
 } // namespace izi::script

@@ -276,6 +276,55 @@ int entityScript(lua_State* L) {
     return 1;
 }
 
+// ---- Toques e gatilhos ------------------------------------------------------
+// Entidades encostadas nesta (as mesmas de onTouch, até o onTouchEnd).
+int entityTouching(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    State& state = State::from(L);
+    Scene& scene = requireScene(L);
+    const std::uint64_t self = entity.id().value();
+    lua_newtable(L);
+    lua_Integer index = 0;
+    for (const auto& [pair, missing] : state.touching) {
+        if (pair.first != self && pair.second != self) {
+            continue;
+        }
+        const UUID other(pair.first == self ? pair.second : pair.first);
+        if (scene.findById(other)) {
+            pushEntity(L, other);
+            lua_rawseti(L, -2, ++index);
+        }
+    }
+    return 1;
+}
+
+int entityIsTouching(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    const UUID other = checkEntityId(L, 2);
+    const std::uint64_t a = entity.id().value();
+    const std::uint64_t b = other.value();
+    const auto& touching = State::from(L).touching;
+    lua_pushboolean(L, touching.contains(a < b ? std::pair{a, b} : std::pair{b, a}));
+    return 1;
+}
+
+// Quem está dentro do gatilho agora (lista vazia se a entidade não é um gatilho).
+int entityInside(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    Scene& scene = requireScene(L);
+    lua_newtable(L);
+    if (const auto* trigger = entity.tryGet<TriggerStateComponent>()) {
+        lua_Integer index = 0;
+        for (const UUID other : trigger->inside) {
+            if (scene.findById(other)) {
+                pushEntity(L, other);
+                lua_rawseti(L, -2, ++index);
+            }
+        }
+    }
+    return 1;
+}
+
 // e:has("pointLight"): mesmo nome usado no arquivo de cena.
 template <class... C>
 bool hasComponentByKey(const Entity& entity, std::string_view key, TypeList<C...>) {
@@ -643,6 +692,57 @@ int mathApproach(lua_State* L) {
     return 1;
 }
 
+// ---- Corrotinas ---------------------------------------------------------------
+// spawn(função, ...): roda a função como corrotina da instância atual. Dentro dela,
+// wait(segundos) pausa sem travar o jogo. Devolve um número para cancel().
+int spawnCoroutine(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    State& state = State::from(L);
+    const auto owner = state.instances.find(state.current);
+    if (state.current == entt::null || owner == state.instances.end()) {
+        return luaL_error(L, "spawn() só funciona com o jogo rodando, dentro de um script (start, update...)");
+    }
+    const int count = lua_gettop(L);
+    lua_State* thread = lua_newthread(L);
+    Coroutine coroutine;
+    coroutine.owner = state.current;
+    coroutine.ownerId = owner->second.id;
+    coroutine.thread = thread;
+    coroutine.ref = luaL_ref(L, LUA_REGISTRYINDEX); // tira a thread da pilha
+    coroutine.wake = state.elapsed;
+    coroutine.id = state.nextCoroutine++;
+    lua_xmove(L, thread, count); // função e argumentos
+    state.coroutines.push_back(coroutine);
+    const int id = coroutine.id;
+    resumeCoroutine(state, state.coroutines.size() - 1, L, count - 1); // roda até o primeiro wait()
+    lua_pushinteger(L, id);
+    return 1;
+}
+
+int waitSeconds(lua_State* L) {
+    const lua_Number seconds = luaL_optnumber(L, 1, 0.0);
+    if (!lua_isyieldable(L)) {
+        return luaL_error(L, "wait() só funciona dentro de spawn(function() ... end)");
+    }
+    lua_settop(L, 0);
+    lua_pushnumber(L, seconds);
+    return lua_yield(L, 1);
+}
+
+int cancelCoroutine(lua_State* L) {
+    const lua_Integer id = luaL_checkinteger(L, 1);
+    State& state = State::from(L);
+    for (Coroutine& coroutine : state.coroutines) {
+        if (coroutine.id == id && !coroutine.done) {
+            coroutine.done = true; // a thread é solta no fim do passo (pode estar rodando agora)
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
 void registerTable(lua_State* L, const char* name, const luaL_Reg* functions) {
     lua_newtable(L);
     luaL_setfuncs(L, functions, 0);
@@ -742,6 +842,9 @@ void registerApi(lua_State* L) {
         {"playSound", entityPlaySound},
         {"stopSound", entityStopSound},
         {"playAnimation", entityPlayAnimation},
+        {"touching", entityTouching},
+        {"isTouching", entityIsTouching},
+        {"inside", entityInside},
         {nullptr, nullptr},
     };
     luaL_newmetatable(L, kEntityMeta);
@@ -804,6 +907,12 @@ void registerApi(lua_State* L) {
     lua_setglobal(L, "print");
     lua_pushcfunction(L, projectRequire);
     lua_setglobal(L, "require");
+    lua_pushcfunction(L, spawnCoroutine);
+    lua_setglobal(L, "spawn");
+    lua_pushcfunction(L, waitSeconds);
+    lua_setglobal(L, "wait");
+    lua_pushcfunction(L, cancelCoroutine);
+    lua_setglobal(L, "cancel");
 
     lua_getglobal(L, "math");
     static const luaL_Reg mathFunctions[] = {

@@ -47,6 +47,23 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
         dl->AddRect({center.x - r, center.y - r * 0.75f}, {center.x + r, center.y + r * 0.75f},
                     ui::color({0.95f, 0.80f, 0.30f, 1.0f}), 2.0f, 0, 1.5f);
         ui::drawIcon(dl, ui::Icon::Camera, center, size * 0.5f, ui::color({0.95f, 0.80f, 0.30f, 1.0f}));
+    } else if (entity.has<TriggerComponent>() && !entity.has<MeshRendererComponent>()) {
+        // Caixa tracejada: área invisível que dispara eventos.
+        const float r = size * 0.32f;
+        const ImU32 green = ui::color({0.40f, 0.85f, 0.45f, 1.0f});
+        const ImVec2 corners[4] = {{center.x - r, center.y - r}, {center.x + r, center.y - r},
+                                   {center.x + r, center.y + r}, {center.x - r, center.y + r}};
+        for (int i = 0; i < 4; ++i) {
+            const ImVec2 a = corners[i];
+            const ImVec2 b = corners[(i + 1) % 4];
+            for (int dash = 0; dash < 3; ++dash) {
+                const float t0 = static_cast<float>(dash) / 3.0f;
+                const float t1 = t0 + 0.2f;
+                dl->AddLine({a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0},
+                            {a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1}, green, 1.5f);
+            }
+        }
+        dl->AddCircleFilled(center, size * 0.1f, green);
     } else if (entity.has<CharacterControllerComponent>()) {
         dl->AddCircleFilled({center.x, center.y - size * 0.2f}, size * 0.22f, ui::color(theme::kAccent));
         dl->AddRectFilled({center.x - size * 0.25f, center.y + size * 0.05f},

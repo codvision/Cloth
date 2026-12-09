@@ -393,6 +393,25 @@ void read(const json& j, CameraComponent& c) {
     }
 }
 
+void write(json& j, const TriggerComponent& c) {
+    j["size"] = vec(c.size);
+    j["offset"] = vec(c.offset);
+    j["target"] = triggerTargetKey(c.target);
+    j["once"] = c.once;
+}
+void read(const json& j, TriggerComponent& c) {
+    read(j, "size", c.size);
+    read(j, "offset", c.offset);
+    std::string target;
+    read(j, "target", target);
+    for (const TriggerTarget candidate : {TriggerTarget::Player, TriggerTarget::Characters, TriggerTarget::Anything}) {
+        if (target == triggerTargetKey(candidate)) {
+            c.target = candidate;
+        }
+    }
+    read(j, "once", c.once);
+}
+
 void write(json& j, const CameraZoneComponent& c) {
     j["size"] = vec(c.size);
     j["priority"] = c.priority;

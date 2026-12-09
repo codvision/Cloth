@@ -96,6 +96,73 @@ return Porta
 - Variáveis `local` fora das funções são compartilhadas por todas as instâncias daquele
   script. A `moeda.lua` da demo conta as moedas assim.
 
+## Eventos: toques e gatilhos
+
+A engine chama estas funções quando algo acontece na física. Escreva só as que usar.
+
+```lua
+function Caixa:onTouch(outro)      -- encostou em algo: chão, parede, caixa, personagem
+end
+function Caixa:onTouchEnd(outro)   -- deixou de encostar
+end
+
+function Area:onEnter(outro)       -- no gatilho: alguém entrou na caixa dele
+end
+function Area:onExit(outro)        -- no gatilho: alguém saiu
+end
+
+function Jogador:onTriggerEnter(area)  -- esta entidade entrou num gatilho
+end
+function Jogador:onTriggerExit(area)   -- saiu de um gatilho
+end
+```
+
+- `outro` e `area` são entidades: `outro:name()`, `outro == scene.find("Jogador")`.
+- **onTouch** vale para corpos físicos (colisores, com ou sem Corpo físico) e
+  personagens. Chega uma vez por contato, mesmo que a caixa fique parada no chão.
+  Quando um personagem anda, ele também recebe `onTouch` do chão em que pisa.
+- **Gatilho** é um componente (**Criar → Gatilho** ou **Adicionar componente →
+  Gatilho**): uma caixa invisível que não bloqueia nada. No inspetor:
+  - **Dispara com:** Jogador, Personagens ou Tudo que se move (inclui corpos dinâmicos
+    e cinemáticos).
+  - **Só uma vez:** dispara apenas na primeira entrada (pontos de controle, cenas,
+    armadilhas de um uso).
+- A caixa do gatilho aparece em verde na cena e acende durante o jogo enquanto há
+  alguém dentro. Ela cresce com a escala da entidade, como os colisores.
+- Ao criar um script numa entidade com Gatilho (**+** no componente Script), o texto
+  inicial já vem com `onEnter` e `onExit`.
+- Os eventos chegam no passo seguinte ao da física, antes do `update`. Um evento pode
+  apagar entidades: o resto dos eventos continua.
+- Para perguntar em vez de esperar o evento:
+  - `e:touching()` devolve a lista do que está encostado agora.
+  - `e:isTouching(outra)` diz se está encostada na outra.
+  - `area:inside()` devolve quem está dentro do gatilho.
+
+## Esperar sem travar o jogo: `spawn` e `wait`
+
+`spawn(função)` roda a função em paralelo com o resto do jogo. Dentro dela,
+`wait(segundos)` pausa só aquela função:
+
+```lua
+function Porta:onEnter(jogador)
+    spawn(function()
+        log.info("A porta vai abrir...")
+        wait(1.5)
+        for passo = 1, 30 do       -- sobe 3 m em meio segundo
+            self.entity:move(0, 0, 0.1)
+            wait()                 -- sem número: espera o próximo passo
+        end
+    end)
+end
+```
+
+- `spawn` devolve um número. `cancel(numero)` para aquela espera.
+- As corrotinas são da entidade que as criou: param sozinhas quando ela é excluída ou
+  quando o script dela dá erro.
+- O tempo de `wait` é o do jogo: com o jogo pausado, a espera também para.
+- `wait()` fora de `spawn` dá erro. Nas funções `start`, `update` e nos eventos, use
+  `spawn(function() ... end)` para esperar.
+
 ## Erros
 
 Um erro aparece no **Console** com o arquivo, a linha e a pilha de chamadas:
@@ -143,6 +210,8 @@ Convenções:
 | `e:setVisible(bool)` | Mostra ou esconde a malha |
 | `e:playSound()`, `e:stopSound()` | Toca de novo ou para o componente Som da entidade |
 | `e:playAnimation(clipe [, laço])` | Toca um clipe do modelo (deixa de seguir o personagem) |
+| `e:touching()`, `e:isTouching(outra)` | O que está encostado agora (veja Eventos) |
+| `e:inside()` | Num gatilho: lista de quem está dentro da caixa |
 
 Duas referências à mesma entidade são o mesmo objeto. Dá para comparar com `==` e usar
 como chave de tabela.
@@ -176,6 +245,8 @@ quadro for mais rápido que o passo fixo.
 
 - `print(...)` e `log.info/warn/error(...)` aparecem no Console, com arquivo e linha.
 - `require("scripts/util")` carrega um módulo do projeto, uma vez só.
+- `spawn(função, ...)`, `wait([segundos])` e `cancel(numero)`: veja "Esperar sem travar
+  o jogo".
 - Extras de `math`: `math.clamp(v, min, max)`, `math.lerp(a, b, t)`, `math.sign(v)`,
   `math.approach(atual, alvo, passo)`.
 - Bibliotecas padrão disponíveis: `string`, `table`, `math`, `utf8` e `coroutine`. Não há
@@ -187,5 +258,5 @@ quadro for mais rápido que o passo fixo.
 | Arquivo | Onde | O que mostra |
 |---|---|---|
 | `scripts/plataforma_movel.lua` | Plataforma 2 (corpo cinemático) | Movimento por seno (lateral ou em Z). A plataforma carrega o jogador |
-| `scripts/moeda.lua` | Moedas | Girar em Z, flutuar, detectar o jogador em 3D, som avulso, `destroy` |
+| `scripts/moeda.lua` | Moedas (com Gatilho "Só uma vez") | Girar em Z, flutuar, `onEnter` do gatilho, som avulso, animação de saída com `spawn` e `wait`, `destroy` |
 | `scripts/lampada_piscando.lua` | Lâmpada do segundo poste | Ler e mudar luz e brilho, aleatoriedade |

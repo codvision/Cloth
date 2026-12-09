@@ -29,6 +29,7 @@
 #include <map>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace izi {
 
@@ -331,6 +332,27 @@ struct CameraZoneComponent {
     glm::vec3 railEnd{6.0f, -8.0f, 2.5f};
 };
 
+// Gatilho: uma caixa invisível que avisa os scripts quando algo entra e sai dela
+// (onEnter/onExit no script do gatilho, onTriggerEnter/onTriggerExit no de quem entrou).
+// A caixa é local à entidade e cresce com a escala, como os colisores. Não bloqueia nada.
+enum class TriggerTarget : std::uint8_t {
+    Player,     // só personagens controlados pelo jogador
+    Characters, // qualquer personagem
+    Anything,   // personagens e corpos que se movem (dinâmicos e cinemáticos)
+};
+const char* triggerTargetKey(TriggerTarget target);   // "player", "characters", "anything"
+const char* triggerTargetLabel(TriggerTarget target); // "Jogador", "Personagens", "Tudo que se move"
+
+struct TriggerComponent {
+    static constexpr const char* kKey = "trigger";
+    static constexpr const char* kLabel = "Gatilho";
+
+    glm::vec3 size{2.0f};
+    glm::vec3 offset{0.0f};
+    TriggerTarget target = TriggerTarget::Player;
+    bool once = false; // dispara só na primeira entrada (cutscene, checkpoint)
+};
+
 // ---------------------------------------------------------------------------
 // Script de jogo (Lua). As propriedades declaradas no script (`properties = {...}`)
 // podem ser ajustadas por entidade: aqui ficam só os valores que mudaram.
@@ -381,6 +403,14 @@ struct CharacterStateComponent {
     bool launched = false;
 };
 
+// Estado de execução de um gatilho: quem está dentro agora e no passo anterior (a
+// diferença vira onEnter/onExit nos scripts).
+struct TriggerStateComponent {
+    std::vector<UUID> inside;
+    std::vector<UUID> previous;
+    bool fired = false; // gatilho "uma vez" que já disparou
+};
+
 // Estado de execução do áudio (criado em beginPlay).
 struct AudioSourceStateComponent {
     std::uint32_t voice = 0; // VoiceId do mixer
@@ -426,6 +456,6 @@ using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent, SpotLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, RigidBodyComponent,
-             CharacterControllerComponent, CameraComponent, CameraZoneComponent, ScriptComponent>;
+             CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, ScriptComponent>;
 
 } // namespace izi

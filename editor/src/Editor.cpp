@@ -93,6 +93,7 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Character:            return "Personagem";
     case EntityPreset::Camera:               return "Câmera";
     case EntityPreset::CameraZone:           return "Zona de câmera";
+    case EntityPreset::Trigger:              return "Gatilho";
     case EntityPreset::Backdrop:             return "Cenário de fundo";
     case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
     }
@@ -410,6 +411,13 @@ Entity Editor::buildPreset(EntityPreset preset) {
         zone.framing.pitch = 18.0f;
         e.add<CameraZoneComponent>(zone);
         transform.position.z = zone.size.z * 0.5f - 1.0f;
+        break;
+    }
+    case EntityPreset::Trigger: {
+        TriggerComponent trigger;
+        trigger.size = {2.0f, 3.0f, 3.0f};
+        e.add<TriggerComponent>(trigger);
+        transform.position.z = trigger.size.z * 0.5f;
         break;
     }
     case EntityPreset::Backdrop:
@@ -965,8 +973,8 @@ const ScriptInfo& Editor::scriptInfo(const std::string& path) {
     return cached.info;
 }
 
-std::string Editor::createScript(const std::string& baseName) {
-    const std::filesystem::path file = createScriptIn(projectRoot() / "scripts", baseName);
+std::string Editor::createScript(const std::string& baseName, bool trigger) {
+    const std::filesystem::path file = createScriptIn(projectRoot() / "scripts", baseName, trigger);
     if (file.empty()) {
         return {};
     }
@@ -975,7 +983,8 @@ std::string Editor::createScript(const std::string& baseName) {
     return relative;
 }
 
-std::filesystem::path Editor::createScriptIn(const std::filesystem::path& folder, const std::string& baseName) {
+std::filesystem::path Editor::createScriptIn(const std::filesystem::path& folder, const std::string& baseName,
+                                             bool trigger) {
     namespace fs = std::filesystem;
     // Nome de classe Lua válido a partir do nome da entidade: "Porta 2" -> "Porta2".
     std::string className;
@@ -1002,7 +1011,7 @@ std::filesystem::path Editor::createScriptIn(const std::filesystem::path& folder
     fs::create_directories(folder, ec);
     const fs::path file = project::uniquePath(folder, className, ".lua");
     std::string error;
-    if (!SceneSerializer::saveText(scriptTemplate(luaName), file, &error)) {
+    if (!SceneSerializer::saveText(scriptTemplate(luaName, trigger), file, &error)) {
         log::error("Não foi possível criar o script: {}", error);
         return {};
     }

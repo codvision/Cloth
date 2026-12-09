@@ -1,11 +1,14 @@
 #pragma once
 
 #include <entt/entity/entity.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace izi {
 
@@ -70,6 +73,16 @@ public:
     std::optional<glm::vec3> velocity(entt::entity e) const;
     bool setVelocity(entt::entity e, const glm::vec3& velocity);
     bool applyImpulse(entt::entity e, const glm::vec3& impulse); // N·s, no centro de massa
+
+    // Pares de entidades encostadas depois do último step() (cada par uma vez, o menor
+    // handle primeiro): corpos entre si e personagens com o que tocaram. Corpos parados
+    // ("dormindo") continuam encostados.
+    const std::vector<std::pair<entt::entity, entt::entity>>& touching() const;
+
+    // Personagens e corpos que se movem (dinâmicos e cinemáticos) que cruzam a caixa.
+    // `halfExtents` é metade do tamanho; a caixa gira com `rotation`. Sem repetições.
+    std::vector<entt::entity> overlapBox(const glm::vec3& center, const glm::quat& rotation,
+                                         const glm::vec3& halfExtents) const;
 
     std::size_t bodyCount() const;
     void setGravity(const glm::vec3& gravity);

@@ -649,6 +649,35 @@ void drawComponent(DrawContext& ctx, CameraZoneComponent& c) {
     }
 }
 
+void drawComponent(DrawContext& ctx, TriggerComponent& c) {
+    Editor& ed = ctx.editor;
+    constexpr const char* kUndo = "Ajustar gatilho";
+    if (ui::beginProperties("props")) {
+        ui::vec3Property(ed, "Tamanho", c.size, 0.05f, kUndo);
+        ui::vec3Property(ed, "Deslocamento", c.offset, 0.05f, kUndo);
+        ui::propertyRow("Dispara com", "Quem faz o gatilho disparar ao entrar na caixa.");
+        if (ImGui::BeginCombo("##alvo", triggerTargetLabel(c.target))) {
+            for (const TriggerTarget target :
+                 {TriggerTarget::Player, TriggerTarget::Characters, TriggerTarget::Anything}) {
+                if (ImGui::Selectable(triggerTargetLabel(target), target == c.target) && target != c.target) {
+                    ed.execute("Mudar alvo do gatilho", [&] { c.target = target; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::checkboxProperty(ed, "Só uma vez", c.once, kUndo,
+                             "Dispara só na primeira entrada: cenas, pontos de controle, armadilhas de um uso.");
+        ui::endProperties();
+    }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Caixa invisível: não bloqueia nada. No script da entidade, onEnter(outro) e "
+                        "onExit(outro). Quem entra recebe onTriggerEnter(gatilho).");
+    if (!ctx.entity.has<ScriptComponent>()) {
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "Adicione um Script para reagir ao gatilho.");
+    }
+    ImGui::PopTextWrapPos();
+}
+
 // "velocidade_max" -> "Velocidade max"
 std::string prettyName(const std::string& name) {
     std::string out = name;
@@ -700,7 +729,7 @@ void scriptFileProperty(DrawContext& ctx, ScriptComponent& c) {
     }
     ImGui::SameLine();
     if (ui::iconButton("##novo", ui::Icon::Plus, false, "Criar um script novo para esta entidade")) {
-        const std::string created = ed.createScript(ctx.entity.name());
+        const std::string created = ed.createScript(ctx.entity.name(), ctx.entity.has<TriggerComponent>());
         if (!created.empty()) {
             change(created);
             ed.openCode(ed.projectRoot() / std::filesystem::path(reinterpret_cast<const char8_t*>(created.c_str())));

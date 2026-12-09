@@ -717,14 +717,34 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             }
         }
     };
+    // Gatilhos: caixa verde (cresce com a escala). No jogo, acende com alguém dentro.
+    const auto drawTrigger = [&](Entity entity, bool isSelected) {
+        const auto* trigger = entity.tryGet<TriggerComponent>();
+        if (!trigger) {
+            return;
+        }
+        const glm::mat4 world = scene.worldMatrix(entity.handle());
+        const glm::vec3 half = trigger->size * 0.5f;
+        const glm::vec3 axes[3] = {glm::vec3(world[0]) * half.x, glm::vec3(world[1]) * half.y,
+                                   glm::vec3(world[2]) * half.z};
+        const glm::vec3 center = glm::vec3(world * glm::vec4(trigger->offset, 1.0f));
+        const auto* state = entity.tryGet<TriggerStateComponent>();
+        const bool occupied = state && !state->inside.empty();
+        const float alpha = occupied ? 1.0f : isSelected ? 0.9f : 0.35f;
+        const ImVec4 green = occupied ? ImVec4(0.55f, 1.0f, 0.55f, 1.0f) : ImVec4(0.40f, 0.85f, 0.45f, 1.0f);
+        const ImU32 color = ui::color(green, alpha);
+        box3(center, axes, color, isSelected || occupied ? 1.8f : 1.0f);
+    };
     for (entt::entity handle : scene.entities()) {
         Entity entity = scene.wrap(handle);
         if (entity != selected) {
             drawCameraZone(entity, false);
+            drawTrigger(entity, false);
         }
     }
     if (selected) {
         drawCameraZone(selected, true);
+        drawTrigger(selected, true);
     }
     if (editor.tools().showColliders) {
         for (entt::entity handle : scene.entities()) {
@@ -779,7 +799,8 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         const bool camera = entity.has<CameraComponent>();
         const bool sound = entity.has<AudioSourceComponent>() && !entity.has<MeshRendererComponent>();
         const bool empty = !light && !spot && !camera && !sound && !entity.has<MeshRendererComponent>() &&
-                           !entity.has<CharacterControllerComponent>() && !entity.has<CameraZoneComponent>();
+                           !entity.has<CharacterControllerComponent>() && !entity.has<CameraZoneComponent>() &&
+                           !entity.has<TriggerComponent>();
         if (!light && !spot && !camera && !sound && !empty) {
             continue;
         }

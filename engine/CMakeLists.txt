@@ -32,6 +32,7 @@ add_library(izi_core STATIC
     src/scene/systems/AnimationSystem.cpp
     src/scene/systems/CameraSystem.cpp
     src/scene/systems/CharacterSystem.cpp
+    src/scene/systems/TriggerSystem.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)

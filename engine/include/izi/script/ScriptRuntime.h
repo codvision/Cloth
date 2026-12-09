@@ -43,8 +43,9 @@ ScriptInfo inspectScript(const std::string& source, const std::string& chunkName
 // Só compila o texto (não executa nada): devolve o erro de sintaxe com a linha, ou vazio.
 std::string checkScriptSyntax(const std::string& source, const std::string& chunkName);
 
-// Texto inicial de um script novo (usado pelo editor).
-std::string scriptTemplate(const std::string& className);
+// Texto inicial de um script novo (usado pelo editor). `trigger`: para uma entidade com
+// Gatilho, já vem com onEnter e onExit.
+std::string scriptTemplate(const std::string& className, bool trigger = false);
 
 // Executa os scripts Lua das entidades com ScriptComponent. A Scene cria um em beginPlay()
 // e o chama a cada passo fixo, antes da física.

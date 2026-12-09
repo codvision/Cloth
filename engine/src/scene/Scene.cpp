@@ -271,6 +271,10 @@ void Scene::prepareRuntimeState() {
         registry_.emplace<AnimatorStateComponent>(e);
     }
 
+    for (auto e : registry_.view<TriggerComponent>(entt::exclude<TriggerStateComponent>)) {
+        registry_.emplace<TriggerStateComponent>(e);
+    }
+
     for (auto e : registry_.view<AudioSourceComponent>(entt::exclude<AudioSourceStateComponent>)) {
         registry_.emplace<AudioSourceStateComponent>(e);
     }
@@ -310,7 +314,8 @@ void Scene::endPlay() {
     playing_ = false;
     physics_.reset();
     registry_.clear<CharacterStateComponent, InterpolationComponent, CameraStateComponent,
-                    AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent>();
+                    AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent,
+                    TriggerStateComponent>();
 }
 
 void Scene::update(float dt, const PlayerInput& input) {
@@ -341,6 +346,7 @@ void Scene::fixedUpdate(float dt) {
     physics_->sync(*this, dt);
     systems::stepCharacters(*this, dt);
     physics_->step(*this, dt);
+    systems::updateTriggers(*this); // os scripts recebem onEnter/onExit no próximo passo
 }
 
 void Scene::lateUpdate(float dt, float alpha) {
