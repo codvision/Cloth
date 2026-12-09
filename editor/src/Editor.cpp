@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <chrono>
 #include <format>
@@ -154,6 +155,10 @@ void Editor::beginFrame() {
     }
 
     const double now = ImGui::GetTime();
+    if (isEditing() && now >= prefabCheckAt_) {
+        prefabCheckAt_ = now + 1.0; // arquivos de prefab alterados fora (ou instâncias coladas)
+        syncPrefabs();
+    }
     while (!toasts_.empty() && now - toasts_.front().createdAt > 3.5) {
         toasts_.pop_front();
     }
@@ -582,13 +587,208 @@ void Editor::savePrefab(Entity root) {
     const fs::path path =
         folder / fs::path(reinterpret_cast<const char8_t*>(safeFileName(root.name()).c_str()))
                      .concat(SceneSerializer::kPrefabExtension);
-    const entt::entity roots[] = {root.handle()};
+    const std::string relative = project::relativeAssetPath(projectRoot(), path);
+    std::string text;
+    execute("Salvar como prefab", [&] { text = SceneSerializer::makePrefab(scene_, root, relative); });
     std::string error;
-    if (!SceneSerializer::saveText(SceneSerializer::entitiesToString(scene_, roots), path, &error)) {
+    if (!SceneSerializer::saveText(text, path, &error)) {
         notify("Falha ao salvar o prefab: " + error, true);
         return;
     }
-    notify("Prefab salvo: " + project::relativeAssetPath(projectRoot(), path));
+    const int updated = propagatePrefab(relative, text, root);
+    notify("Prefab salvo: " + relative +
+           (updated > 0 ? " (" + std::to_string(updated) + " outra(s) instância(s) atualizada(s))" : ""));
+}
+
+void Editor::applyPrefab(Entity entity) {
+    Entity root = SceneSerializer::prefabRoot(scene_, entity);
+    if (!root) {
+        return;
+    }
+    const std::string relative = root.get<PrefabLinkComponent>().path;
+    std::string text;
+    execute("Aplicar ao prefab", [&] { text = SceneSerializer::makePrefab(scene_, root, relative); });
+    std::string error;
+    if (!SceneSerializer::saveText(text, projectRoot() / text::toPath(relative), &error)) {
+        notify("Falha ao gravar o prefab: " + error, true);
+        return;
+    }
+    const int updated = propagatePrefab(relative, text, root);
+    notify("Prefab atualizado: " + relative +
+           (updated > 0 ? " (" + std::to_string(updated) + " outra(s) instância(s) acompanharam)" : ""));
+}
+
+void Editor::revertPrefab(Entity entity) {
+    Entity root = SceneSerializer::prefabRoot(scene_, entity);
+    if (!root) {
+        return;
+    }
+    const std::string relative = root.get<PrefabLinkComponent>().path;
+    const auto file = readPrefab(relative);
+    if (!file) {
+        notify("O arquivo do prefab não existe mais: " + relative, true);
+        return;
+    }
+    std::string error;
+    execute("Reverter ao prefab", [&] { SceneSerializer::revertPrefab(scene_, root, file->text, &error); });
+    if (!error.empty()) {
+        notify("Não foi possível reverter: " + error, true);
+    }
+}
+
+void Editor::unlinkPrefab(Entity entity) {
+    Entity root = SceneSerializer::prefabRoot(scene_, entity);
+    if (root) {
+        execute("Desligar do prefab", [&] { SceneSerializer::unlinkPrefab(scene_, root); });
+    }
+}
+
+std::optional<std::vector<std::string>> Editor::prefabChanges(Entity root) {
+    if (!root || !root.has<PrefabLinkComponent>()) {
+        return std::vector<std::string>{};
+    }
+    if (prefabChanges_.root == root.id() && prefabChanges_.version == version_) {
+        return prefabChanges_.changes;
+    }
+    prefabChanges_.root = root.id();
+    prefabChanges_.version = version_;
+    const auto cached = prefabCache_.find(root.get<PrefabLinkComponent>().path);
+    if (cached == prefabCache_.end()) {
+        prefabChanges_.changes = std::nullopt;
+        return std::nullopt;
+    }
+    SceneSerializer::recordPrefabOverrides(scene_, root, cached->second.text);
+    std::vector<std::string> changes;
+    std::vector<entt::entity> pending{root.handle()};
+    entt::registry& registry = scene_.registry();
+    while (!pending.empty()) {
+        const entt::entity handle = pending.back();
+        pending.pop_back();
+        const auto* link = registry.try_get<PrefabLinkComponent>(handle);
+        if (!link || (handle != root.handle() && link->isRoot())) {
+            continue; // não ligado, ou outra instância aninhada
+        }
+        const std::string& name = registry.get<NameComponent>(handle).name;
+        for (const std::string& item : link->overrides) {
+            if (item.starts_with("-#")) {
+                changes.push_back("filho apagado");
+            } else if (item.starts_with('+')) {
+                changes.push_back(name + ": + " + item.substr(1));
+            } else if (item.starts_with('-')) {
+                changes.push_back(name + ": - " + item.substr(1));
+            } else if (item == "name") {
+                changes.push_back(name + ": nome");
+            } else {
+                changes.push_back(name + ": " + item);
+            }
+        }
+        for (entt::entity child : scene_.childrenOf(handle)) {
+            if (!registry.all_of<PrefabLinkComponent>(child)) {
+                changes.push_back(name + ": + filho " + registry.get<NameComponent>(child).name);
+            }
+            pending.push_back(child);
+        }
+    }
+    prefabChanges_.changes = changes;
+    return changes;
+}
+
+std::optional<Editor::CachedPrefab> Editor::readPrefab(const std::string& path) {
+    const std::filesystem::path file = projectRoot() / text::toPath(path);
+    std::error_code ec;
+    CachedPrefab cached;
+    cached.time = std::filesystem::last_write_time(file, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    auto text = SceneSerializer::loadText(file);
+    if (!text) {
+        return std::nullopt;
+    }
+    cached.text = std::move(*text);
+    return cached;
+}
+
+int Editor::propagatePrefab(const std::string& path, const std::string& text, Entity except) {
+    const auto old = prefabCache_.find(path);
+    int updated = 0;
+    for (Entity root : SceneSerializer::prefabInstances(scene_, path)) {
+        if (root == except) {
+            continue;
+        }
+        if (old != prefabCache_.end()) {
+            SceneSerializer::recordPrefabOverrides(scene_, root, old->second.text);
+        }
+        std::string error;
+        if (SceneSerializer::syncPrefab(scene_, root, text, &error)) {
+            ++updated;
+        } else if (!error.empty()) {
+            log::warn("Prefab '{}' em '{}': {}", path, root.name(), error);
+        }
+    }
+    CachedPrefab& cached = prefabCache_[path];
+    cached.text = text;
+    std::error_code ec;
+    cached.time = std::filesystem::last_write_time(projectRoot() / text::toPath(path), ec);
+    if (updated > 0) {
+        ++version_;
+        dirty_ = true;
+    }
+    return updated;
+}
+
+int Editor::syncPrefabs() {
+    std::set<std::string> paths;
+    for (Entity root : SceneSerializer::prefabInstances(scene_)) {
+        paths.insert(root.get<PrefabLinkComponent>().path);
+    }
+    int updated = 0;
+    for (const std::string& path : paths) {
+        const auto cached = prefabCache_.find(path);
+        if (cached != prefabCache_.end()) {
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(projectRoot() / text::toPath(path), ec);
+            if (ec || time == cached->second.time) {
+                continue; // não mudou (ou sumiu: as instâncias ficam como estão)
+            }
+        }
+        const auto file = readPrefab(path);
+        if (!file) {
+            continue;
+        }
+        if (cached != prefabCache_.end() && cached->second.text == file->text) {
+            cached->second.time = file->time;
+            continue;
+        }
+        int changed = 0;
+        if (cached == prefabCache_.end()) {
+            // Primeira vez: as instâncias guardam as próprias alterações; o resto vem do arquivo.
+            for (Entity root : SceneSerializer::prefabInstances(scene_, path)) {
+                changed += SceneSerializer::syncPrefab(scene_, root, file->text) ? 1 : 0;
+            }
+            prefabCache_[path] = *file;
+            if (changed > 0) {
+                ++version_;
+                dirty_ = true;
+            }
+        } else {
+            execute("Atualizar prefab", [&] { changed = propagatePrefab(path, file->text); });
+            if (changed > 0) {
+                notify("Prefab alterado no disco: " + path + " (" + std::to_string(changed) + " instância(s))");
+            }
+        }
+        updated += changed;
+    }
+    return updated;
+}
+
+void Editor::recordPrefabOverrides() {
+    for (Entity root : SceneSerializer::prefabInstances(scene_)) {
+        const auto cached = prefabCache_.find(root.get<PrefabLinkComponent>().path);
+        if (cached != prefabCache_.end()) {
+            SceneSerializer::recordPrefabOverrides(scene_, root, cached->second.text);
+        }
+    }
 }
 
 Entity Editor::instantiatePrefab(const std::string& prefabPath, const PlaceFn& place) {
@@ -602,7 +802,7 @@ Entity Editor::instantiatePrefab(const std::string& prefabPath, const PlaceFn& p
     }
     std::vector<Entity> created;
     execute("Instanciar " + std::filesystem::path(prefabPath).stem().string(), [&] {
-        created = SceneSerializer::instantiate(scene_, *text, &error);
+        created = SceneSerializer::instantiatePrefab(scene_, *text, prefabPath, &error);
         if (place && !created.empty()) {
             const glm::vec3 saved = created.front().get<TransformComponent>().position;
             const glm::vec3 offset = place(saved) - saved;
@@ -614,6 +814,11 @@ Entity Editor::instantiatePrefab(const std::string& prefabPath, const PlaceFn& p
     if (created.empty()) {
         notify("Prefab inválido: " + error, true);
         return {};
+    }
+    if (!prefabCache_.contains(prefabPath)) {
+        if (auto file = readPrefab(prefabPath)) {
+            prefabCache_[prefabPath] = std::move(*file);
+        }
     }
     select(created.front());
     return created.front();
@@ -731,6 +936,7 @@ bool Editor::saveTo(std::filesystem::path path) {
     if (scene_.name() == "Nova cena" || scene_.name() == "Sem título") {
         scene_.name() = path.stem().string();
     }
+    recordPrefabOverrides(); // o que cada instância de prefab mudou vai junto no arquivo
     std::string error;
     if (!SceneSerializer::save(scene_, path, &error)) {
         notify(error, true);
@@ -761,9 +967,12 @@ bool Editor::loadFrom(const std::filesystem::path& path) {
     ++version_;
     ++sceneGeneration_;
     dirty_ = false;
+    prefabCache_.clear();
+    const int updated = syncPrefabs(); // prefabs que mudaram com a cena fechada
     settings_.addRecentScene(path);
     saveSettings();
-    notify("Cena aberta: " + path.filename().string());
+    notify("Cena aberta: " + path.filename().string() +
+           (updated > 0 ? " (" + std::to_string(updated) + " instância(s) de prefab atualizada(s))" : ""));
     return true;
 }
 
@@ -1478,6 +1687,17 @@ void Editor::followRenamedAsset(const std::filesystem::path& from, const std::fi
             updateWindowTitle();
         }
     }
+    // 5. Prefabs das instâncias: o texto guardado é a base das alterações de cada cópia,
+    // então recebe o mesmo remapeamento (senão o caminho novo pareceria uma alteração).
+    std::unordered_map<std::string, CachedPrefab> prefabs;
+    for (auto& [path, cached] : prefabCache_) {
+        remapState(cached.text);
+        const std::string key = project::remapPath(path, oldPath, newPath).value_or(path);
+        std::error_code ec;
+        cached.time = fs::last_write_time(root / text::toPath(key), ec);
+        prefabs[key] = std::move(cached);
+    }
+    prefabCache_ = std::move(prefabs);
     scriptCache_.clear();
     if (previewPath_ == oldPath) {
         stopPreview();

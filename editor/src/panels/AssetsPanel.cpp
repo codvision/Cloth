@@ -58,7 +58,7 @@ ImVec4 kindColor(Kind kind) {
     switch (kind) {
     case Kind::Folder: return {0.90f, 0.72f, 0.36f, 1.0f};
     case Kind::Model:  return {0.45f, 0.70f, 0.95f, 1.0f};
-    case Kind::Prefab: return {0.72f, 0.56f, 0.98f, 1.0f};
+    case Kind::Prefab: return theme::kPrefab;
     case Kind::Scene:  return theme::kAccent;
     case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
     case Kind::Audio:  return {0.36f, 0.82f, 0.80f, 1.0f};

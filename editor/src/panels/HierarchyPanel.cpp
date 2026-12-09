@@ -118,6 +118,9 @@ struct HierarchyPanel::Frame {
     Entity toDelete;
     Entity toDuplicate;
     Entity toPrefab;
+    Entity toApply;
+    Entity toRevert;
+    Entity toUnlink;
     Entity toUnparent;
     Entity emptyChildOf;
     bool copy = false;
@@ -225,6 +228,20 @@ void HierarchyPanel::drawRow(Frame& frame, entt::entity handle, bool hasChildren
                             editing && frame.scene.parentOf(handle) != entt::null)) {
             frame.toUnparent = entity;
         }
+        if (SceneSerializer::prefabRoot(frame.scene, entity)) {
+            if (ImGui::BeginMenu("Prefab")) {
+                if (ImGui::MenuItem("Aplicar ao prefab", nullptr, false, editing)) {
+                    frame.toApply = entity;
+                }
+                if (ImGui::MenuItem("Reverter ao prefab", nullptr, false, editing)) {
+                    frame.toRevert = entity;
+                }
+                if (ImGui::MenuItem("Desligar do prefab", nullptr, false, editing)) {
+                    frame.toUnlink = entity;
+                }
+                ImGui::EndMenu();
+            }
+        }
         if (ImGui::MenuItem("Salvar como prefab")) {
             frame.toPrefab = entity;
         }
@@ -241,7 +258,9 @@ void HierarchyPanel::drawRow(Frame& frame, entt::entity handle, bool hasChildren
     entityGlyph(entity, {labelX + glyph * 0.45f, centerY}, glyph);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddText({labelX + glyph * 1.2f, centerY - ImGui::GetTextLineHeight() * 0.5f},
-                ImGui::GetColorU32(ImGuiCol_Text), entity.name().c_str());
+                entity.has<PrefabLinkComponent>() ? ImGui::GetColorU32(theme::kPrefab)
+                                                  : ImGui::GetColorU32(ImGuiCol_Text),
+                entity.name().c_str());
     if (hasChildren && !expanded) {
         const std::string count = std::to_string(frame.children[handle].size());
         const ImVec2 size = ImGui::CalcTextSize(count.c_str());
@@ -427,6 +446,15 @@ void HierarchyPanel::draw(Editor& editor, bool* open) {
     }
     if (frame.toPrefab) {
         editor.savePrefab(frame.toPrefab);
+    }
+    if (frame.toApply) {
+        editor.applyPrefab(frame.toApply);
+    }
+    if (frame.toRevert) {
+        editor.revertPrefab(frame.toRevert);
+    }
+    if (frame.toUnlink) {
+        editor.unlinkPrefab(frame.toUnlink);
     }
     if (frame.toUnparent) {
         editor.execute("Tirar do pai", [&] { scene.setParent(frame.toUnparent, {}); });

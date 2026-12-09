@@ -41,6 +41,28 @@ public:
     static std::vector<Entity> instantiate(Scene& scene, std::string_view text,
                                            std::string* error = nullptr);
 
+    // ---- Prefabs ligados ---------------------------------------------------
+    // Como instantiate(), mas as entidades criadas ficam ligadas ao prefab `path`.
+    static std::vector<Entity> instantiatePrefab(Scene& scene, std::string_view text, const std::string& path,
+                                                 std::string* error = nullptr);
+    // Texto do prefab a partir de `root` e dos filhos. A entidade vira (ou continua) uma
+    // instância ligada a `path`, sem nenhuma alteração própria.
+    static std::string makePrefab(Scene& scene, Entity root, const std::string& path);
+    // Anota nas instâncias o que mudou em relação a `base` (o prefab da última
+    // sincronização): essas mudanças sobrevivem às próximas.
+    static void recordPrefabOverrides(Scene& scene, Entity root, std::string_view base);
+    // Traz o conteúdo do prefab para a instância, menos o que ela mudou. Cria e apaga
+    // filhos conforme o prefab. Devolve true se algo mudou.
+    static bool syncPrefab(Scene& scene, Entity root, std::string_view text, std::string* error = nullptr);
+    // Esquece as alterações da instância (menos posição e rotação da raiz) e sincroniza.
+    static bool revertPrefab(Scene& scene, Entity root, std::string_view text, std::string* error = nullptr);
+    // A instância vira entidades comuns.
+    static void unlinkPrefab(Scene& scene, Entity root);
+    // Raízes das instâncias de `path` (vazio: de todos os prefabs).
+    static std::vector<Entity> prefabInstances(Scene& scene, std::string_view path = {});
+    // Raiz da instância a que a entidade pertence (ou nula).
+    static Entity prefabRoot(Scene& scene, Entity entity);
+
     // Gravação segura (arquivo temporário + renomear) e leitura de texto.
     static bool saveText(const std::string& text, const std::filesystem::path& path,
                          std::string* error = nullptr);

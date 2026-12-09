@@ -11,6 +11,7 @@ inline constexpr ImVec4 kTextMuted{0.55f, 0.58f, 0.63f, 1.0f};
 inline constexpr ImVec4 kSuccess{0.40f, 0.80f, 0.50f, 1.0f};
 inline constexpr ImVec4 kWarning{0.98f, 0.78f, 0.30f, 1.0f};
 inline constexpr ImVec4 kError{0.96f, 0.36f, 0.36f, 1.0f};
+inline constexpr ImVec4 kPrefab{0.72f, 0.56f, 0.98f, 1.0f}; // prefabs e instâncias ligadas
 
 // Cores dos eixos (padrão da indústria: X vermelho, Y verde, Z azul).
 inline constexpr ImVec4 kAxisX{0.86f, 0.27f, 0.27f, 1.0f};

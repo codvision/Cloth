@@ -78,6 +78,9 @@ Entity Scene::duplicateEntity(Entity source) {
         }
         Entity copy = createEntity(std::move(name));
         copyComponents(registry_, original, copy.handle(), SerializableComponents{});
+        if (const auto* link = registry_.try_get<PrefabLinkComponent>(original)) {
+            registry_.emplace<PrefabLinkComponent>(copy.handle(), *link); // a cópia também é instância
+        }
         remap[registry_.get<IdComponent>(original).id] = copy.id();
         copies.push_back(copy.handle());
     }

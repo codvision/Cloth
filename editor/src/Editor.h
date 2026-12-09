@@ -182,7 +182,18 @@ public:
     void copySelected();
     void cutSelected();
     void paste();
-    void savePrefab(Entity root); // grava em prefabs/<nome>.izprefab
+    // Grava em prefabs/<nome>.izprefab. A entidade vira uma instância ligada ao arquivo.
+    void savePrefab(Entity root);
+    // ---- Prefabs ligados (a entidade ou um ancestral é instância de um prefab)
+    // Grava a instância no arquivo do prefab: as outras instâncias acompanham.
+    void applyPrefab(Entity entity);
+    // Volta a instância ao que está no prefab (menos posição e rotação).
+    void revertPrefab(Entity entity);
+    // A instância vira entidades comuns.
+    void unlinkPrefab(Entity entity);
+    // O que a instância (raiz) mudou em relação ao prefab, legível ("Porta: luz.intensidade").
+    // Vazio se não mudou nada; nullopt se o arquivo do prefab não existe.
+    std::optional<std::vector<std::string>> prefabChanges(Entity root);
     // Instancia um prefab do projeto (caminho relativo). `place` recebe a posição da raiz
     // no arquivo e devolve onde ela deve ficar (o resto do grupo acompanha). Sem `place`,
     // o prefab aparece onde foi salvo.
@@ -363,6 +374,27 @@ private:
         ScriptInfo info;
     };
     std::unordered_map<std::string, CachedScript> scriptCache_;
+
+    // Prefabs usados por instâncias na cena: o texto da última sincronização (base para
+    // saber o que cada instância mudou) e a data do arquivo.
+    struct CachedPrefab {
+        std::string text;
+        std::filesystem::file_time_type time{};
+    };
+    std::unordered_map<std::string, CachedPrefab> prefabCache_;
+    double prefabCheckAt_ = 0.0;
+    struct PrefabChanges {
+        UUID root;
+        std::uint64_t version = 0;
+        std::optional<std::vector<std::string>> changes;
+    } prefabChanges_;
+    std::optional<CachedPrefab> readPrefab(const std::string& path);
+    // Sincroniza as instâncias de prefabs ainda não vistos (cena aberta, colada) e as de
+    // arquivos que mudaram. Devolve quantas instâncias mudaram.
+    int syncPrefabs();
+    // Leva `text` (novo conteúdo de `path`) às instâncias, menos `except`.
+    int propagatePrefab(const std::string& path, const std::string& text, Entity except = {});
+    void recordPrefabOverrides();
 
     std::vector<Drop> drops_;
     std::deque<CodeRequest> codeRequests_;

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -715,6 +716,16 @@ json writeEntity(const entt::registry& registry, entt::entity handle) {
     if (const auto* parent = registry.try_get<ParentComponent>(handle)) {
         entity["parent"] = parent->parent.toString();
     }
+    if (const auto* link = registry.try_get<PrefabLinkComponent>(handle)) {
+        json prefab = {{"source", link->source.toString()}};
+        if (link->isRoot()) {
+            prefab["path"] = link->path;
+        }
+        if (!link->overrides.empty()) {
+            prefab["overrides"] = link->overrides;
+        }
+        entity["prefab"] = std::move(prefab);
+    }
     return entity;
 }
 
@@ -727,6 +738,21 @@ Entity readEntity(Scene& scene, const json& item, UUID id, UUID* parent) {
         readComponents(*c, entity, SerializableComponents{});
     }
     *parent = readUuid(item, "parent");
+    if (const auto p = item.find("prefab"); p != item.end() && p->is_object()) {
+        PrefabLinkComponent link;
+        read(*p, "path", link.path);
+        link.source = readUuid(*p, "source");
+        if (const auto o = p->find("overrides"); o != p->end() && o->is_array()) {
+            for (const json& key : *o) {
+                if (key.is_string()) {
+                    link.overrides.push_back(key.get<std::string>());
+                }
+            }
+        }
+        if (!link.source.isNull()) {
+            entity.add<PrefabLinkComponent>(std::move(link));
+        }
+    }
     return entity;
 }
 
@@ -850,8 +876,23 @@ std::string SceneSerializer::entitiesToString(const Scene& scene,
     return root.dump(2) + "\n";
 }
 
+namespace {
+// Cria as entidades do texto com UUIDs novos. `sources` recebe, para cada entidade criada,
+// o id que ela tinha no texto.
+std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std::string* error,
+                                        std::vector<std::pair<Entity, UUID>>* sources);
+} // namespace
+
 std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view text,
                                                  std::string* error) {
+    return instantiateEntities(scene, text, error, nullptr);
+}
+
+namespace {
+std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std::string* error,
+                                        std::vector<std::pair<Entity, UUID>>* sources) {
+    using Serializer = SceneSerializer;
+    constexpr const char* kPrefabFormatName = Serializer::kPrefabFormatName;
     std::vector<Entity> roots;
     json root = json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object() ||
@@ -882,6 +923,9 @@ std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view 
             Entity entity = readEntity(scene, item, UUID(), &parent); // UUID novo
             remap[readUuid(item, "id")] = entity.id();
             created.emplace_back(entity, parent);
+            if (sources) {
+                sources->emplace_back(entity, readUuid(item, "id"));
+            }
         }
         for (auto& [entity, parent] : created) {
             if (const auto it = remap.find(parent); !parent.isNull() && it != remap.end()) {
@@ -899,6 +943,539 @@ std::vector<Entity> SceneSerializer::instantiate(Scene& scene, std::string_view 
         fail(error, std::string("Erro ao ler o prefab: ") + e.what());
     }
     return roots;
+}
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Prefabs ligados
+// ---------------------------------------------------------------------------
+namespace {
+
+using OverrideSet = std::set<std::string>;
+
+template <class... T>
+void normalizeComponents(const json& in, json& out, TypeList<T...>) {
+    (
+        [&] {
+            if (const auto it = in.find(T::kKey); it != in.end() && it->is_object()) {
+                T component{};
+                read(*it, component);
+                json j = json::object();
+                write(j, component);
+                out[T::kKey] = std::move(j);
+            }
+        }(),
+        ...);
+}
+
+// Componentes lidos e gravados de novo: mesmos campos e números que os da cena (um
+// prefab antigo, sem um campo novo, não parece "alterado" por isso).
+json normalized(const json& components) {
+    json out = json::object();
+    if (components.is_object()) {
+        normalizeComponents(components, out, SerializableComponents{});
+    }
+    return out;
+}
+
+template <class... T>
+void applyComponent(Entity entity, std::string_view key, const json* value, TypeList<T...>) {
+    (
+        [&] {
+            if (key != T::kKey) {
+                return;
+            }
+            if (value) {
+                T component{};
+                read(*value, component);
+                entity.add<T>(std::move(component));
+            } else if (entity.has<T>()) {
+                entity.remove<T>();
+            }
+        }(),
+        ...);
+}
+
+const json& emptyObject() {
+    static const json empty = json::object();
+    return empty;
+}
+
+std::set<std::string> unionKeys(const json& a, const json& b) {
+    std::set<std::string> keys;
+    for (auto it = a.begin(); it != a.end(); ++it) {
+        keys.insert(it.key());
+    }
+    for (auto it = b.begin(); it != b.end(); ++it) {
+        keys.insert(it.key());
+    }
+    return keys;
+}
+
+const json* field(const json& object, const std::string& key) {
+    const auto it = object.find(key);
+    return it != object.end() ? &*it : nullptr;
+}
+
+bool objectOrMissing(const json* value) {
+    return value == nullptr || value->is_object();
+}
+
+// Campos em que a instância difere do prefab (objetos são comparados campo a campo:
+// "script.properties.vidas").
+void recordObject(const json& base, const json& instance, const std::string& prefix, OverrideSet& out) {
+    for (const std::string& key : unionKeys(base, instance)) {
+        const json* b = field(base, key);
+        const json* i = field(instance, key);
+        const std::string path = prefix + "." + key;
+        if (objectOrMissing(b) && objectOrMissing(i)) {
+            recordObject(b ? *b : emptyObject(), i ? *i : emptyObject(), path, out);
+        } else if (!b || !i || *b != *i) {
+            out.insert(path);
+        }
+    }
+}
+
+// O prefab, com os campos alterados na instância por cima.
+json mergeObject(const json& prefab, const json& instance, const std::string& prefix, const OverrideSet& overrides) {
+    json result = prefab;
+    for (const std::string& key : unionKeys(prefab, instance)) {
+        const json* p = field(prefab, key);
+        const json* i = field(instance, key);
+        const std::string path = prefix + "." + key;
+        if (objectOrMissing(p) && objectOrMissing(i)) {
+            json merged = mergeObject(p ? *p : emptyObject(), i ? *i : emptyObject(), path, overrides);
+            if (p || !merged.empty()) {
+                result[key] = std::move(merged);
+            }
+        } else if (overrides.contains(path)) {
+            if (i) {
+                result[key] = *i;
+            } else {
+                result.erase(key);
+            }
+        }
+    }
+    return result;
+}
+
+struct PrefabFile {
+    std::vector<json> entities;                   // na ordem do arquivo (pais antes dos filhos)
+    std::unordered_map<UUID, std::size_t> index;  // id -> posição
+    std::unordered_map<UUID, UUID> parent;        // id -> pai (nulo na raiz)
+};
+
+bool parsePrefab(std::string_view text, PrefabFile& out, std::string* error) {
+    json root = json::parse(text, nullptr, false);
+    if (root.is_discarded() || !root.is_object() ||
+        root.value("format", std::string()) != SceneSerializer::kPrefabFormatName) {
+        return fail(error, "O conteúdo não é um prefab da IziEngine");
+    }
+    auto items = root.find("entities");
+    if (items == root.end() || !items->is_array()) {
+        return fail(error, "O prefab não tem entidades");
+    }
+    if (root.value("version", 1) < 2) {
+        migrateEntitiesV1(*items);
+    }
+    for (json& item : *items) {
+        if (!item.is_object()) {
+            continue;
+        }
+        const UUID id = readUuid(item, "id");
+        if (id.isNull() || out.index.contains(id)) {
+            continue;
+        }
+        out.index[id] = out.entities.size();
+        out.parent[id] = readUuid(item, "parent");
+        out.entities.push_back(std::move(item));
+    }
+    if (out.entities.empty()) {
+        return fail(error, "O prefab não tem entidades");
+    }
+    return true;
+}
+
+// Entidades do arquivo dentro da árvore de `root` (ela inclusa), na ordem do arquivo.
+std::vector<UUID> prefabSubtree(const PrefabFile& file, UUID root) {
+    std::vector<UUID> out;
+    for (const json& item : file.entities) {
+        const UUID id = readUuid(item, "id");
+        UUID walk = id;
+        for (int depth = 0; depth < 256 && !walk.isNull(); ++depth) {
+            if (walk == root) {
+                out.push_back(id);
+                break;
+            }
+            const auto it = file.parent.find(walk);
+            walk = it != file.parent.end() ? it->second : UUID::null();
+        }
+    }
+    return out;
+}
+
+// Entidades da instância: a raiz e os descendentes ligados (não entra o que foi
+// acrescentado na cena nem outra instância posta como filha).
+void collectMembers(Scene& scene, entt::entity handle, std::vector<entt::entity>& out) {
+    out.push_back(handle);
+    for (const entt::entity child : scene.childrenOf(handle)) {
+        const auto* link = scene.registry().try_get<PrefabLinkComponent>(child);
+        if (link && !link->isRoot()) {
+            collectMembers(scene, child, out);
+        }
+    }
+}
+
+struct Instance {
+    std::vector<entt::entity> members;
+    std::unordered_map<UUID, entt::entity> bySource; // id no prefab -> entidade
+    std::unordered_map<UUID, UUID> toSource;         // id na cena -> id no prefab
+    std::unordered_map<UUID, UUID> toScene;          // id no prefab -> id na cena
+};
+
+Instance gatherInstance(Scene& scene, entt::entity root) {
+    Instance instance;
+    collectMembers(scene, root, instance.members);
+    const entt::registry& registry = scene.registry();
+    for (const entt::entity handle : instance.members) {
+        const auto& link = registry.get<PrefabLinkComponent>(handle);
+        const UUID id = registry.get<IdComponent>(handle).id;
+        instance.bySource[link.source] = handle;
+        instance.toSource[id] = link.source;
+        instance.toScene[link.source] = id;
+    }
+    return instance;
+}
+
+// Referências entre entidades guardadas nos componentes (alvo da câmera).
+void translateReferences(json& components, const std::unordered_map<UUID, UUID>& map) {
+    if (const auto camera = components.find("camera"); camera != components.end() && camera->is_object()) {
+        const UUID target = readUuid(*camera, "target");
+        if (const auto it = map.find(target); it != map.end()) {
+            (*camera)["target"] = it->second.toString();
+        }
+    }
+}
+
+json instanceComponents(const entt::registry& registry, entt::entity handle, const Instance& instance) {
+    json components = json::object();
+    writeComponents(components, registry, handle, SerializableComponents{});
+    translateReferences(components, instance.toSource);
+    return components;
+}
+
+json prefabComponents(const json& item) {
+    const auto it = item.find("components");
+    return normalized(it != item.end() ? *it : emptyObject());
+}
+
+// A raiz fica onde a instância foi posta: posição e rotação nunca vêm do prefab.
+OverrideSet overridesOf(const PrefabLinkComponent& link, bool isRoot) {
+    OverrideSet set(link.overrides.begin(), link.overrides.end());
+    if (isRoot) {
+        set.insert("transform.position");
+        set.insert("transform.rotation");
+    }
+    return set;
+}
+
+void storeOverrides(PrefabLinkComponent& link, OverrideSet set, bool isRoot) {
+    if (isRoot) {
+        set.erase("transform.position");
+        set.erase("transform.rotation");
+    }
+    link.overrides.assign(set.begin(), set.end());
+}
+
+// Acha no arquivo a entidade que corresponde à raiz da instância. Um prefab salvo de
+// novo a partir de outra entidade tem outra raiz: com uma raiz só, é ela.
+std::optional<UUID> prefabRootFor(const PrefabFile& file, PrefabLinkComponent& link) {
+    if (file.index.contains(link.source)) {
+        return link.source;
+    }
+    std::optional<UUID> only;
+    for (const auto& [id, parent] : file.parent) {
+        if (parent.isNull() || !file.index.contains(parent)) {
+            if (only) {
+                return std::nullopt;
+            }
+            only = id;
+        }
+    }
+    if (only) {
+        link.source = *only;
+    }
+    return only;
+}
+
+} // namespace
+
+std::vector<Entity> SceneSerializer::instantiatePrefab(Scene& scene, std::string_view text, const std::string& path,
+                                                       std::string* error) {
+    std::vector<std::pair<Entity, UUID>> sources;
+    std::vector<Entity> roots = instantiateEntities(scene, text, error, &sources);
+    for (auto& [entity, source] : sources) {
+        PrefabLinkComponent link;
+        link.source = source;
+        if (std::find(roots.begin(), roots.end(), entity) != roots.end()) {
+            link.path = path;
+        }
+        entity.add<PrefabLinkComponent>(std::move(link));
+    }
+    return roots;
+}
+
+std::string SceneSerializer::makePrefab(Scene& scene, Entity root, const std::string& path) {
+    entt::registry& registry = scene.registry();
+    std::vector<entt::entity> subtree;
+    for (const entt::entity handle : scene.entities()) {
+        if (handle == root.handle() || scene.isAncestor(root.handle(), handle)) {
+            subtree.push_back(handle);
+        }
+    }
+    // Continua a mesma instância só se já era deste prefab: os ids de origem se mantêm e
+    // as outras instâncias acompanham. Senão, é um prefab novo: os ids são os da cena.
+    const auto* rootLink = registry.try_get<PrefabLinkComponent>(root.handle());
+    const bool samePrefab = rootLink && rootLink->path == path;
+    std::unordered_map<UUID, UUID> toSource;
+    for (const entt::entity handle : subtree) {
+        const UUID id = registry.get<IdComponent>(handle).id;
+        const auto* link = registry.try_get<PrefabLinkComponent>(handle);
+        const bool keep = samePrefab && link && (handle == root.handle() || !link->isRoot());
+        toSource[id] = keep ? link->source : id;
+    }
+    json entities = json::array();
+    for (const entt::entity handle : subtree) {
+        const UUID id = registry.get<IdComponent>(handle).id;
+        json components = json::object();
+        writeComponents(components, registry, handle, SerializableComponents{});
+        translateReferences(components, toSource);
+        json item = {
+            {"id", toSource[id].toString()},
+            {"name", registry.get<NameComponent>(handle).name},
+            {"components", std::move(components)},
+        };
+        if (handle != root.handle()) {
+            if (const auto* parent = registry.try_get<ParentComponent>(handle)) {
+                const auto it = toSource.find(parent->parent);
+                item["parent"] = (it != toSource.end() ? it->second : parent->parent).toString();
+            }
+        }
+        entities.push_back(std::move(item));
+        // A entidade passa a ser (ou continua) a instância, sem alterações próprias.
+        PrefabLinkComponent link;
+        link.source = toSource[id];
+        if (handle == root.handle()) {
+            link.path = path;
+        }
+        registry.emplace_or_replace<PrefabLinkComponent>(handle, std::move(link));
+    }
+    const json file = {
+        {"format", kPrefabFormatName},
+        {"version", kFormatVersion},
+        {"entities", std::move(entities)},
+    };
+    return file.dump(2) + "\n";
+}
+
+void SceneSerializer::recordPrefabOverrides(Scene& scene, Entity root, std::string_view base) {
+    auto* rootLink = root ? root.tryGet<PrefabLinkComponent>() : nullptr;
+    PrefabFile file;
+    if (!rootLink || !rootLink->isRoot() || !parsePrefab(base, file, nullptr)) {
+        return;
+    }
+    PrefabLinkComponent probe = *rootLink;
+    const std::optional<UUID> prefabRoot = prefabRootFor(file, probe);
+    if (!prefabRoot) {
+        return;
+    }
+    entt::registry& registry = scene.registry();
+    const Instance instance = gatherInstance(scene, root.handle());
+    OverrideSet rootSet = overridesOf(*rootLink, true);
+    for (const UUID source : prefabSubtree(file, *prefabRoot)) {
+        const json& item = file.entities[file.index.at(source)];
+        const bool isRoot = source == *prefabRoot;
+        const auto it = instance.bySource.find(isRoot ? rootLink->source : source);
+        if (it == instance.bySource.end()) {
+            rootSet.insert("-#" + source.toString()); // filho apagado na instância
+            continue;
+        }
+        auto& link = registry.get<PrefabLinkComponent>(it->second);
+        OverrideSet set = isRoot ? rootSet : overridesOf(link, false);
+        std::string name = "Entidade";
+        read(item, "name", name);
+        if (registry.get<NameComponent>(it->second).name != name) {
+            set.insert("name");
+        }
+        const json theirs = prefabComponents(item);
+        const json mine = instanceComponents(registry, it->second, instance);
+        for (const std::string& key : unionKeys(theirs, mine)) {
+            const json* b = field(theirs, key);
+            const json* m = field(mine, key);
+            if (b && !m) {
+                set.insert("-" + key);
+            } else if (!b && m) {
+                set.insert("+" + key);
+            } else if (!set.contains("+" + key) && !set.contains("-" + key)) {
+                recordObject(*b, *m, key, set);
+            }
+        }
+        if (isRoot) {
+            rootSet = std::move(set);
+        } else {
+            storeOverrides(link, std::move(set), false);
+        }
+    }
+    storeOverrides(registry.get<PrefabLinkComponent>(root.handle()), std::move(rootSet), true);
+}
+
+bool SceneSerializer::syncPrefab(Scene& scene, Entity root, std::string_view text, std::string* error) {
+    auto* rootLink = root ? root.tryGet<PrefabLinkComponent>() : nullptr;
+    if (!rootLink || !rootLink->isRoot()) {
+        return fail(error, "A entidade não é uma instância de prefab");
+    }
+    PrefabFile file;
+    if (!parsePrefab(text, file, error)) {
+        return false;
+    }
+    entt::registry& registry = scene.registry();
+    Instance instance = gatherInstance(scene, root.handle());
+    const UUID oldRootSource = rootLink->source;
+    const std::optional<UUID> prefabRoot = prefabRootFor(file, *rootLink);
+    if (!prefabRoot) {
+        return fail(error, "O prefab tem várias raízes e nenhuma corresponde à instância");
+    }
+    if (oldRootSource != *prefabRoot) {
+        instance.bySource.erase(oldRootSource);
+        instance.bySource[*prefabRoot] = root.handle();
+        instance.toSource[root.id()] = *prefabRoot;
+        instance.toScene.erase(oldRootSource);
+        instance.toScene[*prefabRoot] = root.id();
+    }
+    const OverrideSet rootSet = overridesOf(*rootLink, true);
+    bool changed = false;
+    const std::vector<UUID> wanted = prefabSubtree(file, *prefabRoot);
+    std::vector<std::pair<Entity, const json*>> merge;
+    for (const UUID source : wanted) {
+        const json& item = file.entities[file.index.at(source)];
+        if (const auto it = instance.bySource.find(source); it != instance.bySource.end()) {
+            merge.emplace_back(scene.wrap(it->second), &item);
+            continue;
+        }
+        if (rootSet.contains("-#" + source.toString())) {
+            continue; // apagado de propósito nesta instância
+        }
+        const auto parent = instance.bySource.find(file.parent[source]);
+        if (parent == instance.bySource.end()) {
+            continue; // o pai foi apagado na instância: o filho também fica de fora
+        }
+        UUID ignored;
+        Entity created = readEntity(scene, item, UUID(), &ignored);
+        created.remove<PrefabLinkComponent>();
+        PrefabLinkComponent link;
+        link.source = source;
+        created.add<PrefabLinkComponent>(std::move(link));
+        scene.setParent(created, scene.wrap(parent->second), false);
+        instance.bySource[source] = created.handle();
+        instance.toSource[created.id()] = source;
+        instance.toScene[source] = created.id();
+        instance.members.push_back(created.handle());
+        merge.emplace_back(created, &item);
+        changed = true;
+    }
+    // Entidades que o prefab não tem mais.
+    std::vector<Entity> removed;
+    for (const entt::entity handle : instance.members) {
+        const UUID source = registry.get<PrefabLinkComponent>(handle).source;
+        if (handle != root.handle() && std::find(wanted.begin(), wanted.end(), source) == wanted.end()) {
+            removed.push_back(scene.wrap(handle));
+        }
+    }
+    for (const auto& [entity, item] : merge) {
+        const bool isRoot = entity == root;
+        PrefabLinkComponent& link = entity.get<PrefabLinkComponent>();
+        const OverrideSet set = isRoot ? rootSet : overridesOf(link, false);
+        std::string name = "Entidade";
+        read(*item, "name", name);
+        if (!set.contains("name") && entity.name() != name) {
+            entity.name() = name;
+            changed = true;
+        }
+        json prefab = prefabComponents(*item);
+        translateReferences(prefab, instance.toScene);
+        json mine = json::object();
+        writeComponents(mine, registry, entity.handle(), SerializableComponents{});
+        for (const std::string& key : unionKeys(prefab, mine)) {
+            const json* p = field(prefab, key);
+            const json* m = field(mine, key);
+            if (set.contains("+" + key) || set.contains("-" + key)) {
+                continue; // acrescentado ou removido na instância
+            }
+            if (!p) {
+                applyComponent(entity, key, nullptr, SerializableComponents{});
+                changed = true;
+                continue;
+            }
+            json result = m ? mergeObject(*p, *m, key, set) : *p;
+            if (!m || result != *m) {
+                applyComponent(entity, key, &result, SerializableComponents{});
+                changed = true;
+            }
+        }
+    }
+    for (Entity entity : removed) {
+        if (entity.valid()) {
+            scene.destroyEntity(entity);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool SceneSerializer::revertPrefab(Scene& scene, Entity root, std::string_view text, std::string* error) {
+    if (!root || !root.has<PrefabLinkComponent>()) {
+        return fail(error, "A entidade não é uma instância de prefab");
+    }
+    const Instance instance = gatherInstance(scene, root.handle());
+    for (const entt::entity handle : instance.members) {
+        scene.registry().get<PrefabLinkComponent>(handle).overrides.clear();
+    }
+    return syncPrefab(scene, root, text, error);
+}
+
+void SceneSerializer::unlinkPrefab(Scene& scene, Entity root) {
+    if (!root || !root.has<PrefabLinkComponent>()) {
+        return;
+    }
+    const Instance instance = gatherInstance(scene, root.handle());
+    for (const entt::entity handle : instance.members) {
+        scene.registry().remove<PrefabLinkComponent>(handle);
+    }
+}
+
+std::vector<Entity> SceneSerializer::prefabInstances(Scene& scene, std::string_view path) {
+    std::vector<Entity> out;
+    for (const entt::entity handle : scene.entities()) {
+        const auto* link = scene.registry().try_get<PrefabLinkComponent>(handle);
+        if (link && link->isRoot() && (path.empty() || link->path == path)) {
+            out.push_back(scene.wrap(handle));
+        }
+    }
+    return out;
+}
+
+Entity SceneSerializer::prefabRoot(Scene& scene, Entity entity) {
+    for (int depth = 0; entity && depth < 256; ++depth) {
+        const auto* link = entity.tryGet<PrefabLinkComponent>();
+        if (!link) {
+            return {};
+        }
+        if (link->isRoot()) {
+            return entity;
+        }
+        entity = scene.wrap(scene.parentOf(entity.handle()));
+    }
+    return {};
 }
 
 bool SceneSerializer::saveText(const std::string& text, const std::filesystem::path& path,

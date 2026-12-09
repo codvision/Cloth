@@ -186,3 +186,49 @@ TEST_CASE("Serialização: luzes guardam se projetam sombra; névoa volumétrica
     CHECK(back.environment().volumetricDensity == doctest::Approx(0.11f));
     CHECK(back.environment().volumetricAnisotropy == doctest::Approx(0.7f));
 }
+
+TEST_CASE("Demo: os postes são cópias ligadas do prefab e acompanham mudanças nele") {
+    Scene scene;
+    std::string error;
+    REQUIRE_MESSAGE(SceneSerializer::load(scene, kDemo / "cenas/demo.izscene", &error), error);
+    const auto text = SceneSerializer::loadText(kDemo / "prefabs/poste.izprefab");
+    REQUIRE(text);
+    const std::vector<Entity> postes = SceneSerializer::prefabInstances(scene, "prefabs/poste.izprefab");
+    REQUIRE(postes.size() == 3);
+
+    // A cena guardada já está em dia com o arquivo: abrir não muda nada.
+    for (Entity poste : postes) {
+        CHECK_FALSE(SceneSerializer::syncPrefab(scene, poste, *text));
+        SceneSerializer::recordPrefabOverrides(scene, poste, *text);
+        CHECK(poste.get<PrefabLinkComponent>().overrides == std::vector<std::string>{"name"});
+    }
+    const std::string before = SceneSerializer::toString(scene);
+
+    // Haste mais grossa no prefab: os três postes acompanham, cada um no seu lugar e com o
+    // som (e o script de piscar) que só a sua lâmpada tem.
+    nlohmann::json prefab = nlohmann::json::parse(*text);
+    for (auto& item : prefab["entities"]) {
+        if (item["name"] == "Haste") {
+            item["components"]["transform"]["scale"] = {0.3, 0.3, 3.2};
+        }
+    }
+    for (Entity poste : postes) {
+        const glm::vec3 position = poste.get<TransformComponent>().position;
+        CHECK(SceneSerializer::syncPrefab(scene, poste, prefab.dump()));
+        CHECK(poste.get<TransformComponent>().position == position);
+        CHECK(poste.name().starts_with("Poste "));
+        int lamps = 0;
+        for (entt::entity child : scene.childrenOf(poste.handle())) {
+            Entity entity = scene.wrap(child);
+            if (entity.name() == "Haste") {
+                CHECK(entity.get<TransformComponent>().scale.x == doctest::Approx(0.3f));
+            } else if (entity.name() == "Lâmpada") {
+                CHECK(entity.has<AudioSourceComponent>());
+                ++lamps;
+            }
+        }
+        CHECK(lamps == 1);
+    }
+    CHECK(scene.findByName("Poste 2"));
+    CHECK(SceneSerializer::toString(scene) != before);
+}

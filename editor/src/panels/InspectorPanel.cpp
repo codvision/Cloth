@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/scene/SceneSerializer.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
 #include <izi/render/AssetManager.h>
@@ -923,6 +924,64 @@ void addComponentMenu(Editor& editor, Entity entity, TypeList<T...>) {
 
 } // namespace
 
+namespace {
+
+// Faixa de instância de prefab: de onde veio, o que mudou e os botões Aplicar/Reverter/Desligar.
+void drawPrefabLink(Editor& editor, Entity entity) {
+    Entity root = SceneSerializer::prefabRoot(editor.scene(), entity);
+    if (!root) {
+        return;
+    }
+    const std::string path = root.get<PrefabLinkComponent>().path;
+    ImGui::Spacing();
+    ImGui::TextColored(theme::kPrefab, "Prefab");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(path.c_str());
+    if (root != entity) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(parte de %s)", root.name().c_str());
+    }
+    const auto changes = editor.prefabChanges(root);
+    const bool editing = editor.mode() == Mode::Edit;
+    if (!changes) {
+        ImGui::TextColored(theme::kWarning, "Arquivo do prefab não encontrado");
+    } else if (changes->empty()) {
+        ImGui::TextDisabled("Igual ao prefab (menos posição e rotação)");
+    } else {
+        ImGui::TextDisabled("%zu alteração(ões) só nesta cópia", changes->size());
+        if (ImGui::BeginItemTooltip()) {
+            const std::size_t shown = std::min<std::size_t>(changes->size(), 20);
+            for (std::size_t i = 0; i < shown; ++i) {
+                ImGui::BulletText("%s", (*changes)[i].c_str());
+            }
+            if (shown < changes->size()) {
+                ImGui::TextDisabled("... e mais %zu", changes->size() - shown);
+            }
+            ImGui::EndTooltip();
+        }
+    }
+    ImGui::BeginDisabled(!editing);
+    if (ImGui::SmallButton("Aplicar")) {
+        editor.applyPrefab(root);
+    }
+    ImGui::SetItemTooltip("Grava esta cópia no prefab: as outras cópias acompanham");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!changes || changes->empty());
+    if (ImGui::SmallButton("Reverter")) {
+        editor.revertPrefab(root);
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Desfaz o que esta cópia mudou (posição e rotação ficam)");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Desligar")) {
+        editor.unlinkPrefab(root);
+    }
+    ImGui::SetItemTooltip("Vira entidades comuns: deixa de acompanhar o prefab");
+    ImGui::EndDisabled();
+}
+
+} // namespace
+
 void InspectorPanel::draw(Editor& editor, bool* open) {
     if (!ImGui::Begin(window::kInspector, open)) {
         ImGui::End();
@@ -951,6 +1010,7 @@ void InspectorPanel::draw(Editor& editor, bool* open) {
         ImGui::SameLine();
         ImGui::TextColored(theme::kWarning, "  alterações serão descartadas ao parar");
     }
+    drawPrefabLink(editor, entity);
 
     DrawContext ctx{editor, entity};
     drawAllComponents(ctx, SerializableComponents{});

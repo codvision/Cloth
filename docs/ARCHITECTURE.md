@@ -198,9 +198,39 @@ JSON da cena, com `"format": "izi-prefab"`.
   referências internas.
 - Copiar e colar no editor usam o mesmo formato pela área de transferência do sistema.
   Por isso dá para colar entidades de uma cena em outra, ou até em outra janela do editor.
-- Por enquanto as instâncias **não ficam ligadas** ao arquivo: o prefab funciona como
-  modelo para criar. Ligar as instâncias com sobrescritas por campo é o próximo passo
-  (veja o roadmap).
+
+### Prefabs ligados
+
+Uma instância criada a partir de um prefab (arrastar do Assets, `instantiatePrefab`,
+**Salvar como prefab**) fica **ligada** ao arquivo pelo `PrefabLinkComponent`:
+
+| Campo | O que guarda |
+|---|---|
+| `path` | Caminho do `.izprefab`. Só a raiz da instância tem. |
+| `source` | Id da entidade correspondente dentro do arquivo do prefab. |
+| `overrides` | O que esta cópia mudou: `"comp.campo"` (ex.: `luz.intensidade`, `script.properties.vidas`), `"name"`, `"+comp"` / `"-comp"` (componente posto ou tirado) e, na raiz, `"-#<id>"` (filho do prefab apagado). |
+
+Na cena fica `"prefab": {"path", "source", "overrides"}` em cada entidade ligada. A
+posição e a rotação da raiz são sempre da cópia (não entram na lista).
+
+- **Anotar** (`recordPrefabOverrides`): compara cada entidade ligada com o prefab da
+  última sincronização, campo a campo, e soma à lista o que mudou. O editor faz isso
+  antes de salvar a cena e antes de trazer uma versão nova do prefab.
+- **Sincronizar** (`syncPrefab`): para cada campo, fica o valor da cópia se ele está na
+  lista; senão vem o do arquivo. Filhos novos no prefab são criados; filhos que saíram do
+  prefab são apagados (os que a cópia criou por conta própria ficam). Referências entre
+  entidades (alvo de câmera) são traduzidas entre ids da cena e do arquivo.
+- **Aplicar** (`makePrefab`): grava a cópia como o novo conteúdo do arquivo; a lista dela
+  zera e as outras cópias sincronizam.
+- **Reverter** (`revertPrefab`) zera a lista e sincroniza. **Desligar** (`unlinkPrefab`)
+  tira o componente de toda a instância.
+
+No editor (`Editor::syncPrefabs`), cada prefab usado na cena tem o texto da última
+sincronização em memória: é a base para saber o que cada cópia mudou. Ao abrir a cena, e
+uma vez por segundo enquanto se edita, o editor olha a data dos arquivos. Se um prefab
+mudou (salvo em outra cena, editado por fora, trocado pelo controle de versão), as cópias
+são atualizadas numa ação que dá para desfazer. Renomear o prefab no Assets atualiza o
+caminho nas cenas e na memória.
 
 ## Projetos e assets
 
@@ -579,7 +609,7 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [x] Gerenciador de assets com recarga automática de modelos
 - [x] Prefabs e copiar/colar entre cenas
 - [x] Hierarquia pai/filho de entidades
-- [ ] Prefabs ligados (instâncias com sobrescritas que acompanham o arquivo)
+- [x] Prefabs ligados (instâncias com sobrescritas que acompanham o arquivo)
 - [ ] Recarga automática de shaders
 
 ### Fase 4: Visual realista

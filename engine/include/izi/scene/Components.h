@@ -44,6 +44,19 @@ struct NameComponent {
     std::string name;
 };
 
+// Entidade que veio de um prefab e acompanha o arquivo dele (prefab ligado). Toda entidade
+// da instância tem; só a raiz guarda o caminho. Salvo no arquivo de cena (campo "prefab").
+struct PrefabLinkComponent {
+    std::string path; // na raiz da instância: "prefabs/porta.izprefab"; vazio nas outras
+    UUID source;      // id da entidade correspondente dentro do arquivo do prefab
+    // O que esta instância mudou e não deve vir do prefab: "componente.campo", "name",
+    // "+componente" (acrescentado), "-componente" (removido) e, na raiz, "-#<id>" (filho
+    // do prefab apagado na instância). A posição e a rotação da raiz são sempre da instância.
+    std::vector<std::string> overrides;
+
+    bool isRoot() const { return !path.empty(); }
+};
+
 // ---------------------------------------------------------------------------
 // Componentes serializáveis (editáveis no editor e salvos no arquivo de cena)
 // ---------------------------------------------------------------------------

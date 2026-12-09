@@ -2721,7 +2721,14 @@
         }
       },
       "id": "df8bccb3193220bf",
-      "name": "Poste 1"
+      "name": "Poste 1",
+      "prefab": {
+        "overrides": [
+          "name"
+        ],
+        "path": "prefabs/poste.izprefab",
+        "source": "d8a30f31e7a06301"
+      }
     },
     {
       "components": {
@@ -2780,7 +2787,10 @@
       },
       "id": "6d9a9441a2de25e4",
       "name": "Haste",
-      "parent": "df8bccb3193220bf"
+      "parent": "df8bccb3193220bf",
+      "prefab": {
+        "source": "b79943b71e03d42d"
+      }
     },
     {
       "components": {
@@ -2845,7 +2855,13 @@
       },
       "id": "f2a8dc1c265c5ee6",
       "name": "Lâmpada",
-      "parent": "df8bccb3193220bf"
+      "parent": "df8bccb3193220bf",
+      "prefab": {
+        "overrides": [
+          "+audioSource"
+        ],
+        "source": "d6d0e3a2eb56d067"
+      }
     },
     {
       "components": {
@@ -2871,7 +2887,14 @@
         }
       },
       "id": "9a136e8ba53ab89e",
-      "name": "Poste 2"
+      "name": "Poste 2",
+      "prefab": {
+        "overrides": [
+          "name"
+        ],
+        "path": "prefabs/poste.izprefab",
+        "source": "d8a30f31e7a06301"
+      }
     },
     {
       "components": {
@@ -2930,7 +2953,10 @@
       },
       "id": "84b3d7ca1dfb58a0",
       "name": "Haste",
-      "parent": "9a136e8ba53ab89e"
+      "parent": "9a136e8ba53ab89e",
+      "prefab": {
+        "source": "b79943b71e03d42d"
+      }
     },
     {
       "components": {
@@ -2999,7 +3025,14 @@
       },
       "id": "26515017c5ef10e6",
       "name": "Lâmpada",
-      "parent": "9a136e8ba53ab89e"
+      "parent": "9a136e8ba53ab89e",
+      "prefab": {
+        "overrides": [
+          "+audioSource",
+          "+script"
+        ],
+        "source": "d6d0e3a2eb56d067"
+      }
     },
     {
       "components": {
@@ -3025,7 +3058,14 @@
         }
       },
       "id": "8e2c177a9e307de0",
-      "name": "Poste 3"
+      "name": "Poste 3",
+      "prefab": {
+        "overrides": [
+          "name"
+        ],
+        "path": "prefabs/poste.izprefab",
+        "source": "d8a30f31e7a06301"
+      }
     },
     {
       "components": {
@@ -3084,7 +3124,10 @@
       },
       "id": "2058e89f94aa2270",
       "name": "Haste",
-      "parent": "8e2c177a9e307de0"
+      "parent": "8e2c177a9e307de0",
+      "prefab": {
+        "source": "b79943b71e03d42d"
+      }
     },
     {
       "components": {
@@ -3149,7 +3192,13 @@
       },
       "id": "ad38fe585127ea1d",
       "name": "Lâmpada",
-      "parent": "8e2c177a9e307de0"
+      "parent": "8e2c177a9e307de0",
+      "prefab": {
+        "overrides": [
+          "+audioSource"
+        ],
+        "source": "d6d0e3a2eb56d067"
+      }
     },
     {
       "components": {

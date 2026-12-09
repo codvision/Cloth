@@ -19,6 +19,11 @@ void forEachAssetReference(Scene& scene, const std::function<void(std::string&)>
         fn(sounds.landClip);
         fn(sounds.stepClip);
     }
+    for (auto [e, link] : registry.view<PrefabLinkComponent>().each()) {
+        if (link.isRoot()) {
+            fn(link.path);
+        }
+    }
     for (auto [e, script] : registry.view<ScriptComponent>().each()) {
         fn(script.path);
         for (auto& [name, value] : script.properties) {
