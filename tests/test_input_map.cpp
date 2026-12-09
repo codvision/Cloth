@@ -74,9 +74,13 @@ TEST_CASE("InputMap: gravado no arquivo do projeto sem perder o resto") {
 
     // Voltar ao padrão tira a seção do arquivo.
     REQUIRE(project::saveInputMap(root, InputMap::defaults()));
-    std::ifstream in(root / project::kProjectFileName);
-    const nlohmann::json j = nlohmann::json::parse(in);
+    nlohmann::json j;
+    {
+        std::ifstream in(root / project::kProjectFileName); // fechado antes de apagar (Windows)
+        j = nlohmann::json::parse(in);
+    }
     CHECK_FALSE(j.contains("controles"));
     CHECK(j["name"] == "Teste");
-    std::filesystem::remove_all(root);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
 }

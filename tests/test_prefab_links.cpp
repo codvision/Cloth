@@ -217,5 +217,6 @@ TEST_CASE("prefab ligado: o jogo sincroniza as cópias com os arquivos ao abrir 
     }
     CHECK(red == 1); // a cor da cópia continua dela
     CHECK(SceneSerializer::syncPrefabsFromDisk(game, root) == 0);
-    std::filesystem::remove_all(root);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
 }
