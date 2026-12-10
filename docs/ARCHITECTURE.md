@@ -673,12 +673,14 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
      suavizada até zero no alcance. O spot multiplica isso pelo cone: luz cheia até o
      ângulo interno, caindo até zero no externo (`pointSpot.w` < −1 marca luz pontual).
      O cone aponta para o −Y local da entidade.
-   - Luz ambiente hemisférica. O reflexo especular usa o gradiente do céu e do chão, com a
-     aproximação de BRDF do ambiente de Karis.
+   - Luz do céu (IBL, veja abaixo): difusa pelos harmônicos esféricos do panorama (ou
+     hemisférica, com as cores da cena, no céu procedural) e reflexos num cubemap
+     pré-filtrado, lido no mip da rugosidade, com a aproximação de BRDF do ambiente de
+     Karis.
    - Névoa atmosférica que ganha a cor do sol na direção dele.
    - Frustum culling por AABB.
    - Materiais de dupla face num pipeline separado.
-4. **Céu** em tela cheia no plano distante, com disco do sol.
+4. **Céu** em tela cheia no plano distante: o procedural com disco do sol, ou o panorama.
 5. **Névoa volumétrica** (opcional, `volumetric.frag`), em meia resolução.
    - Cada pixel marcha 40 passos da câmera até o objeto (ou até a distância máxima). O
      início dos passos é deslocado por um ruído por pixel, que troca faixas por grão.
@@ -704,6 +706,53 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 |---|---|---|
 | Vértice | `set = 0` | `set = 1` |
 | Fragmento | `set = 2` | `set = 3` |
+
+No `lit.frag`, as texturas são: 0 sombra do sol, 1–5 mapas do material, 6 atlas de
+sombras das luzes, 7 cubo do céu.
+
+### Luz do céu (IBL)
+
+O céu ilumina a cena, nos dois modos do painel Ambiente:
+
+- **Procedural** (sem imagem): as cores de zênite e horizonte, o clarão do sol e, embaixo,
+  um chão genérico iluminado (`ibl::proceduralSkyOf`). A luz difusa continua hemisférica
+  (cores **Céu** e **Chão** da luz ambiente, ajustadas à mão); só os reflexos vêm do cubo.
+- **Panorama** (`Environment::skyImage`): uma imagem equirretangular 2:1 do projeto
+  (`.hdr` linear; `.png`/`.jpg` viram lineares com gama 2,2), com rotação e brilho. Ela
+  aparece no fundo e dá a luz difusa e os reflexos. Centro da imagem para +Y (o fundo da
+  cena), direita para +X, topo para +Z. Imagens com mais de 4096 px de largura são
+  reduzidas.
+
+O cálculo (`render/EnvironmentMap.h`, em CPU e testado) faz:
+
+1. Um cubo de 128² com o brilho do céu (supersampling conforme a resolução do panorama).
+   Brilhos acima de 50 são limitados: o sol de uma foto vale milhares e viraria pontos
+   nos reflexos borrados; quem ilumina direto é o Sol da cena.
+2. **Difusa**: projeção em harmônicos esféricos de ordem 2 (9 coeficientes, Ramamoorthi
+   e Hanrahan), já convoluída com o cosseno e dividida por π, com as constantes da base
+   embutidas. O shader só avalia o polinômio na normal.
+3. **Especular**: 6 níveis (128 a 4), rugosidade `nível / 5`. Cada texel soma 64
+   amostras GGX por importância (Hammersley, com V = N = R) lendo a cadeia de mips da
+   fonte no nível que cobre o ângulo sólido da amostra (*filtered importance sampling*):
+   sem ruído mesmo com sóis fortes. As seis faces rodam em paralelo.
+
+O `SceneRenderer` guarda uma chave (hash dos valores que mudam o céu, e caminho + data
+do arquivo, verificada a cada segundo) e recalcula numa thread separada quando ela muda:
+cerca de 80 ms num processador de 4 núcleos. Um cálculo por vez; ao terminar, o resultado
+vai num envio próprio (RGBA16F, offsets alinhados a 512 bytes) antes do quadro, e o
+cálculo seguinte já usa o valor mais novo. Arrastar um controle de cor recalcula algumas
+vezes por segundo, sem travar a janela. Só o primeiro quadro espera, para a cena não
+aparecer sem luz do céu. Se a imagem não abre, o céu procedural ilumina e o erro aparece
+no painel Ambiente.
+
+Fotos HDR reais iluminam muito mais que o céu procedural (um céu nublado dá ~1 de luz
+para cima; a demo usava 0,22). **Igualar à luz da cena**, no painel Ambiente, ajusta o
+brilho do panorama para a luz de cima (`SceneRenderer::skyImageUpLuminance`, medida no
+último cálculo) bater com a luminância de **Céu × Intens. do céu**.
+
+A demo usa `wasteland_clouds_puresky_2k.hdr` (Poly Haven, CC0) com brilho 0,2.
+`tools/gerar_ceu_exemplo.py` gera `exemplos/demo/texturas/ceu_entardecer.hdr`, um
+entardecer com nuvens para comparar.
 
 ### Recarregar shaders
 
@@ -804,7 +853,7 @@ da GPU.
 - [x] Prefabs e copiar/colar entre cenas
 - [x] Hierarquia pai/filho de entidades
 - [x] Prefabs ligados (instâncias com sobrescritas que acompanham o arquivo)
-- [ ] Recarga automática de shaders
+- [x] Recarga automática de shaders
 
 ### Fase 4: Visual realista
 - [x] Sombras do sol ajustadas à câmera
@@ -812,7 +861,8 @@ da GPU.
 - [x] Luzes pontuais (até 16 por quadro)
 - [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
 - [ ] Forward+ por clusters para muitas luzes; guardar sombras de luzes paradas entre quadros
-- [ ] Image-based lighting
+- [x] Luz do céu (IBL): panorama HDR ou céu procedural, difusa em harmônicos esféricos e reflexos pré-filtrados
+- [ ] Sondas de reflexo locais (interiores não refletirem o céu)
 - [x] Neblina volumétrica e feixes de luz (sol e luzes locais, com sombras)
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
 - [x] HDR, bloom, ACES, vinheta, FXAA

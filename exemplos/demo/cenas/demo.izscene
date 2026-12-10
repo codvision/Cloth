@@ -4916,6 +4916,7 @@
       0.8
     ],
     "groundIntensity": 0.05,
+    "reflectionIntensity": 1.0,
     "shadowDistance": 40.0,
     "shadowSoftness": 1.0,
     "shadows": true,
@@ -4924,6 +4925,9 @@
       0.76,
       1.0
     ],
+    "skyImage": "texturas/wasteland_clouds_puresky_2k.hdr",
+    "skyImageIntensity": 0.2,
+    "skyImageRotation": 0.0,
     "skyIntensity": 0.3,
     "skyZenithColor": [
       0.22,

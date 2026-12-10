@@ -4,6 +4,7 @@
 #include <glm/vec3.hpp>
 
 #include <cmath>
+#include <string>
 
 namespace izi {
 
@@ -18,6 +19,15 @@ struct Environment {
     float skyIntensity = 0.3f;
     glm::vec3 groundColor{1.0f, 0.9f, 0.8f}; // luz refletida pelo chão
     float groundIntensity = 0.05f;
+
+    // Céu de imagem: um panorama equirretangular do projeto (.hdr de preferência; .png e
+    // .jpg também servem). Vazio = céu procedural (cores abaixo). Com imagem, ela aparece
+    // no fundo e ilumina a cena (luz difusa e reflexos); as cores de céu e chão da luz
+    // ambiente deixam de valer.
+    std::string skyImage;
+    float skyImageRotation = 0.0f;  // graus, em torno do eixo vertical
+    float skyImageIntensity = 1.0f; // brilho do panorama (fundo e luz)
+    float reflectionIntensity = 1.0f; // força dos reflexos do céu nos materiais
 
     glm::vec3 skyZenithColor{0.22f, 0.38f, 0.70f}; // cor do céu visível, no alto
     glm::vec3 fogColor{0.34f, 0.40f, 0.50f};       // névoa e horizonte do céu

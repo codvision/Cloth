@@ -167,7 +167,7 @@ void EditorLayer::drawInterface() {
     viewport_->draw(*editor_);
     if (showHierarchy_) hierarchy_.draw(*editor_, &showHierarchy_);
     if (showInspector_) inspector_.draw(*editor_, &showInspector_);
-    if (showEnvironment_) environment_.draw(*editor_, &showEnvironment_);
+    if (showEnvironment_) environment_.draw(*editor_, *sceneRenderer_, &showEnvironment_);
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
     if (showAssets_) assets_.draw(*editor_, &showAssets_);
     code_.draw(*editor_, &showCode_, imgui_->monospaceFont()); // abre sozinho ao pedir um script

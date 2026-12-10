@@ -11,6 +11,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +22,7 @@ struct SDL_GPUGraphicsPipeline;
 struct SDL_GPURenderPass;
 struct SDL_GPUSampler;
 struct SDL_GPUTexture;
+struct SDL_GPUTextureSamplerBinding;
 
 namespace izi {
 
@@ -72,6 +76,14 @@ public:
     // mensagem vai para `error`.
     bool reloadPipelines(std::string* error = nullptr);
     bool gpuTiming() const { return gpuTiming_; }
+
+    // Luz do céu (IBL): recalculada numa thread separada quando o céu muda.
+    // Erro ao ler o panorama do céu da cena (vazio = tudo certo).
+    const std::string& skyImageError() const;
+    bool environmentBaking() const; // recalculando agora
+    // Luz que o panorama `skyImage`, com brilho 1, dá numa superfície virada para cima
+    // (luminância). Vazio enquanto ele não foi calculado.
+    std::optional<float> skyImageUpLuminance(const std::string& skyImage) const;
 
 private:
     // Recriados juntos ao recarregar os shaders (reloadPipelines).
@@ -130,6 +142,18 @@ private:
         std::vector<SDL_GPUTexture*> bloom;
         std::vector<glm::uvec2> bloomSizes;
     };
+
+    // Luz do céu (SceneRendererEnvironment.cpp).
+    struct EnvironmentLighting;
+    void createEnvironmentLighting();
+    void releaseEnvironmentLighting();
+    void updateEnvironmentLighting(const Environment& env);
+    glm::vec4 environmentUniforms(const Environment& env) const;
+    void environmentIrradiance(glm::vec4* out) const; // 9 vec4
+    glm::vec4 skyImageUniforms(const Environment& env) const;
+    glm::vec3 averageAmbient(const Environment& env) const;
+    SDL_GPUTextureSamplerBinding environmentCubeBinding() const;
+    SDL_GPUTextureSamplerBinding skyImageBinding() const;
 
     void createPipelines(Pipelines& out);
     void releasePipelines(Pipelines& pipelines);
@@ -200,6 +224,7 @@ private:
     std::vector<PointLight> lights_;
     RenderStats stats_;
     bool gpuTiming_ = false;
+    EnvironmentLighting* environment_ = nullptr; // dono (criado e apagado em SceneRendererEnvironment.cpp)
 };
 
 } // namespace izi

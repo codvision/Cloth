@@ -140,7 +140,7 @@ public:
 // Iluminação, névoa e configurações da cena.
 class EnvironmentPanel {
 public:
-    void draw(Editor& editor, bool* open);
+    void draw(Editor& editor, SceneRenderer& renderer, bool* open);
 };
 
 // Arquivos do projeto: árvore de pastas, navegação com histórico, busca no projeto

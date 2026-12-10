@@ -14,6 +14,10 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     Scene original;
     buildDemoScene(original);
     original.environment().fogDensity = 0.07f;
+    original.environment().skyImage = "texturas/céu.hdr";
+    original.environment().skyImageRotation = -35.0f;
+    original.environment().skyImageIntensity = 1.5f;
+    original.environment().reflectionIntensity = 0.4f;
     original.physicsSettings().gravity = {0.0f, 1.0f, -12.0f};
 
     const std::string text = SceneSerializer::toString(original);
@@ -24,6 +28,10 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     CHECK(loaded.entityCount() == original.entityCount());
     CHECK(loaded.name() == original.name());
     CHECK(loaded.environment().fogDensity == doctest::Approx(0.07f));
+    CHECK(loaded.environment().skyImage == "texturas/céu.hdr");
+    CHECK(loaded.environment().skyImageRotation == doctest::Approx(-35.0f));
+    CHECK(loaded.environment().skyImageIntensity == doctest::Approx(1.5f));
+    CHECK(loaded.environment().reflectionIntensity == doctest::Approx(0.4f));
     CHECK(loaded.physicsSettings().gravity.z == doctest::Approx(-12.0f));
     CHECK(loaded.physicsSettings().gravity.y == doctest::Approx(1.0f));
 

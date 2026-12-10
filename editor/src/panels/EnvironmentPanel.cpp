@@ -1,13 +1,66 @@
 #include "panels/Panels.h"
 
 #include "Editor.h"
+#include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/render/AssetManager.h>
+#include <izi/render/EnvironmentMap.h>
+#include <izi/render/SceneRenderer.h>
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
 #include <cmath>
 
 namespace izi::editor {
 
-void EnvironmentPanel::draw(Editor& editor, bool* open) {
+namespace {
+
+// Panorama do céu: lista as imagens do projeto e aceita arrastar do painel Assets.
+void skyImageProperty(Editor& editor, SceneRenderer& renderer, std::string& value) {
+    constexpr const char* kUndo = "Trocar céu";
+    ui::propertyRow("Imagem", "Panorama equirretangular (2:1) do projeto. Prefira .hdr: o sol e o céu "
+                              "claro iluminam mais que as sombras, como na vida real. Vazio = céu procedural.");
+    ImGui::PushID("ceu");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##imagem", value.empty() ? "(céu procedural)" : value.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("(céu procedural)", value.empty()) && !value.empty()) {
+            editor.execute(kUndo, [&] { value.clear(); });
+        }
+        const auto& images = editor.assets().imageFiles();
+        if (images.empty()) {
+            ImGui::TextDisabled("Nenhuma imagem .hdr/.png/.jpg no projeto");
+        }
+        for (const std::string& name : images) {
+            if (ImGui::Selectable(name.c_str(), name == value) && name != value) {
+                editor.execute(kUndo, [&] { value = name; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
+            const std::string path(static_cast<const char*>(payload->Data));
+            if (ibl::isPanoramaFile(path) && path != value) {
+                editor.execute(kUndo, [&] { value = path; });
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (!value.empty() && !renderer.skyImageError().empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(theme::kError, "Não abriu: %s", renderer.skyImageError().c_str());
+        ImGui::PopTextWrapPos();
+    } else if (renderer.environmentBaking()) {
+        ImGui::TextDisabled("calculando a luz do céu...");
+    }
+    ImGui::PopID();
+}
+
+} // namespace
+
+void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open) {
     if (!ImGui::Begin(window::kEnvironment, open)) {
         ImGui::End();
         return;
@@ -31,7 +84,38 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
         ui::endProperties();
     }
 
+    ImGui::SeparatorText("Céu (luz e reflexos)");
+    if (ui::beginProperties("panorama")) {
+        skyImageProperty(editor, renderer, env.skyImage);
+        if (!env.skyImage.empty()) {
+            ui::sliderProperty(editor, "Rotação", env.skyImageRotation, -180.0f, 180.0f, kUndo, "%.0f°",
+                               "Gira o panorama em volta da cena. Combine o sol da foto com a direção do Sol.");
+            ui::floatProperty(editor, "Brilho", env.skyImageIntensity, 0.01f, 0.0f, 20.0f, kUndo, "%.2f",
+                              "Multiplica o panorama: o fundo e a luz que ele dá.");
+            // Fotos HDR reais são bem mais claras que o céu procedural: iguala a luz de
+            // cima à luz ambiente que a cena usava (cor e intensidade do céu, abaixo).
+            const auto upLuminance = renderer.skyImageUpLuminance(env.skyImage);
+            const float target = glm::dot(env.skyColor * env.skyIntensity, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+            ui::propertyRow("", "Ajusta o Brilho para o céu iluminar a cena tanto quanto a luz ambiente "
+                                "de antes (Céu × Intens. do céu). Bom ponto de partida para fotos HDR.");
+            ImGui::BeginDisabled(!upLuminance || *upLuminance <= 1e-4f || target <= 0.0f);
+            if (ImGui::Button("Igualar à luz da cena", ImVec2(-FLT_MIN, 0.0f)) && upLuminance) {
+                const float value = std::clamp(target / *upLuminance, 0.0f, 20.0f);
+                editor.execute("Ajustar brilho do céu", [&env, value] { env.skyImageIntensity = value; });
+            }
+            ImGui::EndDisabled();
+        }
+        ui::sliderProperty(editor, "Reflexos", env.reflectionIntensity, 0.0f, 2.0f, kUndo, "%.2f",
+                           "Força do céu refletido nos materiais (metais, superfícies lisas). "
+                           "Abaixe em interiores, onde o céu não deveria aparecer.");
+        ui::endProperties();
+    }
+
     ImGui::SeparatorText("Luz ambiente");
+    if (!env.skyImage.empty()) {
+        ImGui::TextDisabled("Com imagem de céu, a luz ambiente vem dela.");
+    }
+    ImGui::BeginDisabled(!env.skyImage.empty());
     if (ui::beginProperties("ambiente")) {
         ui::colorProperty(editor, "Céu", env.skyColor, kUndo);
         ui::floatProperty(editor, "Intens. do céu", env.skyIntensity, 0.005f, 0.0f, 10.0f, kUndo, "%.3f");
@@ -39,6 +123,7 @@ void EnvironmentPanel::draw(Editor& editor, bool* open) {
         ui::floatProperty(editor, "Intens. do chão", env.groundIntensity, 0.005f, 0.0f, 10.0f, kUndo, "%.3f");
         ui::endProperties();
     }
+    ImGui::EndDisabled();
 
     ImGui::SeparatorText("Sombras");
     if (ui::beginProperties("sombras")) {

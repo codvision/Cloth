@@ -823,6 +823,10 @@ json writeEnvironment(const Environment& e) {
         {"skyIntensity", number(e.skyIntensity)},
         {"groundColor", vec(e.groundColor)},
         {"groundIntensity", number(e.groundIntensity)},
+        {"skyImage", e.skyImage},
+        {"skyImageRotation", number(e.skyImageRotation)},
+        {"skyImageIntensity", number(e.skyImageIntensity)},
+        {"reflectionIntensity", number(e.reflectionIntensity)},
         {"skyZenithColor", vec(e.skyZenithColor)},
         {"fogColor", vec(e.fogColor)},
         {"fogDensity", number(e.fogDensity)},
@@ -855,6 +859,10 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "skyIntensity", e.skyIntensity);
     read(j, "groundColor", e.groundColor);
     read(j, "groundIntensity", e.groundIntensity);
+    read(j, "skyImage", e.skyImage);
+    read(j, "skyImageRotation", e.skyImageRotation);
+    read(j, "skyImageIntensity", e.skyImageIntensity);
+    read(j, "reflectionIntensity", e.reflectionIntensity);
     read(j, "skyZenithColor", e.skyZenithColor);
     read(j, "fogColor", e.fogColor);
     read(j, "fogDensity", e.fogDensity);

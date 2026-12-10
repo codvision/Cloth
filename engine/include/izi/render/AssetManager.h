@@ -46,6 +46,8 @@ public:
     const std::vector<std::string>& modelFiles() const { return modelFiles_; }
     const std::vector<std::string>& audioFiles() const { return audioFiles_; }
     const std::vector<std::string>& scriptFiles() const { return scriptFiles_; }
+    // Imagens que servem de céu (.hdr, .png, .jpg...).
+    const std::vector<std::string>& imageFiles() const { return imageFiles_; }
     void refresh();
 
     ModelLibrary& library() { return library_; }
@@ -73,6 +75,7 @@ private:
     std::vector<std::string> modelFiles_;
     std::vector<std::string> audioFiles_;
     std::vector<std::string> scriptFiles_;
+    std::vector<std::string> imageFiles_;
     std::uint64_t lastCheckTicks_ = 0;
 };
 

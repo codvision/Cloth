@@ -16,6 +16,7 @@ add_executable(izi_tests
     test_joints.cpp
     test_profiler.cpp
     test_shaders.cpp
+    test_ibl.cpp
     test_script.cpp
     test_package.cpp
     test_demo.cpp

@@ -7,6 +7,7 @@
 #include "izi/core/Log.h"
 #include "izi/geometry/Frustum.h"
 #include "izi/geometry/LightShadows.h"
+#include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
 #include "izi/scene/Components.h"
@@ -46,6 +47,8 @@ struct FrameUniforms {
     glm::vec4 shadowParams;
     glm::vec4 skyZenith;
     glm::vec4 groundRadiance;
+    glm::vec4 environmentParams; // x: difusa da imagem, y: último mip dos reflexos, z: força dos reflexos
+    glm::vec4 irradiance[9];     // harmônicos esféricos (ibl::Irradiance)
     glm::mat4 lightViewProjection;
     glm::vec4 pointLightCount; // x: quantidade
     glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
@@ -70,6 +73,7 @@ struct SkyUniforms {
     glm::vec4 horizonColor;
     glm::vec4 sunDirection;
     glm::vec4 sunColor;
+    glm::vec4 image; // x: panorama ligado, y: rotação (rad), z: intensidade
 };
 
 struct VolumeUniforms {
@@ -164,6 +168,7 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
     }
 
     createShadowResources();
+    createEnvironmentLighting();
     createPipelines(pipelines_);
 }
 
@@ -171,6 +176,7 @@ SceneRenderer::~SceneRenderer() {
     SDL_GPUDevice* gpu = device_.handle();
     device_.waitIdle();
     releaseFrameTextures();
+    releaseEnvironmentLighting();
     releaseTexture(gpu, shadowMap_);
     releaseTexture(gpu, localShadowAtlas_);
     releasePipelines(pipelines_);
@@ -336,14 +342,14 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? out.litDoubleSided : out.lit) =
-            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 7), "PBR");
+            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 8), "PBR");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
         (doubleSided ? out.litSkinnedDoubleSided : out.litSkinned) =
-            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 7), "PBR com skin");
+            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 8), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -357,7 +363,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.target_info.num_color_targets = 1;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
-        out.sky = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 0), "do céu");
+        out.sky = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 1), "do céu");
     }
 
     // 4. Pós-processamento: triângulos de tela cheia.
@@ -800,6 +806,7 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     const Environment& env = scene.environment();
     const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
 
+    updateEnvironmentLighting(env);
     {
         IZI_PROFILE("Coletar objetos e luzes");
         collectDrawItems(scene);
@@ -1028,9 +1035,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     const float radius = std::max(env.shadowDistance, 1.0f);
     const float texelWorld = 2.0f * radius / static_cast<float>(kShadowMapSize);
     // Chão genérico (albedo ~0.25) iluminado pelo sol e pelo céu: o que metais refletem embaixo.
-    const float sunHeight = std::max(-env.sunDirection().z, 0.0f);
-    const glm::vec3 groundRadiance =
-        env.groundColor * 0.25f * (sunColor * sunHeight + env.skyColor * env.skyIntensity);
+    const glm::vec3 groundRadiance = ibl::proceduralSkyOf(env).ground;
     FrameUniforms frame{
         glm::vec4(env.sunDirection(), 0.0f),
         glm::vec4(sunColor, 0.0f),
@@ -1043,6 +1048,8 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
                   texelWorld * 1.5f, std::max(env.shadowSoftness, 0.0f)),
         glm::vec4(env.skyZenithColor, 0.0f),
         glm::vec4(groundRadiance, 0.0f),
+        environmentUniforms(env),
+        {},
         lightViewProjection,
         glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
         {},
@@ -1060,6 +1067,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         frame.pointShadow[i] = glm::vec4(static_cast<float>(lights_[i].firstTile), lights_[i].texelAtOneMeter, 0.0f, 0.0f);
     }
     std::copy(shadowTiles_.begin(), shadowTiles_.end(), frame.shadowTiles);
+    environmentIrradiance(frame.irradiance);
 
     const Frustum frustum = Frustum::fromMatrix(viewProjection);
     SDL_GPUGraphicsPipeline* bound = nullptr;
@@ -1076,13 +1084,14 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
             SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
             bound = pipeline;
         }
-        std::array<SDL_GPUTextureSamplerBinding, 7> samplers{};
+        std::array<SDL_GPUTextureSamplerBinding, 8> samplers{};
         samplers[0] = {shadowMap_, shadowSampler_};
         for (std::size_t t = 0; t < 5; ++t) {
             samplers[t + 1] = {item.textures[t], materialSampler_};
         }
         samplers[6] = {localShadowAtlas_, shadowSampler_};
-        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 7);
+        samplers[7] = environmentCubeBinding();
+        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 8);
 
         const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model)};
         const MaterialUniforms material{item.baseColor, item.emissive, item.params, item.alpha};
@@ -1102,8 +1111,11 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(env.fogColor, env.fogSunScatter),
         glm::vec4(env.sunDirection(), 0.0f),
         glm::vec4(sunColor, 0.0f),
+        skyImageUniforms(env),
     };
     SDL_BindGPUGraphicsPipeline(pass, pipelines_.sky);
+    const SDL_GPUTextureSamplerBinding panorama = skyImageBinding();
+    SDL_BindGPUFragmentSamplers(pass, 0, &panorama, 1);
     SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
@@ -1136,9 +1148,8 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
                                       const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
                                       bool sunShadows) {
     const glm::vec3 sunColor = env.sunColor * std::max(env.sunIntensity, 0.0f);
-    // Luz ambiente no ar: média do céu e do chão.
-    const glm::vec3 ambient =
-        (env.skyColor * env.skyIntensity + env.groundColor * env.groundIntensity) * 0.5f;
+    // Luz ambiente no ar: média do céu e do chão (ou do panorama).
+    const glm::vec3 ambient = averageAmbient(env);
     VolumeUniforms u{};
     u.inverseViewProjection = glm::inverse(viewProjection);
     u.lightViewProjection = lightViewProjection;

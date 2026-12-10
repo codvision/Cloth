@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/render/EnvironmentMap.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
 #include <izi/asset/Project.h>
@@ -48,7 +49,7 @@ Kind kindOf(const fs::path& path, bool directory) {
     if (path.extension() == SceneSerializer::kPrefabExtension) {
         return Kind::Prefab;
     }
-    if (isImageFile(path)) {
+    if (isImageFile(path) || ibl::isPanoramaFile(path)) {
         return Kind::Image;
     }
     return Kind::Other;
@@ -691,6 +692,17 @@ void AssetsPanel::itemMenu(Editor& editor, Frame& frame, const Item& item) {
         }
         if (ImGui::MenuItem("Criar som na cena", nullptr, false, editing)) {
             editor.createSoundEntity(relative, editor.spawnPoint());
+        }
+        break;
+    case Kind::Image:
+        if (ImGui::MenuItem("Usar como céu da cena", nullptr, false, editing && single)) {
+            std::string& sky = editor.scene().environment().skyImage;
+            if (sky != relative) {
+                editor.execute("Trocar céu", [&] { sky = relative; });
+            }
+        }
+        if (ImGui::MenuItem("Abrir com o programa padrão", "Enter")) {
+            editor.openInSystem(item.path);
         }
         break;
     case Kind::Script:

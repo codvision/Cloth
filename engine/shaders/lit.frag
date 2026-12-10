@@ -4,7 +4,7 @@
 #include "lights.glsl"
 
 // Iluminação física (PBR metallic/roughness, GGX + Smith + Schlick), sol com sombra,
-// luzes pontuais, ambiente hemisférico e névoa atmosférica. Saída em HDR linear.
+// luzes pontuais, luz do céu (IBL) e névoa atmosférica. Saída em HDR linear.
 
 #define MAX_POINT_LIGHTS 16 // igual a SceneRenderer::kMaxPointLights
 #define MAX_SHADOW_TILES 64 // igual a shadows::kMaxTiles (LightShadows.h)
@@ -23,6 +23,7 @@ layout(set = 2, binding = 3) uniform sampler2D normalMap;
 layout(set = 2, binding = 4) uniform sampler2D occlusionMap;         // R
 layout(set = 2, binding = 5) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 6) uniform sampler2DShadow localShadowAtlas; // sombras das luzes locais
+layout(set = 2, binding = 7) uniform samplerCube environmentMap;        // céu pré-filtrado (um mip por rugosidade)
 
 layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 sunDirection;   // xyz: direção em que a luz viaja
@@ -35,6 +36,8 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 shadowParams;   // x: ligada, y: 1/resolução, z: bias na normal (m), w: suavidade
     vec4 skyZenith;      // rgb: cor do céu no alto (o que superfícies lisas refletem)
     vec4 groundRadiance; // rgb: brilho aproximado do chão iluminado (reflexos para baixo)
+    vec4 environmentParams; // x: luz difusa do panorama (harmônicos), y: último mip, z: força dos reflexos
+    vec4 irradiance[9];     // harmônicos esféricos da luz do céu (já divididos por PI)
     mat4 lightViewProj;
     vec4 pointLightCount;                      // x: quantidade
     vec4 pointPositionRange[MAX_POINT_LIGHTS]; // xyz: posição, w: alcance
@@ -83,13 +86,17 @@ vec3 hemisphere(vec3 dir) {
     return mix(f.groundAmbient.rgb, f.skyAmbient.rgb, clamp(dir.z * 0.5 + 0.5, 0.0, 1.0)); // Z para cima
 }
 
-// O que uma superfície lisa reflete numa direção: o céu (horizonte -> zênite) ou o chão.
-vec3 environmentRadiance(vec3 dir) {
-    vec3 horizon = f.fogColor.rgb;
-    if (dir.z >= 0.0) {
-        return mix(horizon, f.skyZenith.rgb, pow(dir.z, 0.55));
+// Luz difusa do céu na direção da normal: com panorama, os harmônicos esféricos dele; no
+// céu procedural, as cores de céu e chão escolhidas na cena.
+vec3 ambientDiffuse(vec3 n) {
+    if (f.environmentParams.x < 0.5) {
+        return hemisphere(n);
     }
-    return mix(horizon, f.groundRadiance.rgb, min(-dir.z * 3.0, 1.0));
+    vec3 e = f.irradiance[0].rgb + f.irradiance[1].rgb * n.y + f.irradiance[2].rgb * n.z +
+             f.irradiance[3].rgb * n.x + f.irradiance[4].rgb * (n.x * n.y) + f.irradiance[5].rgb * (n.y * n.z) +
+             f.irradiance[6].rgb * (3.0 * n.z * n.z - 1.0) + f.irradiance[7].rgb * (n.x * n.z) +
+             f.irradiance[8].rgb * (n.x * n.x - n.y * n.y);
+    return max(e, vec3(0.0));
 }
 
 // Resposta de uma luz direcional (difuso + especular) já multiplicada por N.L.
@@ -240,11 +247,11 @@ void main() {
                  (pointAttenuation(d, range) * cone * visible);
     }
 
-    // Ambiente: céu/chão na normal (difuso) e na reflexão (especular).
+    // Luz do céu: difusa na normal e reflexo no cubo pré-filtrado (mip pela rugosidade).
     vec3 r = reflect(-v, n);
-    vec3 ambientSpecular = mix(environmentRadiance(r), hemisphere(r), roughness);
+    vec3 ambientSpecular = textureLod(environmentMap, r, roughness * f.environmentParams.y).rgb * f.environmentParams.z;
     vec3 envBRDF = environmentBRDF(f0, roughness, NdotV);
-    color += (hemisphere(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF) * occlusion;
+    color += (ambientDiffuse(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF) * occlusion;
 
     color += m.emissive.rgb * texture(emissiveMap, vUv).rgb;
 

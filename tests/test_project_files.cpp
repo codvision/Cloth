@@ -206,8 +206,10 @@ TEST_CASE("Cena aberta segue o arquivo renomeado") {
     script.properties["modelo"] = std::string("modelos/velho/porta.glb");
     script.properties["altura"] = 3.0;
     box.add<ScriptComponent>(script);
+    scene.environment().skyImage = "modelos/velho/ceu.hdr";
 
-    CHECK(remapAssetReferences(scene, "modelos/velho", "modelos/antigo") == 3);
+    CHECK(remapAssetReferences(scene, "modelos/velho", "modelos/antigo") == 4);
+    CHECK(scene.environment().skyImage == "modelos/antigo/ceu.hdr");
     CHECK(box.get<MeshRendererComponent>().mesh == "modelos/antigo/caixote.glb");
     CHECK(cube.get<MeshRendererComponent>().mesh == "cube");
     CHECK(sound.get<AudioSourceComponent>().clip == "modelos/antigo/zumbido.wav");

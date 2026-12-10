@@ -38,6 +38,7 @@ add_library(izi_core STATIC
     src/scene/systems/CharacterSystem.cpp
     src/scene/systems/TriggerSystem.cpp
     src/render/ShaderSources.cpp
+    src/render/EnvironmentMap.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
@@ -64,6 +65,7 @@ add_library(izi_engine STATIC
     src/render/RenderDevice.cpp
     src/render/RenderTarget.cpp
     src/render/SceneRenderer.cpp
+    src/render/SceneRendererEnvironment.cpp
     src/render/ShaderReloader.cpp
 )
 add_library(izi::engine ALIAS izi_engine)
