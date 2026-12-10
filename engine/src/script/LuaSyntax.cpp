@@ -70,6 +70,7 @@ constexpr ApiEntry kApi[] = {
     // Globais
     {"", "self", "", "A instância do script desta entidade (self.entity, propriedades, seus campos)", G},
     {"", "scene", "", "A cena do jogo: procurar, criar e instanciar entidades, raios, sons", G},
+    {"", "camera", "", "Câmera do jogo: tomadas por script, alvo, tremor", G},
     {"", "input", "", "Controles do jogador (teclado e controle)", G},
     {"", "log", "", "Mensagens no Console: log.info, log.warn, log.error", G},
     {"", "math", "", "Matemática (inclui clamp, lerp, sign, approach)", G},
@@ -174,6 +175,14 @@ constexpr ApiEntry kApi[] = {
     {"scene", "gravity", "()", "Gravidade x, y, z dos corpos físicos", F},
     {"scene", "setGravity", "(x, y, z)", "Muda a gravidade (padrão 0, 0, -20)", F},
     {"scene", "playSound", "(\"sons/x.wav\", x, y, z [, volume])", "Toca um som avulso, posicional", F},
+    {"camera", "shot", "(zona [, mistura])", "Usa a tomada de uma Zona de câmera (entidade ou nome) até camera.release(). Mistura 0 = corte seco", F},
+    {"camera", "fixed", "(x, y, z [, mistura])", "Câmera parada no ponto, olhando o alvo, até camera.release()", F},
+    {"camera", "target", "(entidade)", "Olha e segue outra entidade; nil volta ao alvo da câmera", F},
+    {"camera", "release", "([mistura])", "Volta às zonas e ao alvo normais", F},
+    {"camera", "shake", "(força [, duração])", "Tremor de impacto: força de 0 a 1, duração em segundos (0.4)", F},
+    {"camera", "zone", "()", "Zona de câmera em uso, ou nil", F},
+    {"camera", "position", "()", "Posição da lente x, y, z", F},
+    {"camera", "scripted", "()", "true enquanto uma tomada de script vale", F},
 
     // input
     {"input", "moveX", "()", "-1 a 1: A/D, ←/→, analógico esquerdo", F},

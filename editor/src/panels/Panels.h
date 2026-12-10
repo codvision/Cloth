@@ -366,6 +366,9 @@ private:
     // Caixa do objeto selecionado no mundo (vazia sem seleção).
     Aabb selectionBounds(Editor& editor) const;
     bool drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2& size);
+    // Pontos da zona de câmera selecionada (trilho, câmera fixa): arrastar no viewport.
+    // Devolve true quando o mouse está sobre um ponto ou arrastando (o gizmo cede).
+    bool editCameraPoints(Editor& editor, const ImVec2& origin, const ImVec2& size);
     void pick(Editor& editor, const ImVec2& mouse, const ImVec2& origin, const ImVec2& size);
     void drawOverlay(Editor& editor, const ImVec2& origin, const ImVec2& size);
     // Ícones de entidades sem malha visível (luzes, câmeras, grupos) e o alcance da luz
@@ -387,6 +390,9 @@ private:
     bool focused_ = false;
     bool focusWindow_ = false;
     bool gizmoWasUsing_ = false;
+    int draggingPoint_ = -1; // índice no trilho; -2 = posição da câmera fixa
+    glm::vec3 dragPlanePoint_{0.0f};
+    glm::vec3 dragPlaneNormal_{0.0f, 0.0f, 1.0f};
     std::uint64_t framedGeneration_ = 0;
     enum class Drag { None, Orbit, Look, Pan } drag_ = Drag::None;
     float speedHintTime_ = 0.0f;

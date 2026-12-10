@@ -1,5 +1,7 @@
 #include "izi/scene/CameraRig.h"
 
+#include "izi/geometry/Spline.h"
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
@@ -92,6 +94,8 @@ void CameraRig::reset(const CameraShot& shot, const CameraFollow& follow, const 
     time_ = 0.0f;
     shotId_ = shot.id;
     initialized_ = true;
+    shakeTime_ = 0.0f;
+    trackRail(shot, follow, 0.0f, true);
     live_ = desiredPose(shot);
     controlYaw_ = shotYaw(shot);
     from_ = live_;
@@ -132,12 +136,7 @@ float CameraRig::shotYaw(const CameraShot& shot) const {
     const glm::vec3 center = shot.anchor.value_or(focus_);
     glm::vec3 eye = shot.fixedPosition;
     if (shot.mode == CameraMode::Rail) {
-        const glm::vec3 segment = shot.railEnd - shot.railStart;
-        const float lengthSq = glm::dot(segment, segment);
-        const float t = lengthSq > 1e-6f
-                            ? std::clamp(glm::dot(center - shot.railStart, segment) / lengthSq, 0.0f, 1.0f)
-                            : 0.0f;
-        eye = shot.railStart + segment * t;
+        eye = shot.rail.empty() ? center : spline::closest(shot.rail, center).point;
     }
     const glm::vec2 d{center.x - eye.x, center.y - eye.y};
     if (glm::dot(d, d) < 1e-4f) {
@@ -146,13 +145,48 @@ float CameraRig::shotYaw(const CameraShot& shot) const {
     return glm::degrees(std::atan2(-d.x, d.y));
 }
 
+glm::vec3 CameraRig::aimPoint(const CameraFraming& framing) const {
+    return focus_ + kUp * framing.aimHeight + cameraRight(framing.yaw) * lookAhead_;
+}
+
+// A posição no trilho segue o ponto mais perto da mira. Numa curva fechada esse ponto
+// pode pular de um trecho para outro: a câmera desliza até lá em vez de saltar.
+void CameraRig::trackRail(const CameraShot& shot, const CameraFollow& follow, float dt, bool snap) {
+    if (shot.mode != CameraMode::Rail || shot.rail.empty()) {
+        return;
+    }
+    // Num jogo de lado, o trilho acompanha o alvo pela tela: o que conta é a posição
+    // lateral. Profundidade e altura pesam pouco, só para desempatar trilhos que voltam.
+    const glm::vec3 right = cameraRight(shot.framing.yaw);
+    const glm::vec3 ahead{-right.y, right.x, 0.0f};
+    constexpr float kDepthWeight = 0.15f;
+    const glm::mat3 metric = glm::transpose(glm::mat3(right, ahead * kDepthWeight, glm::vec3(0, 0, kDepthWeight)));
+    const float target = spline::closest(shot.rail, aimPoint(shot.framing), metric).along;
+    if (snap) {
+        railAlong_ = target;
+        return;
+    }
+    railAlong_ += (target - railAlong_) * damp(std::max(follow.lateralSharpness * 2.0f, 4.0f), dt);
+}
+
+void CameraRig::shake(float strength, float duration) {
+    strength = std::clamp(strength, 0.0f, 1.0f);
+    duration = std::max(duration, 0.05f);
+    const float current = shakeTime_ > 0.0f ? shakeStrength_ * (shakeTime_ / shakeDuration_) : 0.0f;
+    if (strength >= current) {
+        shakeStrength_ = strength;
+        shakeDuration_ = duration;
+        shakeTime_ = duration;
+    }
+}
+
 CameraRig::Pose CameraRig::desiredPose(const CameraShot& shot) const {
     const CameraFraming& framing = shot.framing;
     const glm::vec3 right = cameraRight(framing.yaw);
     const glm::vec3 ahead{-right.y, right.x, 0.0f};
     const glm::vec3 forward = cameraForward(framing.yaw, framing.pitch);
     const glm::quat base = cameraLookRotation(forward);
-    const glm::vec3 aim = focus_ + kUp * framing.aimHeight + right * lookAhead_;
+    const glm::vec3 aim = aimPoint(framing);
 
     Pose pose;
     pose.fov = std::clamp(framing.fov, 5.0f, 120.0f);
@@ -174,15 +208,10 @@ CameraRig::Pose CameraRig::desiredPose(const CameraShot& shot) const {
         pose.eye = shot.fixedPosition;
         pose.rotation = lookAt(pose.eye, aim, base);
         break;
-    case CameraMode::Rail: {
-        const glm::vec3 segment = shot.railEnd - shot.railStart;
-        const float lengthSq = glm::dot(segment, segment);
-        const float t = lengthSq > 1e-6f ? std::clamp(glm::dot(aim - shot.railStart, segment) / lengthSq, 0.0f, 1.0f)
-                                         : 0.0f;
-        pose.eye = shot.railStart + segment * t;
+    case CameraMode::Rail:
+        pose.eye = shot.rail.empty() ? aim - forward * framing.distance : spline::at(shot.rail, railAlong_);
         pose.rotation = lookAt(pose.eye, aim, base);
         break;
-    }
     }
     return pose;
 }
@@ -195,7 +224,8 @@ void CameraRig::update(const CameraShot& shot, const CameraFollow& follow, const
     dt = std::clamp(dt, 0.0f, 0.1f);
     time_ += dt;
 
-    if (shot.id != shotId_) {
+    const bool newShot = shot.id != shotId_;
+    if (newShot) {
         // Troca de tomada: parte de onde a tela está agora (mesmo no meio de outra mistura).
         from_ = {outEye_, outRotation_, outFov_};
         shotId_ = shot.id;
@@ -208,6 +238,10 @@ void CameraRig::update(const CameraShot& shot, const CameraFollow& follow, const
     }
 
     track(shot, follow, target, dt);
+    trackRail(shot, follow, dt, newShot);
+    if (shakeTime_ > 0.0f) {
+        shakeTime_ = std::max(shakeTime_ - dt, 0.0f);
+    }
     const Pose desired = desiredPose(shot);
     // Posição já vem do foco suavizado; a rotação ganha mais uma suavização (sem trancos
     // quando a mira muda de lado).
@@ -233,6 +267,18 @@ void CameraRig::compose(const CameraFollow& follow) {
         const float yaw = amount * (0.6f * std::sin(w) + 0.4f * std::sin(w * 2.31f + 1.7f));
         const float pitch = amount * 0.7f * (0.55f * std::sin(w * 1.37f + 0.6f) + 0.45f * std::sin(w * 3.07f + 2.9f));
         outRotation_ = glm::angleAxis(yaw, kUp) * outRotation_ * glm::angleAxis(pitch, glm::vec3(1, 0, 0));
+    }
+    // Tremor de impacto: rápido e forte no começo, sumindo com o quadrado do tempo.
+    if (shakeTime_ > 0.0f && shakeDuration_ > 0.0f) {
+        const float fade = shakeTime_ / shakeDuration_;
+        const float amount = shakeStrength_ * fade * fade;
+        const float w = glm::two_pi<float>() * time_;
+        const float yaw = glm::radians(2.5f) * amount * (std::sin(w * 23.0f) * 0.6f + std::sin(w * 37.0f + 1.3f) * 0.4f);
+        const float pitch = glm::radians(2.0f) * amount * (std::sin(w * 29.0f + 0.7f) * 0.6f + std::sin(w * 41.0f + 2.1f) * 0.4f);
+        const float roll = glm::radians(1.5f) * amount * std::sin(w * 19.0f + 0.4f);
+        outRotation_ = outRotation_ * glm::angleAxis(yaw, glm::vec3(0, 1, 0)) * glm::angleAxis(pitch, glm::vec3(1, 0, 0)) *
+                       glm::angleAxis(roll, glm::vec3(0, 0, 1));
+        outEye_ += outRotation_ * glm::vec3(std::sin(w * 31.0f), std::sin(w * 27.0f + 1.1f), 0.0f) * (0.06f * amount);
     }
     if (follow.roll != 0.0f) {
         outRotation_ = outRotation_ * glm::angleAxis(glm::radians(follow.roll), glm::vec3(0, 0, -1));

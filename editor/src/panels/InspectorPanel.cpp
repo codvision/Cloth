@@ -701,7 +701,7 @@ void drawComponent(DrawContext& ctx, CameraZoneComponent& c) {
         ui::floatProperty(ed, "Mistura", c.blendTime, 0.01f, 0.0f, 10.0f, kUndo, "%.2f s",
                           "Tempo da transição suave ao entrar (e ao sair) da zona. 0 = corte seco.");
         ui::propertyRow("Modo", "Seguir: acompanha o alvo. Fixa: parada num ponto, só gira. "
-                                "Trilho: corre num segmento, como um carrinho de filmagem.");
+                                "Trilho: corre numa curva, como um carrinho de filmagem.");
         if (ImGui::BeginCombo("##modo", cameraModeLabel(c.mode))) {
             for (const CameraMode mode : {CameraMode::Follow, CameraMode::Fixed, CameraMode::Rail}) {
                 if (ImGui::Selectable(cameraModeLabel(mode), mode == c.mode) && mode != c.mode) {
@@ -710,16 +710,52 @@ void drawComponent(DrawContext& ctx, CameraZoneComponent& c) {
             }
             ImGui::EndCombo();
         }
+        ui::checkboxProperty(ed, "Só por script", c.scriptOnly, kUndo,
+                         "A caixa não ativa a zona: ela só vale quando um script chama camera.shot(zona). "
+                         "Bom para tomadas de cena (uma porta abrindo, um chefe chegando).");
         if (c.mode == CameraMode::Fixed) {
             ui::vec3Property(ed, "Posição da câmera", c.fixedPosition, 0.05f, kUndo);
         } else if (c.mode == CameraMode::Rail) {
-            ui::vec3Property(ed, "Trilho: início", c.railStart, 0.05f, kUndo);
-            ui::vec3Property(ed, "Trilho: fim", c.railEnd, 0.05f, kUndo);
+            std::optional<std::size_t> remove;
+            for (std::size_t i = 0; i < c.railPoints.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ui::vec3Property(ed, std::format("Ponto {}", i + 1).c_str(), c.railPoints[i], 0.05f, kUndo);
+                if (c.railPoints.size() > 2 && ImGui::BeginPopupContextItem("ponto")) {
+                    if (ImGui::MenuItem("Remover ponto")) {
+                        remove = i;
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
+            if (remove) {
+                ed.execute("Remover ponto do trilho", [&] {
+                    c.railPoints.erase(c.railPoints.begin() + static_cast<std::ptrdiff_t>(*remove));
+                });
+            }
         }
         ui::endProperties();
     }
-    if (c.mode != CameraMode::Follow) {
-        ImGui::TextDisabled("Pontos locais à zona (giram com ela).");
+    if (c.mode == CameraMode::Rail) {
+        if (ImGui::Button("+ Ponto no fim")) {
+            ed.execute("Adicionar ponto ao trilho", [&] {
+                // Continua na direção do último trecho (ou para a direita, com um ponto só).
+                const glm::vec3 last = c.railPoints.empty() ? glm::vec3(0.0f, -8.0f, 2.5f) : c.railPoints.back();
+                const glm::vec3 step = c.railPoints.size() >= 2 ? last - c.railPoints[c.railPoints.size() - 2]
+                                                                : glm::vec3(4.0f, 0.0f, 0.0f);
+                c.railPoints.push_back(last + step);
+            });
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(c.railPoints.size() <= 2);
+        if (ImGui::Button("Remover o último")) {
+            ed.execute("Remover ponto do trilho", [&] { c.railPoints.pop_back(); });
+        }
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("A curva passa por todos os pontos. Arraste-os na cena (Shift: só na\n"
+                            "horizontal); botão direito num ponto da lista para removê-lo.");
+    } else if (c.mode == CameraMode::Fixed) {
+        ImGui::TextDisabled("Ponto local à zona (gira com ela). Arraste-o na cena.");
     }
     ImGui::SeparatorText("Enquadramento");
     if (ui::beginProperties("enquadramento")) {

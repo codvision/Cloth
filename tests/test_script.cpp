@@ -1080,3 +1080,61 @@ return L
     CHECK(scene.scripts()->failedCount() == 0);
     CHECK(fighter.name() == "Golpe|1.0|acertou;");
 }
+
+TEST_CASE("camera: tomadas por script, alvo, tremor e devolver o controle") {
+    FakeProject project;
+    project.write("scripts/director.lua", R"(
+local Director = {}
+function Director:start() self.frame = 0 end
+function Director:update(dt)
+    self.frame = self.frame + 1
+    if self.frame == 1 then
+        assert(not camera.scripted())
+        camera.shot("Close", 0)
+        camera.shake(0.5)
+    elseif self.frame == 3 then
+        assert(camera.scripted())
+        assert(camera.zone():name() == "Close")
+        camera.fixed(2, -9, 4, 0)
+    elseif self.frame == 5 then
+        assert(camera.zone() == nil)
+        local x, y, z = camera.position()
+        assert(math.abs(x - 2) < 0.01 and math.abs(y + 9) < 0.01 and math.abs(z - 4) < 0.01, "fixa")
+        camera.release(0)
+    elseif self.frame == 7 then
+        assert(not camera.scripted())
+        assert(camera.zone() == nil, "zona só por script não volta sozinha")
+    end
+end
+return Director
+)");
+    project.write("scripts/bad.lua", R"(
+local Bad = {}
+function Bad:start() camera.shot("Diretor") end
+return Bad
+)");
+    ErrorCapture capture;
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity player = scene.createEntity("Jogador");
+    Entity cameraEntity = scene.createEntity("Câmera");
+    CameraComponent cameraComponent;
+    cameraComponent.target = player.id();
+    cameraEntity.add<CameraComponent>(cameraComponent);
+    Entity close = scene.createEntity("Close");
+    CameraZoneComponent zone;
+    zone.size = {4, 4, 4};
+    zone.scriptOnly = true;
+    zone.mode = CameraMode::Fixed;
+    zone.fixedPosition = {0, -4, 1};
+    close.add<CameraZoneComponent>(zone);
+    addScripted(scene, "Diretor", "scripts/director.lua");
+    addScripted(scene, "Ruim", "scripts/bad.lua");
+    scene.beginPlay();
+    run(scene, 8);
+    CHECK(scene.scripts()->failedCount() == 1);
+    CHECK(capture.errors().find("Zona de câmera") != std::string::npos);
+    const auto data = scene.activeCamera();
+    REQUIRE(data);
+    CHECK(data->position.y < -5.0f); // voltou ao enquadramento normal
+}

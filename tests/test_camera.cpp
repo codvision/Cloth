@@ -1,12 +1,15 @@
 #include <doctest/doctest.h>
 
+#include <izi/geometry/Spline.h>
 #include <izi/scene/CameraRig.h>
 #include <izi/scene/Scene.h>
 #include <izi/scene/Systems.h>
 
 #include <glm/geometric.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace izi;
 
@@ -133,8 +136,7 @@ TEST_CASE("Trilho: a câmera corre no segmento, no ponto mais perto do alvo") {
     CameraRig rig;
     CameraShot shot;
     shot.mode = CameraMode::Rail;
-    shot.railStart = {-10, -8, 2};
-    shot.railEnd = {10, -8, 2};
+    shot.rail = {{-10, -8, 2}, {10, -8, 2}};
     shot.framing.lookAhead = 0.0f;
     CameraFollow follow = still();
     follow.deadZone = {0, 0};
@@ -335,4 +337,89 @@ TEST_CASE("Câmera não atravessa paredes: chega na hora e volta devagar") {
     scene.fixedUpdate(kDt);
     scene.lateUpdate(kDt, 1.0f);
     CHECK(scene.activeCamera()->position.y < -6.0f);
+}
+
+TEST_CASE("Spline: passa pelos pontos, dois pontos dão reta, medidas ao longo da linha") {
+    const std::vector<glm::vec3> points{{0, 0, 0}, {4, 2, 0}, {8, 0, 1}};
+    const auto line = spline::sample(points, 8);
+    REQUIRE(line.size() == 17);
+    CHECK(glm::distance(line.front(), points[0]) < 1e-5f);
+    CHECK(glm::distance(line[8], points[1]) < 1e-5f);
+    CHECK(glm::distance(line.back(), points[2]) < 1e-5f);
+    // A curva é suave: entre os pontos passa acima da reta que liga 0 e 2.
+    CHECK(line[4].y > 1.0f);
+
+    const auto straight = spline::sample({{0, 0, 0}, {10, 0, 0}}, 4);
+    for (const glm::vec3& p : straight) {
+        CHECK(p.y == doctest::Approx(0.0f));
+        CHECK(p.z == doctest::Approx(0.0f));
+    }
+    CHECK(spline::length(straight) == doctest::Approx(10.0f));
+    CHECK(spline::sample({{1, 2, 3}}).size() == 1);
+    CHECK(spline::sample({}).empty());
+
+    const auto near = spline::closest(straight, {3, 5, 0});
+    CHECK(near.point.x == doctest::Approx(3.0f));
+    CHECK(near.along == doctest::Approx(3.0f));
+    CHECK(spline::at(straight, 7.5f).x == doctest::Approx(7.5f));
+    CHECK(spline::at(straight, -2.0f).x == doctest::Approx(0.0f));
+    CHECK(spline::at(straight, 99.0f).x == doctest::Approx(10.0f));
+}
+
+TEST_CASE("Trilho em curva: a câmera segue a curva e anda suave atrás do alvo") {
+    CameraRig rig;
+    CameraShot shot;
+    shot.mode = CameraMode::Rail;
+    shot.rail = spline::sample({{-10, -8, 2}, {0, -6, 3}, {10, -8, 2}});
+    shot.framing.lookAhead = 0.0f;
+    CameraFollow follow = still();
+    follow.deadZone = {0, 0};
+    rig.reset(shot, follow, {{0, 0, 0}, {}, true});
+    CHECK(rig.position().y == doctest::Approx(-6.0f).epsilon(0.02));
+    CHECK(rig.position().z == doctest::Approx(3.0f).epsilon(0.02));
+
+    // O alvo pula para a ponta: a câmera não corta, desliza pelo trilho.
+    const float before = rig.railAlong();
+    rig.update(shot, follow, {{10, 0, 0}, {}, true}, kDt);
+    const float step = rig.railAlong() - before;
+    CHECK(step > 0.0f);
+    CHECK(step < 2.0f);
+    for (int i = 0; i < 600; ++i) {
+        rig.update(shot, follow, {{10, 0, 0}, {}, true}, kDt);
+    }
+    CHECK(glm::distance(rig.position(), glm::vec3(10, -8, 2)) < 0.05f);
+}
+
+TEST_CASE("Tremor mexe a câmera e some no tempo pedido") {
+    CameraRig rig;
+    CameraShot shot;
+    const CameraFollow follow = still();
+    rig.reset(shot, follow, {});
+    const glm::vec3 forward = forwardOf(rig);
+    const glm::vec3 eye = rig.position();
+    rig.shake(1.0f, 0.5f);
+    float maxAngle = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        rig.update(shot, follow, {}, kDt);
+        maxAngle = std::max(maxAngle, glm::degrees(std::acos(std::min(1.0f, glm::dot(forwardOf(rig), forward)))));
+    }
+    CHECK(maxAngle > 0.3f);
+    CHECK(maxAngle < 4.0f);
+    for (int i = 0; i < 30; ++i) {
+        rig.update(shot, follow, {}, kDt);
+    }
+    CHECK(glm::dot(forwardOf(rig), forward) > 0.99999f);
+    CHECK(glm::distance(rig.position(), eye) < 1e-4f);
+}
+
+TEST_CASE("Zona só por script não é escolhida pela posição do alvo") {
+    Scene scene;
+    Entity zone = scene.createEntity("Zona");
+    CameraZoneComponent component;
+    component.size = {10, 10, 10};
+    component.scriptOnly = true;
+    zone.add<CameraZoneComponent>(component);
+    CHECK(static_cast<bool>(systems::findCameraZone(scene, {0, 0, 0}) == entt::null));
+    zone.get<CameraZoneComponent>().scriptOnly = false;
+    CHECK(static_cast<bool>(systems::findCameraZone(scene, {0, 0, 0}) == zone.handle()));
 }

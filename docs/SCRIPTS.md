@@ -267,6 +267,45 @@ como chave de tabela.
 | `scene.gravity()`, `scene.setGravity(x, y, z)` | Gravidade dos corpos físicos (padrão `0, 0, -20`) |
 | `scene.playSound("sons/x.wav", x, y, z [, volume])` | Som avulso, posicional |
 
+### `camera`
+
+Controla a câmera do jogo para cutscenes, portas, chefes e sustos. Enquanto um script
+segura a tomada, as zonas de câmera do caminho não trocam nada; `camera.release()`
+devolve o controle a elas.
+
+| Função | O que faz |
+|---|---|
+| `camera.shot(zona [, mistura])` | Usa uma **Zona de câmera** (entidade ou nome) como tomada, até `release`. Marque **Só por script** na zona para ela não valer quando o jogador passar por ela |
+| `camera.fixed(x, y, z [, mistura])` | Câmera parada nesse ponto do mundo, olhando para o alvo |
+| `camera.target(e)` | Segue outra entidade (um chefe, uma porta); `camera.target(nil)` volta ao alvo da câmera |
+| `camera.release([mistura])` | Devolve a câmera às zonas e ao enquadramento normal |
+| `camera.shake(força [, duração])` | Treme a câmera; força de 0 a 1, duração em segundos (padrão 0,4) |
+| `camera.zone()` | A zona que vale agora, ou `nil` |
+| `camera.position()` | Posição da lente: `x, y, z` |
+| `camera.scripted()` | `true` enquanto um script segura a tomada |
+
+`mistura` é o tempo de transição em segundos (0 corta seco); sem ela vale o tempo da
+zona (ou 0,8 s na câmera fixa).
+
+```lua
+local Gatilho = { properties = { porta = "Porta" } }
+
+function Gatilho:onEnter(outro)
+    if outro:name() ~= "Jogador" or self.visto then return end
+    self.visto = true
+    spawn(function()
+        camera.shot("Plano da porta", 1.2)
+        wait(2.5)
+        camera.shake(0.6, 0.5)
+        scene.find(self.porta):setPosition(0, 0, 4)
+        wait(1)
+        camera.release(1.0)
+    end)
+end
+
+return Gatilho
+```
+
 ### `input`
 
 | Função | Teclado | Controle |

@@ -15,6 +15,7 @@ add_library(izi_core STATIC
     src/geometry/MeshData.cpp
     src/geometry/Primitives.cpp
     src/geometry/LightShadows.cpp
+    src/geometry/Spline.cpp
     src/asset/Animation.cpp
     src/asset/GamePackage.cpp
     src/asset/ModelLoader.cpp

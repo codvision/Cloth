@@ -597,8 +597,14 @@ void write(json& j, const CameraZoneComponent& c) {
     j["mode"] = cameraModeKey(c.mode);
     j["framing"] = writeFraming(c.framing);
     j["fixedPosition"] = vec(c.fixedPosition);
-    j["railStart"] = vec(c.railStart);
-    j["railEnd"] = vec(c.railEnd);
+    json rail = json::array();
+    for (const glm::vec3& p : c.railPoints) {
+        rail.push_back(vec(p));
+    }
+    j["railPoints"] = std::move(rail);
+    if (c.scriptOnly) {
+        j["scriptOnly"] = true;
+    }
 }
 void read(const json& j, CameraZoneComponent& c) {
     read(j, "size", c.size);
@@ -613,8 +619,24 @@ void read(const json& j, CameraZoneComponent& c) {
     }
     readFraming(j, "framing", c.framing);
     read(j, "fixedPosition", c.fixedPosition);
-    read(j, "railStart", c.railStart);
-    read(j, "railEnd", c.railEnd);
+    if (const auto it = j.find("railPoints"); it != j.end() && it->is_array()) {
+        c.railPoints.clear();
+        for (const json& point : *it) {
+            glm::vec3 p{0.0f};
+            if (point.is_array() && point.size() >= 3) {
+                p = {point[0].get<float>(), point[1].get<float>(), point[2].get<float>()};
+            }
+            c.railPoints.push_back(p);
+        }
+    } else if (j.contains("railStart") || j.contains("railEnd")) {
+        // Cenas de antes das curvas: o segmento vira um trilho de dois pontos.
+        glm::vec3 start = c.railPoints.front();
+        glm::vec3 end = c.railPoints.back();
+        read(j, "railStart", start);
+        read(j, "railEnd", end);
+        c.railPoints = {start, end};
+    }
+    read(j, "scriptOnly", c.scriptOnly);
 }
 
 // ---------------------------------------------------------------------------

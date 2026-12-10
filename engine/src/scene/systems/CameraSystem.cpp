@@ -1,5 +1,6 @@
 // Câmera cinematográfica: escolhe a tomada (zonas de câmera) e atualiza o rig.
 
+#include "izi/geometry/Spline.h"
 #include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
@@ -83,7 +84,7 @@ entt::entity findCameraZone(const Scene& scene, const glm::vec3& point, entt::en
     float bestVolume = 0.0f;
     for (entt::entity e : scene.entities()) { // ordem da cena: resultado determinístico
         const auto* zone = registry.try_get<CameraZoneComponent>(e);
-        if (!zone) {
+        if (!zone || zone->scriptOnly) {
             continue;
         }
         const glm::vec3 local = glm::vec3(glm::inverse(rigidWorld(scene, e)) * glm::vec4(point, 1.0f));
@@ -120,8 +121,14 @@ CameraShot cameraShot(const Scene& scene, const CameraComponent& camera, entt::e
     shot.blendTime = component->blendTime;
     shot.anchor = glm::vec3(world[3]);
     shot.fixedPosition = toWorld(component->fixedPosition);
-    shot.railStart = toWorld(component->railStart);
-    shot.railEnd = toWorld(component->railEnd);
+    if (component->mode == CameraMode::Rail) {
+        std::vector<glm::vec3> points;
+        points.reserve(component->railPoints.size());
+        for (const glm::vec3& p : component->railPoints) {
+            points.push_back(toWorld(p));
+        }
+        shot.rail = spline::sample(points);
+    }
     return shot;
 }
 
@@ -141,16 +148,43 @@ CameraTarget cameraTarget(const Scene& scene, entt::entity target) {
 void updateCameras(Scene& scene, float dt) {
     auto& registry = scene.registry();
     for (auto [e, camera, state] : registry.view<CameraComponent, CameraStateComponent>().each()) {
-        const entt::entity target = scene.handleOf(camera.target);
+        entt::entity target = scene.handleOf(camera.target);
+        if (const entt::entity other = scene.handleOf(state.scriptTarget); other != entt::null) {
+            target = other; // camera.target(): olha outra coisa por um tempo
+        }
         const CameraTarget focus = cameraTarget(scene, target);
-        const entt::entity zone = target != entt::null ? findCameraZone(scene, focus.position, state.zone) : entt::null;
-        CameraShot shot = cameraShot(scene, camera, zone);
-        if (zone == entt::null && state.zone != entt::null) {
-            // Saindo de uma zona: volta no tempo da zona que ficou para trás.
-            if (const auto* previous = registry.try_get<CameraZoneComponent>(state.zone)) {
-                shot.blendTime = previous->blendTime;
+        entt::entity zone = entt::null;
+        CameraShot shot;
+        const CameraScriptShot& scripted = state.scripted;
+        const entt::entity scriptedZone = scene.handleOf(scripted.zone);
+        if (scripted.kind == CameraScriptShot::Kind::Zone && scriptedZone != entt::null &&
+            registry.all_of<CameraZoneComponent>(scriptedZone)) {
+            zone = scriptedZone;
+            shot = cameraShot(scene, camera, zone);
+            shot.id ^= scripted.id; // pedir de novo a mesma zona ainda é uma tomada nova
+            if (scripted.blend >= 0.0f) {
+                shot.blendTime = scripted.blend;
+            }
+        } else if (scripted.kind == CameraScriptShot::Kind::Fixed) {
+            shot.framing = camera.framing;
+            shot.mode = CameraMode::Fixed;
+            shot.fixedPosition = scripted.position;
+            shot.id = scripted.id;
+            shot.blendTime = scripted.blend >= 0.0f ? scripted.blend : 0.8f;
+        } else {
+            zone = target != entt::null ? findCameraZone(scene, focus.position, state.zone) : entt::null;
+            shot = cameraShot(scene, camera, zone);
+            if (zone == entt::null && state.zone != entt::null) {
+                // Saindo de uma zona: volta no tempo da zona que ficou para trás.
+                if (const auto* previous = registry.try_get<CameraZoneComponent>(state.zone)) {
+                    shot.blendTime = previous->blendTime;
+                }
+            }
+            if (state.releaseBlend >= 0.0f) {
+                shot.blendTime = state.releaseBlend; // volta pedida pelo camera.release(mistura)
             }
         }
+        state.releaseBlend = -1.0f; // vale só para a troca deste quadro
         state.zone = zone;
         // O alvo renasceu: corte seco, sem viajar pela fase atrás dele.
         const auto* character = target != entt::null ? registry.try_get<CharacterStateComponent>(target) : nullptr;

@@ -8,12 +8,13 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace izi {
 
 // Como a câmera escolhe a posição. Seguir: acompanha o alvo com o enquadramento.
-// Fixa: parada num ponto, só gira para olhar o alvo. Trilho: corre num segmento
-// (dolly), no ponto mais perto do alvo, olhando para ele.
+// Fixa: parada num ponto, só gira para olhar o alvo. Trilho: corre numa curva (dolly),
+// no ponto mais perto do alvo, olhando para ele.
 enum class CameraMode : std::uint8_t { Follow, Fixed, Rail };
 const char* cameraModeKey(CameraMode mode);   // "follow", "fixed", "rail"
 const char* cameraModeLabel(CameraMode mode); // "Seguir", "Fixa", "Trilho"
@@ -61,8 +62,7 @@ struct CameraShot {
     float blendTime = 1.2f; // segundos para chegar a esta tomada
     std::optional<glm::vec3> anchor; // profundidade de referência (centro da zona); sem = início
     glm::vec3 fixedPosition{0.0f};
-    glm::vec3 railStart{0.0f};
-    glm::vec3 railEnd{0.0f};
+    std::vector<glm::vec3> rail; // trilho já amostrado (linha quebrada no mundo)
 };
 
 // O que a câmera sabe do alvo a cada quadro.
@@ -101,6 +101,11 @@ public:
     float controlYaw() const { return controlYaw_; }
     bool blending() const { return blend_ < 1.0f; }
     std::uint64_t shotId() const { return shotId_; }
+    float railAlong() const { return railAlong_; } // m desde o começo do trilho
+
+    // Tremor de impacto (explosão, pancada): `strength` 0..1, some em `duration` segundos.
+    // Somar tremores mantém o mais forte.
+    void shake(float strength, float duration);
 
 private:
     struct Pose {
@@ -112,6 +117,8 @@ private:
     Pose desiredPose(const CameraShot& shot) const;
     void compose(const CameraFollow& follow);
     float shotYaw(const CameraShot& shot) const;
+    glm::vec3 aimPoint(const CameraFraming& framing) const;
+    void trackRail(const CameraShot& shot, const CameraFollow& follow, float dt, bool snap);
 
     bool initialized_ = false;
     glm::vec3 focus_{0.0f};   // ponto dos pés seguido (com zona morta e suavização)
@@ -129,6 +136,10 @@ private:
     float outFov_ = 40.0f;
     float nearZ_ = 0.1f;
     float farZ_ = 500.0f;
+    float railAlong_ = 0.0f;
+    float shakeStrength_ = 0.0f;
+    float shakeTime_ = 0.0f;     // s restantes
+    float shakeDuration_ = 0.0f;
 };
 
 } // namespace izi

@@ -4,6 +4,8 @@
 #include <izi/scene/SceneSerializer.h>
 #include <izi/scene/SceneTemplates.h>
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 
 using namespace izi;
@@ -114,4 +116,67 @@ TEST_CASE("Luz spot: ida e volta e ângulos sempre válidos") {
     float outer = 20.0f;
     clampSpotAngles(inner, outer);
     CHECK(inner < outer);
+}
+
+namespace {
+
+// Acha o primeiro objeto JSON que tem `key` (em qualquer profundidade).
+nlohmann::json* findWithKey(nlohmann::json& node, const char* key) {
+    if (node.is_object()) {
+        if (node.contains(key)) {
+            return &node;
+        }
+        for (auto& [name, child] : node.items()) {
+            if (auto* found = findWithKey(child, key)) {
+                return found;
+            }
+        }
+    } else if (node.is_array()) {
+        for (auto& child : node) {
+            if (auto* found = findWithKey(child, key)) {
+                return found;
+            }
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Zona de câmera: pontos do trilho e 'só por script' (e arquivos antigos com início e fim)") {
+    Scene original;
+    Entity zone = original.createEntity("Zona");
+    CameraZoneComponent component;
+    component.mode = CameraMode::Rail;
+    component.railPoints = {{-5, -8, 2}, {0, -7, 3}, {5, -8, 2}};
+    component.scriptOnly = true;
+    zone.add<CameraZoneComponent>(component);
+
+    const std::string text = SceneSerializer::toString(original);
+    Scene loaded;
+    std::string error;
+    REQUIRE_MESSAGE(SceneSerializer::fromString(loaded, text, &error), error);
+    Entity loadedZone = loaded.findByName("Zona");
+    REQUIRE(loadedZone);
+    const auto& back = loadedZone.get<CameraZoneComponent>();
+    REQUIRE(back.railPoints.size() == 3);
+    CHECK(back.railPoints[1] == glm::vec3(0, -7, 3));
+    CHECK(back.scriptOnly);
+
+    auto root = nlohmann::json::parse(text);
+    nlohmann::json* data = findWithKey(root, "railPoints");
+    REQUIRE(data);
+    data->erase("railPoints");
+    data->erase("scriptOnly");
+    (*data)["railStart"] = {-3, -9, 1};
+    (*data)["railEnd"] = {4, -9, 1};
+    Scene legacy;
+    REQUIRE_MESSAGE(SceneSerializer::fromString(legacy, root.dump(), &error), error);
+    Entity legacyZone = legacy.findByName("Zona");
+    REQUIRE(legacyZone);
+    const auto& old = legacyZone.get<CameraZoneComponent>();
+    REQUIRE(old.railPoints.size() == 2);
+    CHECK(old.railPoints.front() == glm::vec3(-3, -9, 1));
+    CHECK(old.railPoints.back() == glm::vec3(4, -9, 1));
+    CHECK_FALSE(old.scriptOnly);
 }

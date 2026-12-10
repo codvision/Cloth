@@ -478,7 +478,20 @@ profundidade, enquadramentos planejados e movimentos lentos. O `CameraRig`
   menor. Há uma folga de 0,3 m para a tomada não piscar na borda.
   - **Seguir**: o enquadramento da zona, com a profundidade ancorada no centro da zona.
   - **Fixa**: câmera parada num ponto (relativo à zona), só gira para olhar o alvo.
-  - **Trilho**: corre num segmento (dolly), no ponto mais perto do alvo, olhando para ele.
+  - **Trilho**: corre numa curva (dolly/grua) que passa pelos pontos do trilho, olhando
+    para o alvo. A curva é Catmull-Rom centrípeta (`geometry/Spline.h`: sem laços nem
+    pontas, mesmo com pontos desiguais), amostrada em linha quebrada. A posição no trilho
+    vem do ponto mais perto do alvo pesando quase só o lado da tela (profundidade e altura
+    valem 15%, para desempatar trilhos que voltam) e anda suavizada, sem saltos quando o
+    alvo corta caminho.
+  - **Só por script** (`scriptOnly`): a zona nunca é escolhida pela posição do alvo, só
+    por `camera.shot(...)`. Serve para planos de cutscene guardados na cena.
+- **Tomadas por script** (`CameraStateComponent::scripted`): `camera.shot(zona)` usa a
+  zona como tomada até `camera.release()`, `camera.fixed(x, y, z)` para a câmera num
+  ponto e `camera.target(e)` troca quem ela segue. Cada pedido tem um id próprio, então
+  pedir a mesma zona de novo mistura outra vez. `camera.shake(força, duração)` treme a
+  lente (senoides rápidas, até 2,5° de giro e 6 cm, some ao quadrado) por cima de
+  qualquer tomada.
 - **Mistura**: ao trocar de tomada, a câmera parte da imagem atual (mesmo no meio de outra
   mistura) e chega à nova com *smootherstep* no `blendTime` da zona.
 - **Cenário no caminho** (`CameraFollow::avoidWalls`): depois do rig, uma esfera
@@ -497,7 +510,11 @@ profundidade, enquadramentos planejados e movimentos lentos. O `CameraRig`
   foco (`Scene::cameraFocus`) é o ouvinte do áudio.
 
 No editor, as zonas aparecem como caixas no viewport, com o ícone da câmera fixa ou a
-linha do trilho. A prévia (sem jogar) mostra o enquadramento inicial.
+curva do trilho. Com a zona selecionada, os pontos do trilho e o ponto da câmera fixa
+são arrastados direto no viewport, num plano de frente para a vista (Shift: só na
+horizontal; Ctrl ou o snap da barra encaixam na grade); o inspetor adiciona e remove
+pontos. Cenas antigas com `railStart`/`railEnd` viram um trilho de dois pontos ao abrir.
+A prévia (sem jogar) mostra o enquadramento inicial.
 
 ## Scripts
 
@@ -808,7 +825,7 @@ da GPU.
 - [x] Câmera cinematográfica: zona morta, profundidade parcial, mira, balanço de mão
 - [x] Zonas de câmera (seguir, fixa, trilho) com mistura suave entre tomadas
 - [x] Colisão da câmera com o cenário e oclusão do jogador (recortar ou esmaecer)
-- [ ] Trilhos com curvas (spline) e tomadas acionadas por script
+- [x] Trilhos com curvas (spline) e tomadas acionadas por script (com tremor de câmera)
 - [x] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
 - [x] Máquina de estados de animação editável, eventos de animação, IK de pés

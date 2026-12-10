@@ -181,8 +181,7 @@ void buildDemoScene(Scene& scene) {
 
     CameraZoneComponent dolly; // trilho: acompanha de lado e de frente ao mesmo tempo
     dolly.mode = CameraMode::Rail;
-    dolly.railStart = {-6.0f, -10.0f, 2.4f};
-    dolly.railEnd = {6.0f, -6.0f, 1.8f};
+    dolly.railPoints = {{-6.0f, -10.0f, 2.4f}, {0.0f, -9.5f, 2.8f}, {6.0f, -6.0f, 1.8f}};
     dolly.framing.fov = 36.0f;
     addCameraZone(scene, "Tomada: trilho", {33.0f, 0.0f, 3.0f}, {12.0f, 12.0f, 8.0f}, dolly);
 

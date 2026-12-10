@@ -352,8 +352,9 @@ struct CameraZoneComponent {
     CameraMode mode = CameraMode::Follow;
     CameraFraming framing;
     glm::vec3 fixedPosition{0.0f, -8.0f, 3.0f}; // modo Fixa: ponto local da câmera
-    glm::vec3 railStart{-6.0f, -8.0f, 2.5f};    // modo Trilho: segmento local
-    glm::vec3 railEnd{6.0f, -8.0f, 2.5f};
+    // Modo Trilho: pontos locais; a câmera corre na curva que passa por eles.
+    std::vector<glm::vec3> railPoints{{-6.0f, -8.0f, 2.5f}, {6.0f, -8.0f, 2.5f}};
+    bool scriptOnly = false; // só entra quando um script pede (camera.shot), não pela caixa
 };
 
 // Gatilho: uma caixa invisível que avisa os scripts quando algo entra e sai dela
@@ -521,9 +522,22 @@ struct AnimatorStateComponent {
     std::string forcedNode;           // pedido de script: ir para este estado
 };
 
+// Tomada pedida por script (camera.shot, camera.fixed): vale até camera.release().
+struct CameraScriptShot {
+    enum class Kind : std::uint8_t { None, Zone, Fixed };
+    Kind kind = Kind::None;
+    UUID zone = UUID::null();
+    glm::vec3 position{0.0f};
+    float blend = -1.0f; // s; negativo = o da zona (ou 0,8 s)
+    std::uint64_t id = 0;
+};
+
 struct CameraStateComponent {
     CameraRig rig;
     entt::entity zone = entt::null; // zona de câmera em uso (entt::null = enquadramento da câmera)
+    CameraScriptShot scripted;
+    UUID scriptTarget = UUID::null(); // camera.target: segue/olha outra entidade
+    float releaseBlend = -1.0f;       // camera.release(mistura): tempo da volta, uma vez
     std::uint32_t targetRespawns = 0; // último renascer do alvo visto (muda = corte seco)
     float wallDistance = -1.0f;       // m livres até a parede (-1 = nada no caminho)
     bool hasSubject = false;

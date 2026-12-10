@@ -9,6 +9,7 @@
 #include <izi/asset/ProjectFiles.h>
 #include <izi/audio/AudioClip.h>
 #include <izi/core/Text.h>
+#include <izi/geometry/Spline.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
 #include <izi/render/SceneRenderer.h>
@@ -162,9 +163,13 @@ void ViewportPanel::draw(Editor& editor) {
 
     bool gizmoBusy = false;
     if (editor.mode() == Mode::Edit && !gameView) {
-        gizmoBusy = drawGizmo(editor, origin, size);
+        const bool pointBusy = hovered && editCameraPoints(editor, origin, size);
+        ImGuizmo::Enable(!pointBusy); // sobre um ponto do trilho, o clique é dele
+        gizmoBusy = drawGizmo(editor, origin, size) || pointBusy;
+        ImGuizmo::Enable(true);
     } else {
         gizmoWasUsing_ = false;
+        draggingPoint_ = -1;
     }
 
     if (!gameView) {
@@ -335,6 +340,97 @@ bool ViewportPanel::drawGizmo(Editor& editor, const ImVec2& origin, const ImVec2
     }
     gizmoWasUsing_ = using_;
     return using_ || ImGuizmo::IsOver();
+}
+
+bool ViewportPanel::editCameraPoints(Editor& editor, const ImVec2& origin, const ImVec2& size) {
+    Entity entity = editor.selected();
+    auto* zone = entity ? entity.tryGet<CameraZoneComponent>() : nullptr;
+    if (!zone || zone->mode == CameraMode::Follow) {
+        if (draggingPoint_ != -1) {
+            draggingPoint_ = -1;
+            editor.endContinuousEdit("Mover ponto da câmera");
+        }
+        return false;
+    }
+    // Mesma matriz sem escala que o jogo usa para a zona.
+    glm::mat4 world = editor.scene().worldMatrix(entity.handle());
+    for (int i = 0; i < 3; ++i) {
+        const float length = glm::length(glm::vec3(world[i]));
+        world[i] = length > 1e-6f ? world[i] / length : world[i];
+    }
+    const glm::mat4 viewProjection = camera_.gizmoProjection(size.x / size.y) * camera_.view();
+    const auto toScreen = [&](const glm::vec3& p) -> std::optional<ImVec2> {
+        const glm::vec4 clip = viewProjection * glm::vec4(p, 1.0f);
+        if (clip.w <= 0.05f) {
+            return std::nullopt;
+        }
+        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+        return ImVec2{origin.x + (ndc.x * 0.5f + 0.5f) * size.x, origin.y + (0.5f - ndc.y * 0.5f) * size.y};
+    };
+    const auto pointRef = [&](int index) -> glm::vec3& {
+        return index == -2 ? zone->fixedPosition : zone->railPoints[static_cast<std::size_t>(index)];
+    };
+    std::vector<int> indices;
+    if (zone->mode == CameraMode::Fixed) {
+        indices.push_back(-2);
+    } else {
+        for (std::size_t i = 0; i < zone->railPoints.size(); ++i) {
+            indices.push_back(static_cast<int>(i));
+        }
+    }
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const float radius = ImGui::GetFontSize() * 0.55f;
+    int hoveredPoint = -1;
+    float best = radius * radius;
+    for (const int index : indices) {
+        if (const auto p = toScreen(glm::vec3(world * glm::vec4(pointRef(index), 1.0f)))) {
+            const float d = (p->x - mouse.x) * (p->x - mouse.x) + (p->y - mouse.y) * (p->y - mouse.y);
+            if (d <= best) {
+                best = d;
+                hoveredPoint = index;
+            }
+        }
+    }
+
+    if (draggingPoint_ == -1 && hoveredPoint != -1 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        draggingPoint_ = hoveredPoint;
+        dragPlanePoint_ = glm::vec3(world * glm::vec4(pointRef(hoveredPoint), 1.0f));
+        // Plano de frente para a vista; com Shift, só na horizontal (altura travada).
+        dragPlaneNormal_ = ImGui::GetIO().KeyShift ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                                   : -glm::vec3(glm::inverse(camera_.view())[2]);
+        editor.beginContinuousEdit();
+    }
+    if (draggingPoint_ != -1) {
+        const bool valid = draggingPoint_ == -2 || draggingPoint_ < static_cast<int>(zone->railPoints.size());
+        if (!valid || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            draggingPoint_ = -1;
+            editor.endContinuousEdit("Mover ponto da câmera");
+            return hoveredPoint != -1;
+        }
+        const Ray ray = mouseRay(mouse, origin, size);
+        const float facing = glm::dot(ray.direction, dragPlaneNormal_);
+        if (std::abs(facing) > 1e-4f) {
+            const float t = glm::dot(dragPlanePoint_ - ray.origin, dragPlaneNormal_) / facing;
+            if (t > 0.0f) {
+                glm::vec3 local = glm::vec3(glm::inverse(world) * glm::vec4(ray.origin + ray.direction * t, 1.0f));
+                if (editor.tools().snap || ImGui::GetIO().KeyCtrl) {
+                    const float step = std::max(editor.tools().snapMove, 0.01f);
+                    local = glm::round(local / step) * step;
+                }
+                pointRef(draggingPoint_) = local;
+                editor.markDirty();
+            }
+        }
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        return true;
+    }
+    if (hoveredPoint != -1) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetTooltip(zone->mode == CameraMode::Fixed ? "Arraste para mover a câmera (Shift: só na horizontal)"
+                                                          : "Arraste o ponto %d do trilho (Shift: só na horizontal)",
+                          hoveredPoint + 1);
+    }
+    return hoveredPoint != -1;
 }
 
 ViewportPanel::Ray ViewportPanel::mouseRay(const ImVec2& mouse, const ImVec2& origin,
@@ -707,12 +803,18 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
                 ui::drawIcon(dl, ui::Icon::Camera, *p, s * 0.8f, rail);
             }
         } else if (zone->mode == CameraMode::Rail) {
-            const glm::vec3 a = at(zone->railStart);
-            const glm::vec3 b = at(zone->railEnd);
-            line3(a, b, rail, 2.5f);
-            for (const glm::vec3& end : {a, b}) {
-                if (const auto p = toScreen(end)) {
-                    dl->AddCircleFilled(*p, s * 0.22f, rail);
+            std::vector<glm::vec3> points;
+            for (const glm::vec3& p : zone->railPoints) {
+                points.push_back(at(p));
+            }
+            const std::vector<glm::vec3> curve = spline::sample(points, 12);
+            for (std::size_t i = 1; i < curve.size(); ++i) {
+                line3(curve[i - 1], curve[i], rail, 2.5f);
+            }
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                if (const auto p = toScreen(points[i])) {
+                    dl->AddCircleFilled(*p, s * (i == 0 ? 0.3f : 0.22f), rail);
+                    dl->AddCircle(*p, s * 0.42f, ui::color({0.55f, 0.75f, 1.0f, 0.45f}), 0, 1.2f);
                 }
             }
         }

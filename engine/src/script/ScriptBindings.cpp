@@ -689,6 +689,120 @@ int sceneSetGravity(lua_State* L) {
     return 0;
 }
 
+// ---- camera -----------------------------------------------------------------
+// Câmera principal do jogo (a de CameraComponent.primary, ou a primeira).
+CameraStateComponent& requireCamera(lua_State* L, entt::entity* handle = nullptr) {
+    Scene& scene = requireScene(L);
+    auto& registry = scene.registry();
+    CameraStateComponent* found = nullptr;
+    for (const entt::entity e : scene.entities()) {
+        const auto* camera = registry.try_get<CameraComponent>(e);
+        auto* state = registry.try_get<CameraStateComponent>(e);
+        if (!camera || !state) {
+            continue;
+        }
+        if (!found || camera->primary) {
+            found = state;
+            if (handle) {
+                *handle = e;
+            }
+            if (camera->primary) {
+                break;
+            }
+        }
+    }
+    if (!found) {
+        luaL_error(L, "a cena não tem câmera de jogo (adicione o componente Câmera)");
+    }
+    return *found;
+}
+
+std::uint64_t nextShotId() {
+    static std::uint64_t counter = 0;
+    return 0x5C00000000000000ull + ++counter; // nunca igual ao id de uma zona
+}
+
+// Entidade (ou nome) com Zona de câmera.
+Entity checkZone(lua_State* L, int index) {
+    Scene& scene = requireScene(L);
+    Entity zone = lua_type(L, index) == LUA_TSTRING ? scene.findByName(lua_tostring(L, index)) : checkEntity(L, index);
+    if (!zone) {
+        luaL_error(L, "zona de câmera não encontrada: %s", luaL_tolstring(L, index, nullptr));
+    }
+    if (!zone.has<CameraZoneComponent>()) {
+        luaL_error(L, "'%s' não tem o componente Zona de câmera", zone.name().c_str());
+    }
+    return zone;
+}
+
+// camera.shot(zona [, mistura]): usa a tomada da zona até camera.release().
+int cameraShot(lua_State* L) {
+    Entity zone = checkZone(L, 1);
+    CameraStateComponent& state = requireCamera(L);
+    state.scripted.kind = CameraScriptShot::Kind::Zone;
+    state.scripted.zone = zone.id();
+    state.scripted.blend = lua_isnoneornil(L, 2) ? -1.0f : std::max(checkFloat(L, 2), 0.0f);
+    state.scripted.id = nextShotId();
+    return 0;
+}
+
+// camera.fixed(x, y, z [, mistura]): câmera parada no ponto, olhando o alvo.
+int cameraFixed(lua_State* L) {
+    const glm::vec3 position{checkFloat(L, 1), checkFloat(L, 2), checkFloat(L, 3)};
+    CameraStateComponent& state = requireCamera(L);
+    state.scripted.kind = CameraScriptShot::Kind::Fixed;
+    state.scripted.zone = UUID::null();
+    state.scripted.position = position;
+    state.scripted.blend = lua_isnoneornil(L, 4) ? -1.0f : std::max(checkFloat(L, 4), 0.0f);
+    state.scripted.id = nextShotId();
+    return 0;
+}
+
+// camera.target(entidade | nil): olha/segue outra entidade; nil volta ao alvo da câmera.
+int cameraTarget(lua_State* L) {
+    CameraStateComponent& state = requireCamera(L);
+    state.scriptTarget = lua_isnoneornil(L, 1) ? UUID::null() : checkEntity(L, 1).id();
+    return 0;
+}
+
+// camera.release([mistura]): volta às zonas e ao alvo normais.
+int cameraRelease(lua_State* L) {
+    CameraStateComponent& state = requireCamera(L);
+    const bool hadShot = state.scripted.kind != CameraScriptShot::Kind::None;
+    state.scripted = {};
+    state.scriptTarget = UUID::null();
+    if (hadShot && !lua_isnoneornil(L, 1)) {
+        state.releaseBlend = std::max(checkFloat(L, 1), 0.0f);
+    }
+    return 0;
+}
+
+// camera.shake(força [, duração]): tremor de impacto, força de 0 a 1.
+int cameraShake(lua_State* L) {
+    requireCamera(L).rig.shake(checkFloat(L, 1), optFloat(L, 2, 0.4f));
+    return 0;
+}
+
+// camera.zone(): entidade da zona em uso, ou nil.
+int cameraZone(lua_State* L) {
+    Scene& scene = requireScene(L);
+    const CameraStateComponent& state = requireCamera(L);
+    pushEntityOrNil(L, state.zone != entt::null && scene.registry().valid(state.zone) ? scene.wrap(state.zone) : Entity{});
+    return 1;
+}
+
+// camera.position(): posição da lente x, y, z.
+int cameraPosition(lua_State* L) {
+    pushVec3(L, requireCamera(L).rig.position());
+    return 3;
+}
+
+// camera.scripted(): true enquanto uma tomada de script está valendo.
+int cameraScripted(lua_State* L) {
+    lua_pushboolean(L, requireCamera(L).scripted.kind != CameraScriptShot::Kind::None);
+    return 1;
+}
+
 // scene.playSound("sons/moeda.wav", x, y, z [, volume]): som avulso, posicional.
 int scenePlaySound(lua_State* L) {
     Scene& scene = requireScene(L);
@@ -1090,6 +1204,13 @@ void registerApi(lua_State* L) {
         {nullptr, nullptr},
     };
     registerTable(L, "scene", sceneFunctions);
+
+    static const luaL_Reg cameraFunctions[] = {
+        {"shot", cameraShot},       {"fixed", cameraFixed},       {"target", cameraTarget},
+        {"release", cameraRelease}, {"shake", cameraShake},       {"zone", cameraZone},
+        {"position", cameraPosition}, {"scripted", cameraScripted}, {nullptr, nullptr},
+    };
+    registerTable(L, "camera", cameraFunctions);
 
     static const luaL_Reg inputFunctions[] = {
         {"moveX", inputMoveX},

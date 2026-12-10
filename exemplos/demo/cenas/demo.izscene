@@ -4032,141 +4032,141 @@
           "crossfade": 0.15,
           "fallClip": "fall",
           "followCharacter": true,
-          "idleClip": "idle",
-          "jumpClip": "jump",
-          "loop": true,
-          "runClip": "run",
-          "speed": 1.0,
           "footIK": true,
-          "leftFoot": "",
-          "rightFoot": "",
           "footIKMaxStep": 0.45,
           "graph": {
             "enabled": true,
             "entry": "Parado",
+            "events": [],
             "params": [],
             "states": [
               {
-                "name": "Parado",
                 "clip": "idle",
-                "speed": 1.0,
                 "loop": true,
-                "speedParam": "",
+                "name": "Parado",
                 "position": [
                   0,
                   -108
-                ]
+                ],
+                "speed": 1.0,
+                "speedParam": ""
               },
               {
-                "name": "Correndo",
                 "clip": "run",
-                "speed": 1.0,
                 "loop": true,
-                "speedParam": "ritmo",
+                "name": "Correndo",
                 "position": [
                   0,
                   -36
-                ]
+                ],
+                "speed": 1.0,
+                "speedParam": "ritmo"
               },
               {
-                "name": "Pulando",
                 "clip": "jump",
-                "speed": 1.0,
                 "loop": false,
-                "speedParam": "",
+                "name": "Pulando",
                 "position": [
                   0,
                   36
-                ]
+                ],
+                "speed": 1.0,
+                "speedParam": ""
               },
               {
-                "name": "Caindo",
                 "clip": "fall",
-                "speed": 1.0,
                 "loop": true,
-                "speedParam": "",
+                "name": "Caindo",
                 "position": [
                   0,
                   108
-                ]
+                ],
+                "speed": 1.0,
+                "speedParam": ""
               }
             ],
             "transitions": [
               {
-                "from": "*",
-                "to": "Pulando",
-                "crossfade": 0.15,
-                "exitTime": 0.0,
                 "conditions": [
                   {
-                    "param": "noChao",
                     "compare": "false",
+                    "param": "noChao",
                     "value": 0.0
                   },
                   {
-                    "param": "velocidadeVertical",
                     "compare": "greater",
+                    "param": "velocidadeVertical",
                     "value": 0.0
                   }
-                ]
-              },
-              {
-                "from": "*",
-                "to": "Caindo",
+                ],
                 "crossfade": 0.15,
                 "exitTime": 0.0,
+                "from": "*",
+                "to": "Pulando"
+              },
+              {
                 "conditions": [
                   {
-                    "param": "noChao",
                     "compare": "false",
+                    "param": "noChao",
                     "value": 0.0
                   },
                   {
-                    "param": "velocidadeVertical",
                     "compare": "less",
+                    "param": "velocidadeVertical",
                     "value": 0.0
                   }
-                ]
-              },
-              {
-                "from": "*",
-                "to": "Correndo",
+                ],
                 "crossfade": 0.15,
                 "exitTime": 0.0,
+                "from": "*",
+                "to": "Caindo"
+              },
+              {
                 "conditions": [
                   {
-                    "param": "noChao",
                     "compare": "true",
+                    "param": "noChao",
                     "value": 0.0
                   },
                   {
-                    "param": "velocidade",
                     "compare": "greater",
+                    "param": "velocidade",
                     "value": 0.3
                   }
-                ]
-              },
-              {
-                "from": "*",
-                "to": "Parado",
+                ],
                 "crossfade": 0.15,
                 "exitTime": 0.0,
+                "from": "*",
+                "to": "Correndo"
+              },
+              {
                 "conditions": [
                   {
-                    "param": "noChao",
                     "compare": "true",
+                    "param": "noChao",
                     "value": 0.0
                   },
                   {
-                    "param": "velocidade",
                     "compare": "less",
+                    "param": "velocidade",
                     "value": 0.3
                   }
-                ]
+                ],
+                "crossfade": 0.15,
+                "exitTime": 0.0,
+                "from": "*",
+                "to": "Parado"
               }
-            ],
-            "events": []
-          }
+            ]
+          },
+          "idleClip": "idle",
+          "jumpClip": "jump",
+          "leftFoot": "",
+          "loop": true,
+          "rightFoot": "",
+          "runClip": "run",
+          "speed": 1.0
         },
         "layer": {
           "layer": "gameplay"
@@ -4501,15 +4501,17 @@
           },
           "mode": "fixed",
           "priority": 0,
-          "railEnd": [
-            6.0,
-            -8.0,
-            2.5
-          ],
-          "railStart": [
-            -6.0,
-            -8.0,
-            2.5
+          "railPoints": [
+            [
+              -6.0,
+              -8.0,
+              2.5
+            ],
+            [
+              6.0,
+              -8.0,
+              2.5
+            ]
           ],
           "size": [
             8.0,
@@ -4563,15 +4565,17 @@
           },
           "mode": "follow",
           "priority": 0,
-          "railEnd": [
-            6.0,
-            -8.0,
-            2.5
-          ],
-          "railStart": [
-            -6.0,
-            -8.0,
-            2.5
+          "railPoints": [
+            [
+              -6.0,
+              -8.0,
+              2.5
+            ],
+            [
+              6.0,
+              -8.0,
+              2.5
+            ]
           ],
           "size": [
             6.0,
@@ -4625,15 +4629,22 @@
           },
           "mode": "rail",
           "priority": 0,
-          "railEnd": [
-            5.0,
-            -7.5,
-            1.4
-          ],
-          "railStart": [
-            -6.0,
-            -9.0,
-            0.6
+          "railPoints": [
+            [
+              -6.0,
+              -9.0,
+              0.6
+            ],
+            [
+              -0.5,
+              -10.5,
+              2.0
+            ],
+            [
+              5.0,
+              -7.5,
+              1.4
+            ]
           ],
           "size": [
             10.0,
@@ -4687,15 +4698,17 @@
           },
           "mode": "follow",
           "priority": 0,
-          "railEnd": [
-            6.0,
-            -8.0,
-            2.5
-          ],
-          "railStart": [
-            -6.0,
-            -8.0,
-            2.5
+          "railPoints": [
+            [
+              -6.0,
+              -8.0,
+              2.5
+            ],
+            [
+              6.0,
+              -8.0,
+              2.5
+            ]
           ],
           "size": [
             12.0,
