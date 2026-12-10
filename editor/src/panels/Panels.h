@@ -24,6 +24,10 @@ struct ImFont;
 struct SDL_GPUCommandBuffer;
 
 namespace izi {
+struct AnimationGraph;
+struct AnimatorComponent;
+struct AnimatorStateComponent;
+struct GpuModel;
 class Input;
 class RenderDevice;
 class SceneRenderer;
@@ -43,6 +47,7 @@ inline constexpr const char* kConsole = "Console";
 inline constexpr const char* kAssets = "Assets";
 inline constexpr const char* kCode = "Código";
 inline constexpr const char* kControls = "Controles do jogo";
+inline constexpr const char* kAnimation = "Animação";
 } // namespace window
 
 // Ações do jogo (pular, atacar...) e as teclas e botões de cada uma.
@@ -59,6 +64,38 @@ private:
     std::optional<Capture> capture_;
     std::string newName_;
     std::string error_;
+};
+
+// Máquina de estados de animação da entidade selecionada (ou do modelo filho dela):
+// grafo com estados e transições, parâmetros, eventos e o estado ativo durante o jogo.
+class AnimationPanel {
+public:
+    void draw(Editor& editor, bool* open);
+
+private:
+    enum class Pick { None, State, Transition };
+    static constexpr std::size_t kAnyIndex = static_cast<std::size_t>(-1);
+
+    void drawParams(Editor& editor, AnimationGraph& graph, const AnimatorStateComponent* live);
+    void drawEvents(Editor& editor, AnimationGraph& graph, const GpuModel* model);
+    void drawGraph(Editor& editor, AnimatorComponent& animator, const GpuModel* model,
+                   const AnimatorStateComponent* live);
+    void drawSelection(Editor& editor, AnimationGraph& graph, const GpuModel* model);
+
+    UUID entity_ = UUID::null();
+    Pick pick_ = Pick::None;
+    std::size_t index_ = 0;
+    glm::vec2 pan_{260.0f, 60.0f};
+    bool fitPending_ = true;
+    std::optional<std::size_t> dragging_;
+    bool dragMoved_ = false;
+    std::optional<std::size_t> linkFrom_; // criando transição a partir deste estado (kAnyIndex = qualquer)
+    std::optional<std::size_t> menuNode_;
+    std::optional<std::size_t> menuTransition_;
+    bool menuAny_ = false;
+    glm::vec2 menuAt_{0.0f};
+    std::string renameBuffer_;
+    std::size_t renameIndex_ = 0;
 };
 
 // Lista de entidades agrupadas por camada de profundidade.

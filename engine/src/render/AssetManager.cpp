@@ -204,4 +204,15 @@ void AssetManager::refresh() {
     std::sort(scriptFiles_.begin(), scriptFiles_.end());
 }
 
+ClipDurationLookup AssetManager::clipDurations() {
+    return [this](const std::string& mesh, const std::string& clip) {
+        const GpuModel* found = model(mesh);
+        if (!found) {
+            return -1.0f;
+        }
+        const int index = findClip(found->animations, clip);
+        return index < 0 ? -1.0f : found->animations[static_cast<std::size_t>(index)].duration;
+    };
+}
+
 } // namespace izi

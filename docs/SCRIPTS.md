@@ -118,6 +118,9 @@ end
 
 function Corda:onJointBreak(outro) -- a junta desta entidade arrebentou
 end
+
+function Heroi:onAnimationEvent(nome) -- o clipe passou por um evento (janela Animação)
+end
 ```
 
 Uma alavanca que abre uma porta quando o jogador a empurra até o fim:
@@ -154,6 +157,10 @@ return Alavanca
 - **onJointBreak(outro)** chega no script da entidade com Junta quando ela arrebenta
   (passou da força **Arrebenta com**) ou quando um script chama `e:breakJoint()`.
   `outro` é o corpo que estava preso, ou `nil` se era o mundo.
+- **onAnimationEvent(nome)** chega quando um clipe passa por um evento marcado na janela
+  **Animação** (um passo, o golpe de uma espada). Vai para o script da entidade do
+  animador ou, se ela não tiver script, do ancestral mais próximo que tiver. Assim o
+  script do jogador recebe os eventos do modelo filho.
 - Para perguntar em vez de esperar o evento:
   - `e:touching()` devolve a lista do que está encostado agora.
   - `e:isTouching(outra)` diz se está encostada na outra.
@@ -235,7 +242,12 @@ Convenções:
 | `e:setSpot(abertura [, centroCheio])` | Ângulos do cone de um spot, em graus a partir do centro |
 | `e:setVisible(bool)` | Mostra ou esconde a malha |
 | `e:playSound()`, `e:stopSound()` | Toca de novo ou para o componente Som da entidade |
-| `e:playAnimation(clipe [, laço])` | Toca um clipe do modelo (deixa de seguir o personagem) |
+| `e:playAnimation(clipe [, laço])` | Com máquina de estados, vai para o estado com esse nome; se não houver, desliga a máquina e toca o clipe |
+| `e:setAnimParam(nome, valor)` | Muda um parâmetro da máquina de estados (número ou `true`/`false`) |
+| `e:triggerAnim(nome)` | Liga um gatilho (`atacar`); ele desliga quando uma transição o usa |
+| `e:animParam(nome)` | Valor atual de um parâmetro |
+| `e:animState()` | Estado atual (ou o clipe tocando, sem máquina de estados) |
+| `e:setAnimState(nome)` | Vai direto para um estado, sem esperar condição |
 | `e:touching()`, `e:isTouching(outra)` | O que está encostado agora (veja Eventos) |
 | `e:inside()` | Num gatilho: lista de quem está dentro da caixa |
 

@@ -141,7 +141,7 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `PointLightComponent` | sim | Luz pontual: cor, intensidade, alcance. Segue o pai |
 | `AudioSourceComponent` | sim | Som da cena: arquivo, grupo (efeitos, música, ambiente), volume, tom, laço, tocar ao iniciar, posicional com distância cheia e alcance |
 | `CharacterAudioComponent` | sim | Sons de pulo, pouso e passos do personagem (desta entidade ou do pai) |
-| `AnimatorComponent` | sim | Toca os clipes do modelo da entidade: um clipe fixo ou, seguindo o personagem (dela ou de um ancestral), parado/correndo/pulando/caindo. Velocidade e tempo de transição |
+| `AnimatorComponent` | sim | Toca os clipes do modelo da entidade. Com máquina de estados (`graph`): estados, transições com condições, parâmetros e eventos. Sem ela: um clipe fixo ou parado/correndo/pulando/caindo seguindo o personagem. IK de pés opcional |
 | `SpotLightComponent` | sim | Luz em cone, apontando para o `−Z` local (para baixo com rotação 0) |
 | `BoxColliderComponent` | sim | Caixa de colisão 3D (tamanho e deslocamento locais, atrito, quique) |
 | `SphereColliderComponent` | sim | Esfera de colisão (bolas, pedras) |
@@ -312,6 +312,40 @@ assim: a entidade pai tem o `CharacterController` e a caixa de colisão, e um fi
 modelo e o animador, deslocado para os pés ficarem na base da caixa. O sistema
 `updateAnimators` escolhe o clipe pela velocidade do personagem, faz a transição suave
 entre clipes e vira o modelo para o lado em que ele anda.
+
+### Máquina de estados
+
+`AnimationGraph` (em `scene/AnimationGraph.h`, sem GPU) fica dentro do animador:
+
+- **Estados**: nome, clipe, velocidade, laço e um parâmetro opcional que multiplica a
+  velocidade (o `Correndo` padrão usa `ritmo`, então as pernas acompanham o passo).
+- **Transições**: de um estado (ou de *Qualquer estado*, `"*"`) para outro, com tempo de
+  mistura, tempo de saída opcional (fração do clipe que precisa ter tocado) e condições
+  sobre parâmetros (`>`, `<`, `=`, `≠`, verdadeiro, falso). Todas as condições precisam
+  valer. Vale a primeira transição da lista que passar; no máximo uma por quadro.
+- **Parâmetros**: número, liga/desliga ou gatilho. Um gatilho fica ligado até uma
+  transição o usar. Os parâmetros `velocidade`, `velocidadeVertical`, `noChao` e `ritmo`
+  são escritos pela engine a partir do personagem (da entidade ou de um ancestral).
+- **Eventos**: nome num instante de um clipe. Quando o clipe passa por esse instante
+  (também ao dar a volta no laço), o script da entidade, ou do ancestral mais próximo que
+  tiver script, recebe `onAnimationEvent(nome)`.
+
+`AnimationGraph::characterDefault` monta o grafo de personagem (Parado, Correndo,
+Pulando, Caindo). A duração dos clipes, necessária para tempo de saída e eventos, vem do
+`AssetManager` por `Scene::setClipDurations`, para o núcleo não depender de modelos
+carregados. No editor, a janela **Animação** desenha o grafo: arrastar nós, ligar
+estados com o botão direito, editar condições, parâmetros e eventos, e acompanhar o
+estado ativo durante o jogo.
+
+### IK de pés
+
+Com **IK de pés** ligado, `findLegChain` acha coxa, canela e pé de cada lado pelos nomes
+das juntas (`foot`, `ankle`, `pé`, `shin`, `canela`, `.L`/`.R`, `left`/`right`...). Se o
+esqueleto não tem junta de pé, a ponta da canela é estimada seguindo a direção da coxa.
+Durante o jogo, o `SceneRenderer` lança um raio abaixo de cada pé (só aceita chão com
+normal para cima), `solveTwoBoneIK` dobra o joelho para o pé tocar o chão e o corpo
+desce o necessário para o pé mais baixo alcançar o degrau, até o **Alcance** do inspetor. Os
+ajustes são suavizados para não tremer. IK de mãos fica para depois.
 
 Na GPU, as malhas com skin têm um segundo buffer de vértices (juntas `uvec4` e pesos
 `vec4`, locations 4 e 5). A pose de cada entidade é calculada uma vez por quadro e enviada
@@ -713,7 +747,8 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Trilhos com curvas (spline) e tomadas acionadas por script
 - [x] Juntas (cordas, pontes, alavancas), sensores e gatilhos com eventos
 - [x] Skinning na GPU, clipes glTF e transição entre eles
-- [ ] Máquina de estados de animação editável, eventos de animação, IK de pés e mãos
+- [x] Máquina de estados de animação editável, eventos de animação, IK de pés
+- [ ] IK de mãos (alcançar e segurar objetos)
 - [x] Scripts de jogo em Lua 5.4 com recarga automática, propriedades no inspetor e isolamento
 - [x] Editor de código Lua no editor: realce, erros na linha, autocompletar da API, busca
 - [x] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera

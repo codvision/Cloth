@@ -1,5 +1,6 @@
 #pragma once
 
+#include "izi/asset/Animation.h"
 #include "izi/geometry/Aabb.h"
 #include "izi/scene/CameraData.h"
 
@@ -26,6 +27,8 @@ class RenderTarget;
 class Scene;
 struct Environment;
 struct GpuMeshPart;
+struct GpuModel;
+struct AnimatorComponent;
 
 struct RenderStats {
     std::uint32_t drawCalls = 0;       // objetos desenhados na câmera
@@ -107,6 +110,8 @@ private:
     void releaseFrameTextures();
 
     void collectDrawItems(const Scene& scene);
+    float applyFootIKFor(const Scene& scene, entt::entity e, const GpuModel& model, const AnimatorComponent& animator,
+                         const glm::mat4& world, std::vector<JointPose>& pose);
     // Câmera de jogo: o que fica entre ela e o alvo esmaece (alpha.y no shader).
     void fadeOccluders(const CameraData& camera);
     void collectPointLights(const Scene& scene, const CameraData& camera,
@@ -165,6 +170,13 @@ private:
     std::vector<DrawItem> items_;
     std::unordered_map<entt::entity, float> fades_; // esmaecimento atual de quem tapa o alvo
     std::chrono::steady_clock::time_point fadeClock_{};
+    struct FootIK {
+        FootIKState state;
+        std::chrono::steady_clock::time_point clock{};
+        std::uint64_t seen = 0;
+    };
+    std::unordered_map<entt::entity, FootIK> footIK_; // suavização do IK de pés por entidade
+    std::uint64_t frameCounter_ = 0;
     // Matrizes de skinning de cada entidade animada no quadro (sempre kMaxJoints, para o
     // bloco de uniforms do shader ter o tamanho certo).
     std::vector<std::vector<glm::mat4>> palettes_;

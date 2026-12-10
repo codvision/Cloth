@@ -2,6 +2,7 @@
 
 #include "izi/audio/AudioClip.h"
 #include "izi/render/ModelLibrary.h"
+#include "izi/scene/AnimationGraph.h"
 
 #include <memory>
 #include <filesystem>
@@ -30,6 +31,9 @@ public:
     static const std::vector<std::string>& builtinNames();
 
     const GpuModel* model(std::string_view name);
+    // Duração dos clipes dos modelos (para Scene::setClipDurations). Carrega o modelo se
+    // preciso; -1 se o modelo ou o clipe não existir.
+    ClipDurationLookup clipDurations();
     // Som do projeto ("sons/pulo.wav"); nullptr se não existir ou não puder ser lido.
     std::shared_ptr<const AudioClip> audioClip(std::string_view name);
     const std::string* loadError(std::string_view name) const;

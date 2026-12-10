@@ -198,9 +198,11 @@ void reportFailure(State& state, Instance& instance, const std::string& error) {
 struct Argument {
     std::optional<double> number = std::nullopt;
     std::optional<UUID> entity = std::nullopt;
+    std::optional<std::string> text = std::nullopt;
 
-    static Argument of(double value) { return Argument{value, std::nullopt}; }
-    static Argument of(UUID value) { return Argument{std::nullopt, value}; }
+    static Argument of(double value) { return Argument{value, std::nullopt, std::nullopt}; }
+    static Argument of(UUID value) { return Argument{std::nullopt, value, std::nullopt}; }
+    static Argument of(std::string value) { return Argument{std::nullopt, std::nullopt, std::move(value)}; }
 };
 
 bool callMethod(State& state, entt::entity handle, Instance& instance, const char* name, Argument argument = {}) {
@@ -222,6 +224,10 @@ bool callMethod(State& state, entt::entity handle, Instance& instance, const cha
     }
     if (argument.entity) {
         pushEntity(L, *argument.entity);
+        ++arguments;
+    }
+    if (argument.text) {
+        lua_pushlstring(L, argument.text->data(), argument.text->size());
         ++arguments;
     }
     const entt::entity previous = std::exchange(state.current, handle);
@@ -405,6 +411,18 @@ void dispatchEvents(State& state, Scene& scene) {
         }
     }
 
+    struct AnimationEvent {
+        UUID entity;
+        std::string name;
+    };
+    std::vector<AnimationEvent> animationEvents;
+    for (auto [e, id, animator] : registry.view<IdComponent, AnimatorStateComponent>().each()) {
+        for (std::string& name : animator.events) {
+            animationEvents.push_back({id.id, std::move(name)});
+        }
+        animator.events.clear();
+    }
+
     // Os scripts podem criar e apagar entidades: os eventos já foram copiados acima.
     for (const IdPair& pair : began) {
         notify(state, scene, UUID(pair.first), "onTouch", UUID(pair.second));
@@ -425,6 +443,21 @@ void dispatchEvents(State& state, Scene& scene) {
     }
     for (const JointBreak& event : breaks) {
         notify(state, scene, event.joint, "onJointBreak", event.other);
+    }
+    for (AnimationEvent& event : animationEvents) {
+        // O evento vai para o script da entidade animada ou, sem script nela, do pai mais
+        // próximo que tenha (o modelo costuma ser filho do personagem).
+        Entity target = scene.findById(event.entity);
+        while (target && !state.instances.contains(target.handle())) {
+            target = scene.wrap(scene.parentOf(target.handle()));
+        }
+        if (!target) {
+            continue;
+        }
+        const auto it = state.instances.find(target.handle());
+        if (it->second.started) {
+            callMethod(state, target.handle(), it->second, "onAnimationEvent", Argument::of(std::move(event.name)));
+        }
     }
 }
 

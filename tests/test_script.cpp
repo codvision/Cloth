@@ -1036,3 +1036,47 @@ return A
     CHECK(lever.get<JointStateComponent>().angle > 45.0f);
     CHECK(scene.physics()->jointCount() == 0);
 }
+
+TEST_CASE("scripts conversam com a máquina de estados e recebem eventos de animação") {
+    FakeProject project;
+    project.write("scripts/lutador.lua", R"(
+local L = {}
+function L:start() self.ouvidos = "" end
+function L:onAnimationEvent(nome) self.ouvidos = self.ouvidos .. nome .. ";" end
+function L:update(dt)
+    local e = self.entity
+    if not self.atacou then
+        self.atacou = true
+        e:triggerAnim("atacar")
+        e:setAnimParam("raiva", true)
+    end
+    e:setName(e:animState() .. "|" .. e:animParam("raiva") .. "|" .. self.ouvidos)
+end
+return L
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    scene.setClipDurations([](const std::string&, const std::string&) { return 1.0f; });
+    Entity fighter = addScripted(scene, "Lutador", "scripts/lutador.lua");
+    Entity model = scene.createEntity("Modelo"); // o animador fica no filho
+    MeshRendererComponent renderer;
+    renderer.mesh = "lutador.glb";
+    model.add<MeshRendererComponent>(renderer);
+    AnimatorComponent animator;
+    animator.followCharacter = false;
+    AnimationGraph& g = animator.graph;
+    g.enabled = true;
+    g.params = {{"atacar", AnimParamType::Trigger, 0.0f}};
+    g.states = {{"Parado", "idle", 1.0f, true, "", {}}, {"Golpe", "golpe", 2.0f, false, "", {}}};
+    AnimTransition attack;
+    attack.to = "Golpe";
+    attack.conditions = {{"atacar", AnimCompare::IsTrue, 0.0f}};
+    g.transitions = {attack};
+    g.events = {{"golpe", 0.5f, "acertou"}};
+    model.add<AnimatorComponent>(animator);
+    scene.setParent(model, fighter);
+    scene.beginPlay();
+    run(scene, 30); // golpe com velocidade 2: o evento em 0,5 s chega em 0,25 s
+    CHECK(scene.scripts()->failedCount() == 0);
+    CHECK(fighter.name() == "Golpe|1.0|acertou;");
+}

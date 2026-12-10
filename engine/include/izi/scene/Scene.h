@@ -1,6 +1,7 @@
 #pragma once
 
 #include "izi/core/UUID.h"
+#include "izi/scene/AnimationGraph.h"
 #include "izi/scene/CameraData.h"
 #include "izi/scene/Entity.h"
 #include "izi/physics/PhysicsWorld.h"
@@ -82,6 +83,11 @@ public:
     const PhysicsWorld* physics() const { return physics_.get(); }
     // Scripts: o host (editor, player) diz de onde lê-los antes do beginPlay().
     void setScriptLoader(ScriptLoader loader);
+    // Duração dos clipes (para tempo de saída e eventos de animação que dão a volta).
+    void setClipDurations(ClipDurationLookup lookup) { clipDurations_ = std::move(lookup); }
+    float clipDuration(const std::string& mesh, const std::string& clip) const {
+        return clipDurations_ ? clipDurations_(mesh, clip) : -1.0f;
+    }
     ScriptRuntime* scripts() { return scripts_.get(); }
     void requestSound(SoundRequest request);
     std::vector<SoundRequest> takeSoundRequests();
@@ -125,6 +131,7 @@ private:
     std::unique_ptr<PhysicsWorld> physics_;
     std::unique_ptr<ScriptRuntime> scripts_;
     ScriptLoader scriptLoader_; // do host: não muda ao carregar outra cena
+    ClipDurationLookup clipDurations_; // do host também
     std::vector<SoundRequest> soundRequests_;
     bool playing_ = false;
 };

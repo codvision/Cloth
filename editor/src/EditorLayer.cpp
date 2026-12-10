@@ -144,6 +144,13 @@ void EditorLayer::drawInterface() {
     if (showConsole_) console_.draw(*editor_, &showConsole_, imgui_->monospaceFont());
     if (showAssets_) assets_.draw(*editor_, &showAssets_);
     code_.draw(*editor_, &showCode_, imgui_->monospaceFont()); // abre sozinho ao pedir um script
+    if (editor_->consumeAnimationWindowRequest()) {
+        showAnimation_ = true;
+        ImGui::SetWindowFocus(window::kAnimation);
+    }
+    if (showAnimation_) {
+        animation_.draw(*editor_, &showAnimation_);
+    }
     if (showControls_) {
         controls_.draw(*editor_, app().input(), &showControls_);
     }
@@ -316,6 +323,7 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kAssets, nullptr, &showAssets_);
         ImGui::MenuItem(window::kCode, nullptr, &showCode_);
         ImGui::MenuItem(window::kControls, nullptr, &showControls_);
+        ImGui::MenuItem(window::kAnimation, nullptr, &showAnimation_);
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
             showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;

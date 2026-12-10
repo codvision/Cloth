@@ -480,15 +480,100 @@ int entityStopSound(lua_State* L) {
     return 0;
 }
 
-// e:playAnimation("abrir" [, loop]): toca um clipe fixo (deixa de seguir o personagem).
+// e:playAnimation("abrir" [, loop]): toca um clipe fixo (deixa de seguir o personagem e
+// desliga a máquina de estados). Com máquina de estados e um estado com esse nome, vai
+// para o estado.
 int entityPlayAnimation(lua_State* L) {
     Entity entity = checkEntity(L, 1);
     if (auto* animator = entity.tryGet<AnimatorComponent>()) {
+        const char* name = luaL_checkstring(L, 2);
+        if (animator->graph.enabled && animator->graph.findState(name)) {
+            if (auto* state = entity.tryGet<AnimatorStateComponent>()) {
+                state->forcedNode = name;
+            }
+            return 0;
+        }
+        animator->graph.enabled = false;
         animator->followCharacter = false;
         animator->clip = luaL_checkstring(L, 2);
         if (!lua_isnoneornil(L, 3)) {
             animator->loop = lua_toboolean(L, 3) != 0;
         }
+    }
+    return 0;
+}
+
+// Animador desta entidade ou, sem um, do primeiro descendente que tiver (o modelo costuma
+// ser filho do personagem).
+Entity findAnimator(Scene& scene, Entity entity) {
+    if (!entity || entity.has<AnimatorStateComponent>()) {
+        return entity;
+    }
+    for (const entt::entity child : scene.childrenOf(entity.handle())) {
+        if (Entity found = findAnimator(scene, scene.wrap(child)); found && found.has<AnimatorStateComponent>()) {
+            return found;
+        }
+    }
+    return {};
+}
+
+AnimatorStateComponent* animatorState(lua_State* L, int index) {
+    Entity entity = findAnimator(requireScene(L), checkEntity(L, index));
+    return entity ? entity.tryGet<AnimatorStateComponent>() : nullptr;
+}
+
+// e:setAnimParam("velocidade", 2) ou ("armado", true)
+int entitySetAnimParam(lua_State* L) {
+    AnimatorStateComponent* state = animatorState(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    const float value = lua_isboolean(L, 3) ? (lua_toboolean(L, 3) ? 1.0f : 0.0f) : checkFloat(L, 3);
+    if (state) {
+        state->params[name] = value;
+    }
+    return 0;
+}
+
+// e:triggerAnim("atacar"): liga um gatilho; a transição que o usar o desliga.
+int entityTriggerAnim(lua_State* L) {
+    AnimatorStateComponent* state = animatorState(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    if (state) {
+        state->params[name] = 1.0f;
+    }
+    return 0;
+}
+
+int entityAnimParam(lua_State* L) {
+    const AnimatorStateComponent* state = animatorState(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    double value = 0.0;
+    if (state) {
+        if (const auto it = state->params.find(name); it != state->params.end()) {
+            value = it->second;
+        }
+    }
+    lua_pushnumber(L, value);
+    return 1;
+}
+
+// Estado atual da máquina de estados (sem ela, o clipe que está tocando).
+int entityAnimState(lua_State* L) {
+    const AnimatorStateComponent* state = animatorState(L, 1);
+    if (!state) {
+        lua_pushnil(L);
+    } else {
+        const std::string& name = state->node.empty() ? state->clip : state->node;
+        lua_pushlstring(L, name.data(), name.size());
+    }
+    return 1;
+}
+
+// e:setAnimState("Morrendo"): pula para o estado (com a mistura padrão do animador).
+int entitySetAnimState(lua_State* L) {
+    AnimatorStateComponent* state = animatorState(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    if (state) {
+        state->forcedNode = name;
     }
     return 0;
 }
@@ -959,6 +1044,11 @@ void registerApi(lua_State* L) {
         {"playSound", entityPlaySound},
         {"stopSound", entityStopSound},
         {"playAnimation", entityPlayAnimation},
+        {"setAnimParam", entitySetAnimParam},
+        {"triggerAnim", entityTriggerAnim},
+        {"animParam", entityAnimParam},
+        {"animState", entityAnimState},
+        {"setAnimState", entitySetAnimState},
         {"touching", entityTouching},
         {"isTouching", entityIsTouching},
         {"inside", entityInside},

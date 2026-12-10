@@ -592,8 +592,43 @@ void computePose(const GpuModel& model, const AnimatorComponent* animator,
 
 } // namespace
 
+// IK de pés de uma entidade animada: pernas pelo nome das juntas, chão pelo raio da física
+// e "no chão" pelo personagem (desta entidade ou de um pai). Devolve quanto descer o corpo.
+float SceneRenderer::applyFootIKFor(const Scene& scene, entt::entity e, const GpuModel& model,
+                                    const AnimatorComponent& animator, const glm::mat4& world,
+                                    std::vector<JointPose>& pose) {
+    const entt::registry& registry = scene.registry();
+    bool grounded = true;
+    for (entt::entity current = e; current != entt::null; current = scene.parentOf(current)) {
+        if (const auto* character = registry.try_get<CharacterStateComponent>(current)) {
+            grounded = character->grounded;
+            break;
+        }
+    }
+    const PhysicsWorld& physics = *scene.physics();
+    const GroundProbe ground = [&physics](const glm::vec3& from, const glm::vec3& to) -> std::optional<float> {
+        const auto hit = physics.raycast(from, to);
+        if (!hit || hit->normal.z < 0.5f) {
+            return std::nullopt; // parede ou teto: não é chão
+        }
+        return hit->point.z;
+    };
+    const auto now = std::chrono::steady_clock::now();
+    FootIK& ik = footIK_[e];
+    const float dt = ik.clock == std::chrono::steady_clock::time_point{}
+                         ? 0.0f
+                         : std::min(std::chrono::duration<float>(now - ik.clock).count(), 0.1f);
+    ik.clock = now;
+    ik.seen = frameCounter_;
+    return applyFootIK(model.skeleton, pose, world, findLegChain(model.skeleton, animator.leftFoot, true),
+                       findLegChain(model.skeleton, animator.rightFoot, false), animator.footIKMaxStep, grounded,
+                       ground, ik.state, dt);
+}
+
 void SceneRenderer::collectDrawItems(const Scene& scene) {
     items_.clear();
+    ++frameCounter_;
+    std::erase_if(footIK_, [this](const auto& entry) { return entry.second.seen + 2 < frameCounter_; });
     paletteCount_ = 0;
     std::vector<JointPose> pose;
     std::vector<JointPose> scratch;
@@ -614,14 +649,17 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
         if (!model || renderer.color.a <= 0.0f) {
             continue;
         }
-        const glm::mat4 world = scene.worldMatrix(e);
+        glm::mat4 world = scene.worldMatrix(e);
 
         // Modelo com esqueleto: calcula a pose uma vez por entidade.
         int palette = -1;
         if (!model->skeleton.empty()) {
             const entt::registry& registry = scene.registry();
-            computePose(*model, registry.try_get<AnimatorComponent>(e),
-                        registry.try_get<AnimatorStateComponent>(e), pose, scratch);
+            const auto* animator = registry.try_get<AnimatorComponent>(e);
+            computePose(*model, animator, registry.try_get<AnimatorStateComponent>(e), pose, scratch);
+            if (animator && animator->footIK && scene.physics() && scene.isPlaying()) {
+                world[3].z += applyFootIKFor(scene, e, *model, *animator, world, pose);
+            }
             computeSkinMatrices(model->skeleton, pose, skinMatrices);
             if (paletteCount_ == palettes_.size()) {
                 palettes_.emplace_back();

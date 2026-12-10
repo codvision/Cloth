@@ -15,7 +15,7 @@ horizonte.
 
 | Parte | Conteúdo |
 |---|---|
-| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, transições), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 3D (Jolt: caixas, esferas, cápsulas, rampas, degraus, pilhas, plataformas móveis, juntas), câmera cinematográfica com zonas de câmera, scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
+| **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, máquina de estados, eventos, IK de pés), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 3D (Jolt: caixas, esferas, cápsulas, rampas, degraus, pilhas, plataformas móveis, juntas), câmera cinematográfica com zonas de câmera, scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
 | **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), luzes pontuais e spots, skinning na GPU, sombras do sol ajustadas à câmera, sombras das luzes pontuais e spots, névoa volumétrica com feixes de luz, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
 | **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console, navegador de assets (com prévia de sons) e editor de código Lua com realce, erros na linha e autocompletar da API. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5), salvar/abrir cenas e exportar o jogo pronto para distribuir. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. É também o executável dos jogos exportados. |
@@ -184,6 +184,10 @@ meu_jogo/
 - **Personagens animados.** Coloque o modelo com esqueleto num filho do jogador e adicione
   **Animação** a ele. O componente toca `idle`, `run`, `jump` e `fall` sozinho conforme o
   personagem se move (os nomes podem ser trocados no inspetor). Veja o `Boneco` da demo.
+  Em **Janela → Animação** a máquina de estados vira um grafo editável: estados,
+  transições com condições, parâmetros (como `atacar`, disparado por
+  `e:triggerAnim("atacar")`) e eventos que chamam `onAnimationEvent` no script. Ligue
+  **IK de pés** para os pés acompanharem degraus e rampas.
 - **Sons.** O componente **Som** toca um arquivo ao começar o jogo.
   - *Posicional* (o padrão): o volume cai com a distância e o som vai para o lado em que
     está. Na cena, o círculo cheio marca a distância de volume total e o tracejado, o

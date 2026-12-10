@@ -11,6 +11,7 @@
 
 #include "izi/audio/AudioBus.h"
 #include "izi/core/UUID.h"
+#include "izi/scene/AnimationGraph.h"
 #include "izi/scene/CameraRig.h"
 #include "izi/world/DepthLayer.h"
 
@@ -192,6 +193,16 @@ struct AnimatorComponent {
     std::string runClip = "run";
     std::string jumpClip = "jump";
     std::string fallClip = "fall";
+
+    // Máquina de estados (ligada, vale mais que "Seguir personagem" e que o clipe fixo).
+    AnimationGraph graph;
+
+    // IK de pés: no chão, cada pé procura o chão embaixo dele e a perna dobra para
+    // apoiar (degraus, rampas). O corpo desce o que for preciso para o pé mais baixo.
+    bool footIK = false;
+    std::string leftFoot;  // junta do pé (vazio = acha pelo nome: "foot" + "left"/"l")
+    std::string rightFoot;
+    float footIKMaxStep = 0.45f; // m: mais que isso, o pé não acompanha
 };
 
 // Som da cena: música, ambiente (vento, chuva) ou um som posicionado (máquina, rio).
@@ -503,6 +514,11 @@ struct AnimatorStateComponent {
     float previousTime = 0.0f;
     bool previousLoop = true;
     float blend = 1.0f; // 0..1: quanto do clipe atual já entrou
+    // Máquina de estados
+    std::string node;                 // estado atual ("" = ainda não entrou)
+    AnimParamValues params;           // valores dos parâmetros
+    std::vector<std::string> events;  // eventos de animação ainda não entregues aos scripts
+    std::string forcedNode;           // pedido de script: ir para este estado
 };
 
 struct CameraStateComponent {

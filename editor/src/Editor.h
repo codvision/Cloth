@@ -104,6 +104,8 @@ public:
     void select(Entity entity);
     void clearSelection() { selection_ = UUID::null(); }
     void requestFocusOnSelection() { focusRequested_ = true; }
+    void requestAnimationWindow() { animationWindowRequested_ = true; }
+    bool consumeAnimationWindowRequest() { return std::exchange(animationWindowRequested_, false); }
     bool consumeFocusRequest() { return std::exchange(focusRequested_, false); }
 
     // ---- Edição com desfazer --------------------------------------------
@@ -350,6 +352,7 @@ private:
     EditorSettings settings_;
     UUID selection_ = UUID::null();
     bool focusRequested_ = false;
+    bool animationWindowRequested_ = false;
 
     UndoStack undo_;
     std::uint64_t version_ = 1;          // muda a cada alteração da cena

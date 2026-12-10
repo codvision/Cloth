@@ -1531,6 +1531,7 @@ void Editor::play() {
     editPending_ = false;
     playSnapshot_ = currentState();
     scene_.setScriptLoader(fileScriptLoader(projectRoot()));
+    scene_.setClipDurations(assets().clipDurations());
     scene_.beginPlay();
     mode_ = Mode::Play;
     notify("Executando — F5 para parar");

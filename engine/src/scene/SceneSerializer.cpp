@@ -138,6 +138,51 @@ void write(json& j, const AnimatorComponent& c) {
     j["runClip"] = c.runClip;
     j["jumpClip"] = c.jumpClip;
     j["fallClip"] = c.fallClip;
+    j["footIK"] = c.footIK;
+    j["leftFoot"] = c.leftFoot;
+    j["rightFoot"] = c.rightFoot;
+    j["footIKMaxStep"] = number(c.footIKMaxStep);
+    const AnimationGraph& g = c.graph;
+    if (!g.enabled && g.states.empty() && g.params.empty() && g.events.empty()) {
+        return; // sem máquina de estados: arquivo enxuto
+    }
+    json graph = {{"enabled", g.enabled}, {"entry", g.entry}};
+    json params = json::array();
+    for (const AnimParam& p : g.params) {
+        params.push_back({{"name", p.name}, {"type", animParamTypeKey(p.type)}, {"value", number(p.value)}});
+    }
+    json states = json::array();
+    for (const AnimStateNode& n : g.states) {
+        states.push_back({{"name", n.name},
+                          {"clip", n.clip},
+                          {"speed", number(n.speed)},
+                          {"loop", n.loop},
+                          {"speedParam", n.speedParam},
+                          {"position", {number(n.position.x), number(n.position.y)}}});
+    }
+    json transitions = json::array();
+    for (const AnimTransition& t : g.transitions) {
+        json conditions = json::array();
+        for (const AnimCondition& condition : t.conditions) {
+            conditions.push_back({{"param", condition.param},
+                                  {"compare", animCompareKey(condition.compare)},
+                                  {"value", number(condition.value)}});
+        }
+        transitions.push_back({{"from", t.from},
+                               {"to", t.to},
+                               {"crossfade", number(t.crossfade)},
+                               {"exitTime", number(t.exitTime)},
+                               {"conditions", std::move(conditions)}});
+    }
+    json events = json::array();
+    for (const AnimEvent& event : g.events) {
+        events.push_back({{"clip", event.clip}, {"time", number(event.time)}, {"name", event.name}});
+    }
+    graph["params"] = std::move(params);
+    graph["states"] = std::move(states);
+    graph["transitions"] = std::move(transitions);
+    graph["events"] = std::move(events);
+    j["graph"] = std::move(graph);
 }
 void read(const json& j, AnimatorComponent& c) {
     read(j, "clip", c.clip);
@@ -149,6 +194,86 @@ void read(const json& j, AnimatorComponent& c) {
     read(j, "runClip", c.runClip);
     read(j, "jumpClip", c.jumpClip);
     read(j, "fallClip", c.fallClip);
+    read(j, "footIK", c.footIK);
+    read(j, "leftFoot", c.leftFoot);
+    read(j, "rightFoot", c.rightFoot);
+    read(j, "footIKMaxStep", c.footIKMaxStep);
+    c.graph = {};
+    const auto graph = j.find("graph");
+    if (graph == j.end() || !graph->is_object()) {
+        return;
+    }
+    AnimationGraph& g = c.graph;
+    read(*graph, "enabled", g.enabled);
+    read(*graph, "entry", g.entry);
+    const auto list = [&](const char* key) -> const json* {
+        const auto it = graph->find(key);
+        return it != graph->end() && it->is_array() ? &*it : nullptr;
+    };
+    if (const json* params = list("params")) {
+        for (const json& item : *params) {
+            AnimParam p;
+            read(item, "name", p.name);
+            std::string type;
+            read(item, "type", type);
+            for (const AnimParamType t : {AnimParamType::Number, AnimParamType::Bool, AnimParamType::Trigger}) {
+                if (type == animParamTypeKey(t)) {
+                    p.type = t;
+                }
+            }
+            read(item, "value", p.value);
+            g.params.push_back(std::move(p));
+        }
+    }
+    if (const json* states = list("states")) {
+        for (const json& item : *states) {
+            AnimStateNode n;
+            read(item, "name", n.name);
+            read(item, "clip", n.clip);
+            read(item, "speed", n.speed);
+            read(item, "loop", n.loop);
+            read(item, "speedParam", n.speedParam);
+            if (const auto it = item.find("position"); it != item.end() && it->is_array() && it->size() == 2) {
+                n.position = {(*it)[0].get<float>(), (*it)[1].get<float>()};
+            }
+            g.states.push_back(std::move(n));
+        }
+    }
+    if (const json* transitions = list("transitions")) {
+        for (const json& item : *transitions) {
+            AnimTransition t;
+            read(item, "from", t.from);
+            read(item, "to", t.to);
+            read(item, "crossfade", t.crossfade);
+            read(item, "exitTime", t.exitTime);
+            if (const auto it = item.find("conditions"); it != item.end() && it->is_array()) {
+                for (const json& entry : *it) {
+                    AnimCondition condition;
+                    read(entry, "param", condition.param);
+                    std::string compare;
+                    read(entry, "compare", compare);
+                    for (const AnimCompare candidate : {AnimCompare::Greater, AnimCompare::Less, AnimCompare::Equal,
+                                                        AnimCompare::NotEqual, AnimCompare::IsTrue, AnimCompare::IsFalse}) {
+                        if (compare == animCompareKey(candidate)) {
+                            condition.compare = candidate;
+                        }
+                    }
+                    read(entry, "value", condition.value);
+                    t.conditions.push_back(std::move(condition));
+                }
+            }
+            g.transitions.push_back(std::move(t));
+        }
+    }
+    if (const json* events = list("events")) {
+        for (const json& item : *events) {
+            AnimEvent event;
+            read(item, "clip", event.clip);
+            read(item, "time", event.time);
+            read(item, "name", event.name);
+            g.events.push_back(std::move(event));
+        }
+    }
 }
 
 void write(json& j, const PointLightComponent& c) {

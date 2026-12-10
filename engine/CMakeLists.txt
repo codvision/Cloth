@@ -28,6 +28,7 @@ add_library(izi_core STATIC
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp
     src/scene/InputMap.cpp
+    src/scene/AnimationGraph.cpp
     src/scene/CameraRig.cpp
     src/scene/AssetReferences.cpp
     src/scene/systems/AnimationSystem.cpp

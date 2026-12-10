@@ -135,6 +135,7 @@ private:
             root = launch_.projectRoot.empty() ? izi::project::findRoot(scenePath_) : launch_.projectRoot;
             app().renderDevice().assets().setRoot(root);
             scene_.setScriptLoader(izi::fileScriptLoader(root));
+            scene_.setClipDurations(app().renderDevice().assets().clipDurations());
             project = izi::project::open(root);
         }
         if (!menu_) {

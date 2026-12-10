@@ -354,6 +354,34 @@ void drawComponent(DrawContext& ctx, CharacterAudioComponent& c) {
     }
 }
 
+// Junta do pé para o IK: vazio = automático (mostra qual foi achada).
+void jointProperty(DrawContext& ctx, const GpuModel* model, const char* label, std::string& value, bool left) {
+    ui::propertyRow(label, "Junta do pé (ou da canela, se o modelo não tiver pé). Automático procura "
+                           "pelo nome: foot/pé/canela com left/.L/esquerdo.");
+    std::string preview = value.empty() ? "Automático" : value;
+    if (value.empty() && model) {
+        const LimbChain chain = findLegChain(model->skeleton, "", left);
+        preview = chain.valid() ? "Automático (" + model->skeleton.joints[static_cast<std::size_t>(chain.lower)].name + ")"
+                                : "Automático (não achou)";
+    }
+    ImGui::PushID(label);
+    if (ImGui::BeginCombo("##junta", preview.c_str())) {
+        if (ImGui::Selectable("Automático", value.empty())) {
+            ctx.editor.execute("Mudar pé do IK", [&] { value.clear(); });
+        }
+        if (model) {
+            for (const Joint& joint : model->skeleton.joints) {
+                if (ImGui::Selectable(joint.name.c_str(), joint.name == value) && joint.name != value) {
+                    const std::string name = joint.name;
+                    ctx.editor.execute("Mudar pé do IK", [&] { value = name; });
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopID();
+}
+
 void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
     Editor& ed = ctx.editor;
     const MeshRendererComponent* renderer = ctx.entity.tryGet<MeshRendererComponent>();
@@ -364,6 +392,26 @@ void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
     } else {
         ImGui::TextDisabled("%zu juntas, %zu clipes", model->skeleton.joints.size(), model->animations.size());
     }
+    ImGui::SeparatorText("Máquina de estados");
+    if (c.graph.enabled && !c.graph.states.empty()) {
+        ImGui::TextColored(theme::kSuccess, "Ligada: %zu estados, %zu transições", c.graph.states.size(),
+                           c.graph.transitions.size());
+        if (const auto* state = ctx.entity.tryGet<AnimatorStateComponent>(); state && ed.scene().isPlaying()) {
+            ImGui::TextDisabled("Agora: %s", state->node.c_str());
+        }
+    } else {
+        ImGui::TextDisabled(c.graph.states.empty() ? "Não usada: o clipe vem das opções abaixo."
+                                                   : "Desligada: o clipe vem das opções abaixo.");
+    }
+    if (ImGui::Button("Abrir janela Animação")) {
+        ed.requestAnimationWindow();
+    }
+    ImGui::SetItemTooltip("Estados, transições, parâmetros e eventos (Janela → Animação).");
+    const bool graphRules = c.graph.enabled && !c.graph.states.empty();
+    if (graphRules) {
+        ImGui::BeginDisabled();
+    }
+    ImGui::SeparatorText("Sem máquina de estados");
     if (ui::beginProperties("props")) {
         ui::checkboxProperty(ed, "Seguir personagem", c.followCharacter, "Ajustar animação",
                              "Escolhe parado/correr/pular/cair pelo personagem desta entidade "
@@ -377,9 +425,28 @@ void drawComponent(DrawContext& ctx, AnimatorComponent& c) {
             clipProperty(ctx, "Clipe", c.clip, "Mostrado também no editor (primeiro quadro).");
             ui::checkboxProperty(ed, "Repetir", c.loop, "Ajustar animação");
         }
+        ui::endProperties();
+    }
+    if (graphRules) {
+        ImGui::EndDisabled();
+    }
+    if (ui::beginProperties("geral")) {
         ui::floatProperty(ed, "Velocidade", c.speed, 0.01f, 0.0f, 10.0f, "Ajustar animação", "%.2f");
         ui::floatProperty(ed, "Transição", c.crossfade, 0.005f, 0.0f, 2.0f, "Ajustar animação", "%.2f s",
                           "Tempo de mistura ao trocar de clipe.");
+        ui::endProperties();
+    }
+    ImGui::SeparatorText("IK de pés");
+    if (ui::beginProperties("ik")) {
+        ui::checkboxProperty(ed, "Pés no chão", c.footIK, "Ajustar animação",
+                             "No chão, cada pé procura o chão embaixo dele e a perna dobra: degraus e rampas "
+                             "sem pé flutuando ou entrando no piso. O corpo desce para o pé mais baixo.");
+        if (c.footIK) {
+            ui::floatProperty(ed, "Alcance", c.footIKMaxStep, 0.01f, 0.05f, 1.5f, "Ajustar animação", "%.2f m",
+                              "Diferença de altura máxima que um pé acompanha.");
+            jointProperty(ctx, model, "Pé esquerdo", c.leftFoot, true);
+            jointProperty(ctx, model, "Pé direito", c.rightFoot, false);
+        }
         ui::endProperties();
     }
 }

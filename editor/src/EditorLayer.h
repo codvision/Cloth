@@ -52,6 +52,7 @@ private:
     AssetsPanel assets_;
     CodePanel code_;
     ControlsPanel controls_;
+    AnimationPanel animation_;
 
     bool showHierarchy_ = true;
     bool showInspector_ = true;
@@ -60,6 +61,7 @@ private:
     bool showAssets_ = true;
     bool showCode_ = false;
     bool showControls_ = false;
+    bool showAnimation_ = false;
     std::filesystem::path startPath_;
     bool resetLayout_ = false;
     bool openShortcuts_ = false;

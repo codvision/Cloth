@@ -5,6 +5,8 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -75,6 +77,48 @@ void blendPoses(std::span<const JointPose> a, std::span<const JointPose> b, floa
 // Matrizes finais de skinning (global * inverseBind), uma por junta.
 void computeSkinMatrices(const Skeleton& skeleton, std::span<const JointPose> pose,
                          std::vector<glm::mat4>& out);
+
+// Matrizes globais (espaço do modelo, com Skeleton::root), uma por junta.
+void computeGlobalMatrices(const Skeleton& skeleton, std::span<const JointPose> pose, std::vector<glm::mat4>& out);
+
+// ---------------------------------------------------------------------------
+// IK de duas juntas (perna: coxa -> canela -> pé; braço: braço -> antebraço -> mão)
+// ---------------------------------------------------------------------------
+struct LimbChain {
+    int upper = -1;            // coxa
+    int lower = -1;            // canela
+    glm::vec3 endLocal{0.0f};  // ponta (tornozelo) no espaço da junta de baixo
+    bool valid() const { return upper >= 0 && lower >= 0; }
+};
+
+// Perna esquerda ou direita. `foot` é o nome da junta do pé (vazio = procura "foot"/"pe"
+// com "left"/"l"/"esquerdo"). Sem pé, aceita uma canela ("shin", "calf", "canela") e
+// usa uma ponta virtual que continua a direção da coxa, com o mesmo comprimento.
+LimbChain findLegChain(const Skeleton& skeleton, std::string_view foot, bool left);
+
+// Gira `upper` e `lower` em `pose` para a ponta chegar em `target` (espaço do modelo).
+// O joelho continua dobrando para o mesmo lado. Alvo longe demais: estica até onde dá.
+void solveTwoBoneIK(const Skeleton& skeleton, std::span<JointPose> pose, const LimbChain& chain,
+                    const glm::vec3& target);
+
+// IK de pés no chão. Estado suavizado entre quadros, um por entidade.
+struct FootIKState {
+    float left = 0.0f;   // altura do chão sob cada pé, relativa à origem (m)
+    float right = 0.0f;
+    float pelvis = 0.0f; // quanto o corpo desce (<= 0)
+    bool ready = false;
+};
+
+// Altura do chão (z do mundo) entre `from` e `to` (de cima para baixo), ou nada.
+using GroundProbe = std::function<std::optional<float>(const glm::vec3& from, const glm::vec3& to)>;
+
+// Ajusta as pernas de `pose` para os pés apoiarem no chão achado por `ground`.
+// `modelToWorld` leva o espaço do modelo ao mundo (Z para cima); a origem dele é o plano
+// dos pés. Com `active` falso (no ar), tudo volta suavemente a zero. Devolve quanto
+// descer o modelo no mundo (somar ao Z da matriz de desenho).
+float applyFootIK(const Skeleton& skeleton, std::span<JointPose> pose, const glm::mat4& modelToWorld,
+                  const LimbChain& left, const LimbChain& right, float maxStep, bool active,
+                  const GroundProbe& ground, FootIKState& state, float dt);
 
 // Acha um clipe pelo nome sem diferenciar maiúsculas, aceitando nomes com prefixo
 // ("Armature|Run" combina com "run"). -1 se não achar.
