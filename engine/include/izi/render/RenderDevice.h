@@ -30,7 +30,8 @@ public:
 
     // Carrega <pasta do executável>/shaders/<fileName> (SPIR-V).
     SDL_GPUShader* loadShader(const char* fileName, SDL_GPUShaderStage stage,
-                              std::uint32_t uniformBuffers, std::uint32_t samplers = 0) const;
+                              std::uint32_t uniformBuffers, std::uint32_t samplers = 0,
+                              std::uint32_t storageBuffers = 0) const;
 
     AssetManager& assets() { return *assets_; }
 

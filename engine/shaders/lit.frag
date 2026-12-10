@@ -6,7 +6,6 @@
 // Iluminação física (PBR metallic/roughness, GGX + Smith + Schlick), sol com sombra,
 // luzes pontuais, luz do céu (IBL) e névoa atmosférica. Saída em HDR linear.
 
-#define MAX_POINT_LIGHTS 16 // igual a SceneRenderer::kMaxPointLights
 #define MAX_SHADOW_TILES 64 // igual a shadows::kMaxTiles (LightShadows.h)
 
 layout(location = 0) in vec3 vWorldPos;
@@ -45,14 +44,30 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 frameParams;       // x: deslocamento do pontilhado (muda a cada quadro com TAA)
     vec4 irradiance[9];     // harmônicos esféricos da luz do céu (já divididos por PI)
     mat4 lightViewProj;
-    vec4 pointLightCount;                      // x: quantidade
-    vec4 pointPositionRange[MAX_POINT_LIGHTS]; // xyz: posição, w: alcance
-    vec4 pointRadiance[MAX_POINT_LIGHTS];      // rgb: cor * intensidade, w: 1 / (cos interno - cos externo)
-    vec4 pointSpot[MAX_POINT_LIGHTS];          // xyz: direção do cone, w: cos externo (< -1: luz pontual)
-    vec4 localShadowParams;                    // x: ladrilhos por linha, y: 1/tamanho do atlas, z: suavidade
-    vec4 pointShadow[MAX_POINT_LIGHTS];        // x: primeiro ladrilho (< 0: sem sombra), y: texel a 1 m
+    vec4 clusterParams;     // x, y: blocos da tela, z: fatias de profundidade, w: quantidade de luzes
+    vec4 clusterDepth;      // x: profundidade da 1ª fatia, y: escala log das fatias, zw: pixels por bloco
+    vec4 cameraForward;     // xyz: direção do centro da tela
+    vec4 localShadowParams; // x: ladrilhos por linha, y: 1/tamanho do atlas, z: suavidade
     mat4 shadowTiles[MAX_SHADOW_TILES];        // mundo -> clip de cada ladrilho do atlas
 } f;
+
+// Luzes locais (Forward+): todas as luzes visíveis, a lista de cada cluster e o índice
+// delas (LightClusters.h). No SDL GPU, os buffers vêm depois das 8 texturas.
+struct Light {
+    vec4 positionRange; // xyz: posição, w: alcance
+    vec4 radiance;      // rgb: cor * intensidade, w: 1 / (cos interno - cos externo)
+    vec4 spot;          // xyz: direção do cone, w: cos externo (< -1: luz pontual)
+    vec4 shadow;        // x: primeiro ladrilho (< 0: sem sombra), y: texel a 1 m
+};
+layout(std430, set = 2, binding = 8) readonly buffer LightBuffer {
+    Light lights[];
+};
+layout(std430, set = 2, binding = 9) readonly buffer ClusterBuffer {
+    uvec2 clusters[]; // x: início em lightIndices, y: quantidade
+};
+layout(std430, set = 2, binding = 10) readonly buffer LightIndexBuffer {
+    uint lightIndices[];
+};
 
 layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
     vec4 baseColor;
@@ -156,14 +171,14 @@ float sunShadow(vec3 worldPos, vec3 n, float NdotL) {
 }
 
 // Sombra de uma luz local (filtro 3x3 preso dentro do ladrilho).
-float localShadow(int i, vec3 worldPos, vec3 n, float NdotL, float distance) {
-    int first = int(f.pointShadow[i].x);
+float localShadow(Light light, vec3 worldPos, vec3 n, float NdotL, float distance) {
+    int first = int(light.shadow.x);
     if (first < 0) {
         return 1.0;
     }
-    int tile = shadowTile(first, f.pointSpot[i].w < -1.5, worldPos - f.pointPositionRange[i].xyz);
+    int tile = shadowTile(first, light.spot.w < -1.5, worldPos - light.positionRange.xyz);
     // Deslocamento na normal do tamanho de ~1,5 texel naquela distância.
-    float offset = f.pointShadow[i].y * distance * (1.5 + 2.0 * (1.0 - NdotL));
+    float offset = light.shadow.y * distance * (1.5 + 2.0 * (1.0 - NdotL));
     vec2 uv;
     vec2 lo;
     vec2 hi;
@@ -235,20 +250,25 @@ void main() {
     float shadow = NdotL > 0.0 ? sunShadow(vWorldPos, n, NdotL) : 0.0;
     vec3 color = directLight(n, v, l, albedo, metallic, a, f0) * f.sunColor.rgb * shadow;
 
-    // Luzes pontuais e spots.
-    int pointCount = int(f.pointLightCount.x);
-    for (int i = 0; i < pointCount; ++i) {
-        vec3 toLight = f.pointPositionRange[i].xyz - vWorldPos;
+    // Luzes pontuais e spots: só as do cluster deste pixel.
+    float viewDepth = max(dot(vWorldPos - f.cameraPosition.xyz, f.cameraForward.xyz), f.clusterDepth.x);
+    ivec2 tiles = ivec2(f.clusterParams.xy);
+    ivec2 tileOf = clamp(ivec2(gl_FragCoord.xy / f.clusterDepth.zw), ivec2(0), tiles - 1);
+    int slice = clamp(int(log(viewDepth / f.clusterDepth.x) * f.clusterDepth.y), 0, int(f.clusterParams.z) - 1);
+    uvec2 cluster = clusters[tileOf.x + tileOf.y * tiles.x + slice * tiles.x * tiles.y];
+    for (uint k = 0u; k < cluster.y; ++k) {
+        Light light = lights[lightIndices[cluster.x + k]];
+        vec3 toLight = light.positionRange.xyz - vWorldPos;
         float d = length(toLight);
-        float range = f.pointPositionRange[i].w;
+        float range = light.positionRange.w;
         if (d >= range) {
             continue;
         }
         vec3 pl = toLight / max(d, 1e-4);
         float cone = 1.0;
-        if (f.pointSpot[i].w > -1.5) {
+        if (light.spot.w > -1.5) {
             // Spot: cheia dentro do ângulo interno, some suavemente até o externo.
-            float t = clamp((dot(-pl, f.pointSpot[i].xyz) - f.pointSpot[i].w) * f.pointRadiance[i].w, 0.0, 1.0);
+            float t = clamp((dot(-pl, light.spot.xyz) - light.spot.w) * light.radiance.w, 0.0, 1.0);
             cone = t * t;
             if (cone <= 0.0) {
                 continue;
@@ -258,11 +278,11 @@ void main() {
         if (pNdotL <= 0.0) {
             continue;
         }
-        float visible = localShadow(i, vWorldPos, n, pNdotL, d);
+        float visible = localShadow(light, vWorldPos, n, pNdotL, d);
         if (visible <= 0.0) {
             continue;
         }
-        color += directLight(n, v, pl, albedo, metallic, a, f0) * f.pointRadiance[i].rgb *
+        color += directLight(n, v, pl, albedo, metallic, a, f0) * light.radiance.rgb *
                  (pointAttenuation(d, range) * cone * visible);
     }
 

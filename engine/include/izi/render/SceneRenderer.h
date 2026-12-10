@@ -16,9 +16,12 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+struct SDL_GPUBuffer;
 struct SDL_GPUCommandBuffer;
+struct SDL_GPUTransferBuffer;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPURenderPass;
 struct SDL_GPUSampler;
@@ -43,6 +46,8 @@ struct RenderStats {
     std::uint32_t pointLights = 0;     // luzes pontuais usadas no quadro
     std::uint32_t shadowedLights = 0;  // luzes locais com sombra no quadro
     std::uint32_t shadowTiles = 0;     // ladrilhos do atlas usados (spot 1, pontual 6)
+    std::uint32_t shadowTilesRedrawn = 0; // ladrilhos redesenhados (os outros vieram do cache)
+    bool sunShadowCached = false;      // mapa do sol reaproveitado do quadro anterior
 };
 
 // Desenha uma cena num RenderTarget. Etapas de cada quadro:
@@ -57,7 +62,13 @@ struct RenderStats {
 class SceneRenderer {
 public:
     static constexpr std::uint32_t kShadowMapSize = 2048;
-    static constexpr int kMaxPointLights = 16; // igual a MAX_POINT_LIGHTS em lit.frag
+    static constexpr int kMaxLights = 1024;            // luzes locais visíveis por quadro (Forward+)
+    static constexpr int kMaxLightIndices = 1 << 16;   // entradas nas listas dos clusters
+    static constexpr int kMaxPointLights = 16;         // as mais próximas, na névoa volumétrica (MAX_POINT_LIGHTS)
+    static constexpr int kClusterTilesX = 16;
+    static constexpr int kClusterTilesY = 9;
+    static constexpr int kClusterSlices = 24;
+    static constexpr int kClusterCount = kClusterTilesX * kClusterTilesY * kClusterSlices;
     static constexpr int kVolumetricSteps = 40; // amostras por pixel da névoa volumétrica
 
     explicit SceneRenderer(RenderDevice& device);
@@ -100,6 +111,7 @@ private:
     struct Pipelines {
         SDL_GPUGraphicsPipeline* shadow = nullptr;
         SDL_GPUGraphicsPipeline* shadowSkinned = nullptr;
+        SDL_GPUGraphicsPipeline* shadowClear = nullptr; // apaga um ladrilho do atlas (profundidade 1)
         SDL_GPUGraphicsPipeline* litSkinned = nullptr;
         SDL_GPUGraphicsPipeline* litSkinnedDoubleSided = nullptr;
         SDL_GPUGraphicsPipeline* lit = nullptr;
@@ -146,6 +158,7 @@ private:
         bool castShadows = false;
         int firstTile = -1;          // no atlas de sombras (-1 = sem sombra neste quadro)
         float texelAtOneMeter = 0.0f;
+        entt::entity entity = entt::null;
     };
 
     struct FrameTextures {
@@ -201,6 +214,13 @@ private:
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
                                          float aspect) const;
     void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
+    // Mesmas matrizes e mesmos objetos (posição, pose) que no quadro anterior: o mapa do sol
+    // e cada ladrilho do atlas são reaproveitados. Chave de cache do que projeta sombra.
+    std::uint64_t shadowCastersKey(const glm::mat4& matrix, const Aabb* reach, const glm::vec3* light,
+                                   std::vector<std::size_t>* casters) const;
+    // Forward+: monta os clusters na CPU e envia luzes, clusters e índices para a GPU.
+    void createLightBuffers();
+    void uploadLights(SDL_GPUCommandBuffer* cmd, const CameraData& camera, glm::uvec2 size, float aspect);
     // Escolhe quais luzes locais ganham sombra (as mais próximas da câmera, até encher o
     // atlas) e desenha os ladrilhos delas.
     void assignShadowTiles(const Environment& env, const CameraData& camera);
@@ -236,8 +256,23 @@ private:
     std::uint32_t velocityFormat_ = 0;
     SDL_GPUTexture* shadowMap_ = nullptr;
     SDL_GPUTexture* localShadowAtlas_ = nullptr;
-    std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho usado
+    std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho (shadows::kMaxTiles)
     std::vector<glm::vec4> shadowTileSpheres_; // luz de cada ladrilho: xyz posição, w alcance
+    std::vector<char> tileUsed_;               // ladrilho ocupado neste quadro
+    std::vector<std::uint64_t> tileKeys_;      // chave do que está desenhado em cada ladrilho
+    // Onde cada luz ficou no atlas (primeiro ladrilho, quantidade): mantido entre quadros
+    // para o cache valer.
+    std::unordered_map<entt::entity, std::pair<int, int>> shadowTileOwners_;
+    std::uint64_t sunShadowKey_ = 0;
+    std::vector<std::uint64_t> paletteHashes_; // paralelo a palettes_
+    // Forward+.
+    SDL_GPUBuffer* lightBuffer_ = nullptr;
+    SDL_GPUBuffer* clusterBuffer_ = nullptr;
+    SDL_GPUBuffer* lightIndexBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* lightTransfer_ = nullptr;
+    glm::vec4 clusterParams_{0.0f}; // x, y: blocos, z: fatias, w: luzes
+    glm::vec4 clusterDepth_{0.0f};  // x: início, y: escala log, zw: pixels por bloco
+    bool clusterOverflow_ = false;
 
     std::uint32_t hdrFormat_ = 0;
     std::uint32_t shadowFormat_ = 0;

@@ -191,7 +191,8 @@ void drawComponent(DrawContext& ctx, PointLightComponent& c) {
                              "Use em poucas luzes; alcance menor deixa a sombra mais nítida.");
         ui::endProperties();
     }
-    ImGui::TextDisabled("Até %d luzes por quadro (as mais próximas da câmera).", SceneRenderer::kMaxPointLights);
+    ImGui::TextDisabled("Até %d luzes na tela por quadro; a névoa volumétrica usa as %d mais próximas.",
+                        SceneRenderer::kMaxLights, SceneRenderer::kMaxPointLights);
 }
 
 void drawComponent(DrawContext& ctx, SpotLightComponent& c) {

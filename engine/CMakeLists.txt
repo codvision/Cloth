@@ -42,6 +42,7 @@ add_library(izi_core STATIC
     src/render/ColorGrading.cpp
     src/render/DepthOfField.cpp
     src/render/TemporalAA.cpp
+    src/render/LightClusters.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)

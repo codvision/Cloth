@@ -60,7 +60,7 @@ SDL_GPUTextureFormat RenderDevice::colorFormat() const {
 
 SDL_GPUShader* RenderDevice::loadShader(const char* fileName, SDL_GPUShaderStage stage,
                                         std::uint32_t uniformBuffers,
-                                        std::uint32_t samplers) const {
+                                        std::uint32_t samplers, std::uint32_t storageBuffers) const {
     const char* base = SDL_GetBasePath();
     const std::string path = std::string(base ? base : "") + "shaders/" + fileName;
 
@@ -78,6 +78,7 @@ SDL_GPUShader* RenderDevice::loadShader(const char* fileName, SDL_GPUShaderStage
     info.stage = stage;
     info.num_uniform_buffers = uniformBuffers;
     info.num_samplers = samplers;
+    info.num_storage_buffers = storageBuffers;
 
     SDL_GPUShader* shader = SDL_CreateGPUShader(device_, &info);
     SDL_free(code);

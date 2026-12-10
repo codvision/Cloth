@@ -649,7 +649,8 @@ shaders são procurados ao lado do executável do editor.
 
 Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada quadro:
 
-1. **Sombras do sol.** Mapa D32F de 2048².
+1. **Sombras do sol.** Mapa D32F de 2048². Se a matriz da luz e os objetos que projetam
+   sombra (posição, peça e pose) forem os mesmos do quadro anterior, o mapa é reaproveitado.
    - A projeção ortográfica envolve, numa esfera, o pedaço do frustum da câmera até
      `shadowDistance`, com o texel travado para a sombra não tremer ao mover a câmera.
    - Bias por inclinação e offset pela normal.
@@ -660,7 +661,13 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
    - Cada frustum é um pouco mais aberto que o necessário (`geometry/LightShadows.h`). Assim
      o filtro de 3×3 amostras nunca lê o ladrilho vizinho.
    - Quem ganha sombra: as luzes com **Projeta sombra**, das mais próximas da câmera para
-     as mais distantes, até o atlas encher.
+     as mais distantes, até o atlas encher. Uma luz que já tinha lugar no quadro anterior
+     fica nos mesmos ladrilhos; as novas pegam o primeiro trecho livre.
+   - **Cache**: cada ladrilho guarda uma chave (FNV) da matriz da luz e dos objetos que ele
+     vê (entidade, peça, matriz do mundo, pose do esqueleto). Só os ladrilhos cuja chave
+     mudou são apagados (triângulo em profundidade 1 recortado no ladrilho) e redesenhados;
+     o resto do atlas vem do quadro anterior. Luzes e cenário parados não custam nada.
+     O profiler mostra "Ladrilhos de sombra redesenhados".
    - Para cada ladrilho só se desenha o que está dentro do alcance e do frustum da luz.
      Uma peça pequena (menos de 1,5 m) com a luz dentro dela é a própria luminária e
      não faz sombra.
@@ -668,11 +675,16 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
 3. **Cena em HDR (RGBA16F).**
    - PBR metal/rugosidade: GGX, Smith, Schlick. Mapas de cor, metal/rugosidade, normal
      (tangentes do arquivo ou calculadas na importação), oclusão e emissão.
-   - Até 16 luzes locais por quadro, pontuais e spots juntas: as que tocam a vista,
-     priorizando as mais próximas da câmera. A queda é pelo inverso do quadrado,
-     suavizada até zero no alcance. O spot multiplica isso pelo cone: luz cheia até o
-     ângulo interno, caindo até zero no externo (`pointSpot.w` < −1 marca luz pontual).
-     O cone aponta para o −Y local da entidade.
+   - **Forward+ em clusters** (`render/LightClusters.h`): até 1024 luzes locais por quadro
+     (as que tocam a vista; acima disso, as mais próximas). A vista é dividida em 16×9
+     blocos × 24 fatias de profundidade exponenciais. Na CPU, cada luz entra na lista dos
+     clusters cuja caixa a esfera de alcance toca. Luzes, listas e índices vão para três
+     buffers de armazenamento (até 65 536 índices). O `lit.frag` acha o cluster pelo pixel e
+     pela profundidade e só percorre as luzes dele.
+   - A queda é pelo inverso do quadrado, suavizada até zero no alcance. O spot multiplica
+     isso pelo cone: luz cheia até o ângulo interno, caindo até zero no externo
+     (`spot.w` < −1 marca luz pontual). O cone aponta para o −Y local da entidade.
+   - A névoa volumétrica usa só as 16 luzes mais próximas.
    - Luz do céu (IBL, veja abaixo): difusa pelos harmônicos esféricos do panorama (ou
      hemisférica, com as cores da cena, no céu procedural) e reflexos num cubemap
      pré-filtrado, lido no mip da rugosidade, com a aproximação de BRDF do ambiente de
@@ -939,9 +951,9 @@ da GPU.
 ### Fase 4: Visual realista
 - [x] Sombras do sol ajustadas à câmera
 - [x] Sombras de luzes locais (spots e pontuais, num atlas)
-- [x] Luzes pontuais (até 16 por quadro)
+- [x] Luzes pontuais
 - [x] Luzes spot (cone com borda suave, gizmo no editor, controle por script)
-- [ ] Forward+ por clusters para muitas luzes; guardar sombras de luzes paradas entre quadros
+- [x] Forward+ por clusters para muitas luzes; guardar sombras de luzes paradas entre quadros
 - [x] Luz do céu (IBL): panorama HDR ou céu procedural, difusa em harmônicos esféricos e reflexos pré-filtrados
 - [ ] Sondas de reflexo locais (interiores não refletirem o céu)
 - [x] Neblina volumétrica e feixes de luz (sol e luzes locais, com sombras)

@@ -9,6 +9,7 @@
 #include "izi/geometry/LightShadows.h"
 #include "izi/render/ColorGrading.h"
 #include "izi/render/DepthOfField.h"
+#include "izi/render/LightClusters.h"
 #include "izi/render/TemporalAA.h"
 #include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
@@ -24,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -63,13 +65,38 @@ struct FrameUniforms {
     glm::vec4 frameParams;       // x: deslocamento do pontilhado de esmaecimento (TAA)
     glm::vec4 irradiance[9];     // harmônicos esféricos (ibl::Irradiance)
     glm::mat4 lightViewProjection;
-    glm::vec4 pointLightCount; // x: quantidade
-    glm::vec4 pointPositionRange[SceneRenderer::kMaxPointLights];
-    glm::vec4 pointRadiance[SceneRenderer::kMaxPointLights];
-    glm::vec4 pointSpot[SceneRenderer::kMaxPointLights];
+    glm::vec4 clusterParams; // x, y: blocos da tela, z: fatias, w: luzes
+    glm::vec4 clusterDepth;  // x: início das fatias, y: escala log, zw: pixels por bloco
+    glm::vec4 cameraForward;
     glm::vec4 localShadowParams;
-    glm::vec4 pointShadow[SceneRenderer::kMaxPointLights];
     glm::mat4 shadowTiles[shadows::kMaxTiles];
+};
+
+// Uma luz local no buffer do lit.frag (std430).
+struct GpuLight {
+    glm::vec4 positionRange;
+    glm::vec4 radiance; // w: 1 / (cos interno - cos externo)
+    glm::vec4 spot;     // w: cos externo (< -1: pontual)
+    glm::vec4 shadow;   // x: primeiro ladrilho, y: texel a 1 m
+};
+
+constexpr std::uint32_t kLightBytes = SceneRenderer::kMaxLights * sizeof(GpuLight);
+constexpr std::uint32_t kClusterBytes = SceneRenderer::kClusterCount * sizeof(glm::uvec2);
+constexpr std::uint32_t kIndexBytes = SceneRenderer::kMaxLightIndices * sizeof(std::uint32_t);
+
+// FNV-1a de 64 bits: chaves do cache de sombras.
+struct Hasher {
+    std::uint64_t value = 1469598103934665603ull;
+    void add(const void* data, std::size_t size) {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            value = (value ^ bytes[i]) * 1099511628211ull;
+        }
+    }
+    template <typename T>
+    void add(const T& v) {
+        add(&v, sizeof(T));
+    }
 };
 
 struct MaterialUniforms {
@@ -223,6 +250,7 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
     }
 
     createShadowResources();
+    createLightBuffers();
     createEnvironmentLighting();
     createPipelines(pipelines_);
 }
@@ -234,6 +262,14 @@ SceneRenderer::~SceneRenderer() {
     releaseEnvironmentLighting();
     releaseTexture(gpu, shadowMap_);
     releaseTexture(gpu, localShadowAtlas_);
+    for (SDL_GPUBuffer* buffer : {lightBuffer_, clusterBuffer_, lightIndexBuffer_}) {
+        if (buffer) {
+            SDL_ReleaseGPUBuffer(gpu, buffer);
+        }
+    }
+    if (lightTransfer_) {
+        SDL_ReleaseGPUTransferBuffer(gpu, lightTransfer_);
+    }
     releasePipelines(pipelines_);
     for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_, materialSampler_, nearestSampler_}) {
         if (sampler) {
@@ -244,6 +280,11 @@ SceneRenderer::~SceneRenderer() {
 
 void SceneRenderer::createShadowResources() {
     SDL_GPUDevice* gpu = device_.handle();
+    const auto tiles = static_cast<std::size_t>(shadows::kMaxTiles);
+    shadowTiles_.assign(tiles, glm::mat4(1.0f));
+    shadowTileSpheres_.assign(tiles, glm::vec4(0.0f));
+    tileUsed_.assign(tiles, char{0});
+    tileKeys_.assign(tiles, 0);
     shadowMap_ = createTexture(
         gpu, format(shadowFormat_),
         SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
@@ -302,10 +343,10 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         SDL_GPUShader* fragment;
     };
     auto load = [&](const char* vs, std::uint32_t vsUniforms, const char* fs,
-                    std::uint32_t fsUniforms, std::uint32_t fsSamplers) {
+                    std::uint32_t fsUniforms, std::uint32_t fsSamplers, std::uint32_t fsStorage = 0) {
         SDL_GPUShader* vertex = device_.loadShader(vs, SDL_GPU_SHADERSTAGE_VERTEX, vsUniforms);
         try {
-            return Shaders{vertex, device_.loadShader(fs, SDL_GPU_SHADERSTAGE_FRAGMENT, fsUniforms, fsSamplers)};
+            return Shaders{vertex, device_.loadShader(fs, SDL_GPU_SHADERSTAGE_FRAGMENT, fsUniforms, fsSamplers, fsStorage)};
         } catch (...) {
             SDL_ReleaseGPUShader(gpu, vertex);
             throw;
@@ -375,6 +416,16 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.vertex_input_state.num_vertex_attributes = 3;
         out.shadowSkinned = build(
             info, load("shadow_skinned.vert.spv", 2, "shadow.frag.spv", 0, 0), "de sombra com skin");
+
+        // Apagar um ladrilho do atlas: triângulo de tela cheia em profundidade 1, sempre escrito.
+        SDL_GPUGraphicsPipelineCreateInfo clear{};
+        clear.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        clear.depth_stencil_state.enable_depth_test = true;
+        clear.depth_stencil_state.enable_depth_write = true;
+        clear.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+        clear.target_info.depth_stencil_format = format(shadowFormat_);
+        clear.target_info.has_depth_stencil_target = true;
+        out.shadowClear = build(clear, load("fullscreen.vert.spv", 0, "shadow.frag.spv", 0, 0), "de apagar sombra");
     }
 
     // Cena: cor HDR e (com TAA) o vetor de movimento de cada pixel.
@@ -400,14 +451,14 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? out.litDoubleSided : out.lit) =
-            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 8), "PBR");
+            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 8, 3), "PBR");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
         (doubleSided ? out.litSkinnedDoubleSided : out.litSkinned) =
-            build(info, load("lit_skinned.vert.spv", 3, "lit.frag.spv", 2, 8), "PBR com skin");
+            build(info, load("lit_skinned.vert.spv", 3, "lit.frag.spv", 2, 8, 3), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -502,7 +553,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
 void SceneRenderer::releasePipelines(Pipelines& pipelines) {
     SDL_GPUDevice* gpu = device_.handle();
     for (SDL_GPUGraphicsPipeline** pipeline :
-         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.taa, &pipelines.dofPrepare, &pipelines.dofTiles, &pipelines.dofBlur, &pipelines.dofApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
+         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.shadowClear, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.taa, &pipelines.dofPrepare, &pipelines.dofTiles, &pipelines.dofBlur, &pipelines.dofApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
         if (*pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, *pipeline);
             *pipeline = nullptr;
@@ -609,6 +660,7 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         }
         PointLight point{position, range, light.color * light.intensity};
         point.castShadows = light.castShadows;
+        point.entity = e;
         lights_.push_back(point);
     }
     for (auto [e, light] : scene.registry().view<const SpotLightComponent>().each()) {
@@ -631,58 +683,99 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         spot.coneScale = 1.0f / std::max(std::cos(glm::radians(inner)) - spot.cosOuter, 1e-4f);
         spot.outerDegrees = outer;
         spot.castShadows = light.castShadows;
+        spot.entity = e;
         lights_.push_back(spot);
     }
-    // Com mais luzes que o limite, ficam as mais próximas da câmera.
-    if (lights_.size() > static_cast<std::size_t>(kMaxPointLights)) {
-        const auto score = [&](const PointLight& l) {
-            return glm::distance(l.position, camera.position) - l.range;
-        };
-        std::partial_sort(lights_.begin(), lights_.begin() + kMaxPointLights, lights_.end(),
-                          [&](const PointLight& a, const PointLight& b) { return score(a) < score(b); });
-        lights_.resize(kMaxPointLights);
+    // Mais próximas da câmera primeiro (sombras e névoa escolhem pela ordem); acima do
+    // limite, as mais distantes ficam de fora.
+    const auto score = [&](const PointLight& l) { return glm::distance(l.position, camera.position) - l.range; };
+    std::stable_sort(lights_.begin(), lights_.end(),
+                     [&](const PointLight& a, const PointLight& b) { return score(a) < score(b); });
+    if (lights_.size() > static_cast<std::size_t>(kMaxLights)) {
+        lights_.resize(kMaxLights);
     }
     stats_.pointLights = static_cast<std::uint32_t>(lights_.size());
 }
 
 void SceneRenderer::assignShadowTiles(const Environment& env, const CameraData& camera) {
-    shadowTiles_.clear();
-    shadowTileSpheres_.clear();
+    (void)camera; // lights_ já vem ordenada por proximidade da câmera
+    std::fill(tileUsed_.begin(), tileUsed_.end(), char{0});
     if (!env.localShadows) {
+        shadowTileOwners_.clear();
         return;
     }
-    // Prioridade: perto da câmera primeiro. Um spot ocupa 1 ladrilho; uma pontual, 6.
-    std::vector<std::size_t> order;
+    // Quem ganha sombra: perto da câmera primeiro. Um spot ocupa 1 ladrilho; uma pontual, 6.
+    const auto needed = [&](const PointLight& light) { return light.cosOuter > -1.5f ? 1 : 6; };
+    std::vector<std::size_t> chosen;
+    int total = 0;
     for (std::size_t i = 0; i < lights_.size(); ++i) {
-        if (lights_[i].castShadows) {
-            order.push_back(i);
+        if (!lights_[i].castShadows) {
+            continue;
         }
-    }
-    const auto score = [&](std::size_t i) {
-        return glm::distance(lights_[i].position, camera.position) - lights_[i].range;
-    };
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return score(a) < score(b); });
-    for (const std::size_t i : order) {
-        PointLight& light = lights_[i];
-        const bool spot = light.cosOuter > -1.5f;
-        const std::size_t needed = spot ? 1 : 6;
-        if (shadowTiles_.size() + needed > static_cast<std::size_t>(shadows::kMaxTiles)) {
+        if (total + needed(lights_[i]) > shadows::kMaxTiles) {
             continue; // atlas cheio: uma spot ainda pode caber depois de uma pontual que não coube
         }
-        light.firstTile = static_cast<int>(shadowTiles_.size());
-        if (spot) {
-            shadowTiles_.push_back(shadows::spotMatrix(light.position, light.direction, light.outerDegrees, light.range));
+        total += needed(lights_[i]);
+        chosen.push_back(i);
+    }
+
+    std::unordered_map<entt::entity, std::pair<int, int>> owners;
+    const auto free = [&](int first, int count) {
+        if (first < 0 || first + count > shadows::kMaxTiles) {
+            return false;
+        }
+        for (int t = first; t < first + count; ++t) {
+            if (tileUsed_[static_cast<std::size_t>(t)]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto place = [&](PointLight& light, int first) {
+        const int count = needed(light);
+        light.firstTile = first;
+        if (count == 1) {
+            shadowTiles_[static_cast<std::size_t>(first)] =
+                shadows::spotMatrix(light.position, light.direction, light.outerDegrees, light.range);
             light.texelAtOneMeter = shadows::texelSizeAtOneMeter(shadows::spotPaddedHalfAngle(light.outerDegrees));
         } else {
-            for (const glm::mat4& face : shadows::pointMatrices(light.position, light.range)) {
-                shadowTiles_.push_back(face);
+            const auto faces = shadows::pointMatrices(light.position, light.range);
+            for (int f = 0; f < count; ++f) {
+                shadowTiles_[static_cast<std::size_t>(first + f)] = faces[static_cast<std::size_t>(f)];
             }
             light.texelAtOneMeter = shadows::texelSizeAtOneMeter(shadows::paddedHalfAngle(glm::radians(45.0f)));
         }
-        shadowTileSpheres_.resize(shadowTiles_.size(), glm::vec4(light.position, light.range));
+        for (int t = first; t < first + count; ++t) {
+            tileUsed_[static_cast<std::size_t>(t)] = 1;
+            shadowTileSpheres_[static_cast<std::size_t>(t)] = glm::vec4(light.position, light.range);
+        }
+        owners[light.entity] = {first, count};
         ++stats_.shadowedLights;
+        stats_.shadowTiles += static_cast<std::uint32_t>(count);
+    };
+
+    // Quem já tinha lugar no quadro anterior fica nele (o ladrilho pode vir do cache).
+    std::vector<std::size_t> pending;
+    for (const std::size_t i : chosen) {
+        PointLight& light = lights_[i];
+        const auto it = shadowTileOwners_.find(light.entity);
+        if (it != shadowTileOwners_.end() && it->second.second == needed(light) && free(it->second.first, it->second.second)) {
+            place(light, it->second.first);
+        } else {
+            pending.push_back(i);
+        }
     }
-    stats_.shadowTiles = static_cast<std::uint32_t>(shadowTiles_.size());
+    // As novas ocupam o primeiro trecho livre do tamanho certo.
+    for (const std::size_t i : pending) {
+        PointLight& light = lights_[i];
+        for (int first = 0; first + needed(light) <= shadows::kMaxTiles; ++first) {
+            if (free(first, needed(light))) {
+                place(light, first);
+                break;
+            }
+        }
+    }
+    shadowTileOwners_ = std::move(owners);
 }
 
 namespace {
@@ -812,6 +905,12 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             }
             const auto previous = previousJoints_.find(e);
             previousPalettes_[paletteCount_] = previous != previousJoints_.end() ? previous->second : out;
+            if (paletteHashes_.size() < palettes_.size()) {
+                paletteHashes_.resize(palettes_.size());
+            }
+            Hasher poseHash;
+            poseHash.add(out.data(), out.size() * sizeof(glm::mat4));
+            paletteHashes_[paletteCount_] = poseHash.value;
             nextJoints[e] = out;
             palette = static_cast<int>(paletteCount_++);
         }
@@ -981,10 +1080,11 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
         stage("Sombras do sol", [&](SDL_GPUCommandBuffer* c) { renderShadows(c, lightViewProjection); });
     }
     assignShadowTiles(env, camera);
-    if (!shadowTiles_.empty()) {
+    if (stats_.shadowTiles > 0) {
         stage("Sombras das luzes", [&](SDL_GPUCommandBuffer* c) { renderLocalShadows(c); });
     }
     stage("Cena (materiais e céu)", [&](SDL_GPUCommandBuffer* c) {
+        uploadLights(c, camera, target.size(), target.aspect());
         renderScene(c, env, camera, viewProjection, lightViewProjection, sunShadows);
     });
     if (env.volumetricFog && volumetricSupported_ && env.volumetricDensity > 0.0f) {
@@ -1011,6 +1111,7 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     profiler::counter("Objetos fora da câmera", stats_.culled);
     profiler::counter("Objetos nas sombras", stats_.shadowDrawCalls);
     profiler::counter("Luzes", stats_.pointLights);
+    profiler::counter("Ladrilhos de sombra redesenhados", stats_.shadowTilesRedrawn);
 }
 
 void SceneRenderer::fadeOccluders(const CameraData& camera) {
@@ -1063,8 +1164,48 @@ void SceneRenderer::bindGeometry(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* p
     SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 }
 
+std::uint64_t SceneRenderer::shadowCastersKey(const glm::mat4& matrix, const Aabb* reach, const glm::vec3* light,
+                                              std::vector<std::size_t>* casters) const {
+    Hasher hash;
+    hash.add(matrix);
+    const Frustum frustum = Frustum::fromMatrix(matrix);
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        const DrawItem& item = items_[i];
+        if (!item.castShadows || (reach && !item.worldBounds.intersects(*reach)) || !frustum.intersects(item.worldBounds)) {
+            continue;
+        }
+        if (light) {
+            // A própria luminária (peça pequena com a luz dentro) não tapa a luz.
+            const glm::vec3 size = item.worldBounds.max - item.worldBounds.min;
+            if (item.worldBounds.contains(*light) && std::max({size.x, size.y, size.z}) < 1.5f) {
+                continue;
+            }
+        }
+        hash.add(item.entity);
+        hash.add(item.part);
+        hash.add(item.part->vertexBuffer); // modelo recarregado do disco
+        hash.add(item.part->indexCount);
+        hash.add(item.model);
+        if (item.palette >= 0) {
+            hash.add(paletteHashes_[static_cast<std::size_t>(item.palette)]);
+        }
+        if (casters) {
+            casters->push_back(i);
+        }
+    }
+    return hash.value;
+}
+
 void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
                                   const glm::mat4& lightViewProjection) {
+    std::vector<std::size_t> casters;
+    const std::uint64_t key = shadowCastersKey(lightViewProjection, nullptr, nullptr, &casters);
+    if (key == sunShadowKey_) {
+        stats_.sunShadowCached = true; // nada mudou: o mapa do quadro anterior serve
+        return;
+    }
+    sunShadowKey_ = key;
+
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = shadowMap_;
     depth.clear_depth = 1.0f;
@@ -1076,12 +1217,8 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &depth);
     SDL_GPUGraphicsPipeline* bound = nullptr;
-
-    const Frustum frustum = Frustum::fromMatrix(lightViewProjection);
-    for (const DrawItem& item : items_) {
-        if (!item.castShadows || !frustum.intersects(item.worldBounds)) {
-            continue;
-        }
+    for (const std::size_t i : casters) {
+        const DrawItem& item = items_[i];
         SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? pipelines_.shadowSkinned : pipelines_.shadow;
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
@@ -1097,24 +1234,46 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
 }
 
 void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
-    if (shadowTiles_.empty()) {
+    // Ladrilhos cuja luz e cujos objetos não mudaram ficam como estão no atlas.
+    struct Dirty {
+        int tile;
+        std::uint64_t key;
+        std::vector<std::size_t> casters;
+    };
+    std::vector<Dirty> dirty;
+    for (int t = 0; t < shadows::kMaxTiles; ++t) {
+        const auto index = static_cast<std::size_t>(t);
+        if (!tileUsed_[index]) {
+            tileKeys_[index] = 0;
+            continue;
+        }
+        const glm::vec3 light(shadowTileSpheres_[index]);
+        const float range = shadowTileSpheres_[index].w;
+        const Aabb reach{light - glm::vec3(range), light + glm::vec3(range)};
+        std::vector<std::size_t> casters;
+        const std::uint64_t key = shadowCastersKey(shadowTiles_[index], &reach, &light, &casters);
+        if (key != tileKeys_[index]) {
+            dirty.push_back({t, key, std::move(casters)});
+        }
+    }
+    stats_.shadowTilesRedrawn = static_cast<std::uint32_t>(dirty.size());
+    if (dirty.empty()) {
         return;
     }
+
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = localShadowAtlas_;
-    depth.clear_depth = 1.0f;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.load_op = SDL_GPU_LOADOP_LOAD; // o resto do atlas é o cache
     depth.store_op = SDL_GPU_STOREOP_STORE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.cycle = true;
+    depth.cycle = false;
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &depth);
-    SDL_GPUGraphicsPipeline* bound = nullptr;
     const float tile = static_cast<float>(shadows::kTileSize);
-    for (std::size_t t = 0; t < shadowTiles_.size(); ++t) {
-        const int column = static_cast<int>(t) % shadows::kTilesPerRow;
-        const int row = static_cast<int>(t) / shadows::kTilesPerRow;
+    for (const Dirty& d : dirty) {
+        const int column = d.tile % shadows::kTilesPerRow;
+        const int row = d.tile / shadows::kTilesPerRow;
         const SDL_GPUViewport viewport{static_cast<float>(column) * tile, static_cast<float>(row) * tile,
                                        tile, tile, 0.0f, 1.0f};
         const SDL_Rect scissor{column * shadows::kTileSize, row * shadows::kTileSize, shadows::kTileSize,
@@ -1122,20 +1281,13 @@ void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
         SDL_SetGPUViewport(pass, &viewport);
         SDL_SetGPUScissor(pass, &scissor);
 
-        const glm::mat4& matrix = shadowTiles_[t];
-        const Frustum frustum = Frustum::fromMatrix(matrix);
-        const glm::vec3 light(shadowTileSpheres_[t]);
-        const float range = shadowTileSpheres_[t].w;
-        const Aabb reach{light - glm::vec3(range), light + glm::vec3(range)};
-        for (const DrawItem& item : items_) {
-            if (!item.castShadows || !item.worldBounds.intersects(reach) || !frustum.intersects(item.worldBounds)) {
-                continue;
-            }
-            // A própria luminária (peça pequena com a luz dentro) não tapa a luz.
-            const glm::vec3 size = item.worldBounds.max - item.worldBounds.min;
-            if (item.worldBounds.contains(light) && std::max({size.x, size.y, size.z}) < 1.5f) {
-                continue;
-            }
+        SDL_BindGPUGraphicsPipeline(pass, pipelines_.shadowClear);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_GPUGraphicsPipeline* bound = nullptr;
+
+        const glm::mat4& matrix = shadowTiles_[static_cast<std::size_t>(d.tile)];
+        for (const std::size_t i : d.casters) {
+            const DrawItem& item = items_[i];
             SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? pipelines_.shadowSkinned : pipelines_.shadow;
             if (pipeline != bound) {
                 SDL_BindGPUGraphicsPipeline(pass, pipeline);
@@ -1147,8 +1299,88 @@ void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
             SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
             ++stats_.shadowDrawCalls;
         }
+        tileKeys_[static_cast<std::size_t>(d.tile)] = d.key;
     }
     SDL_EndGPURenderPass(pass);
+}
+
+void SceneRenderer::createLightBuffers() {
+    SDL_GPUDevice* gpu = device_.handle();
+    const auto make = [&](std::uint32_t size, const char* name) {
+        SDL_GPUBufferCreateInfo info{};
+        info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        info.size = size;
+        SDL_GPUBuffer* buffer = SDL_CreateGPUBuffer(gpu, &info);
+        if (!buffer) {
+            fail(std::string("Falha ao criar o buffer de ") + name);
+        }
+        return buffer;
+    };
+    lightBuffer_ = make(kLightBytes, "luzes");
+    clusterBuffer_ = make(kClusterBytes, "clusters");
+    lightIndexBuffer_ = make(kIndexBytes, "índices de luzes");
+    SDL_GPUTransferBufferCreateInfo transfer{};
+    transfer.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transfer.size = kLightBytes + kClusterBytes + kIndexBytes;
+    lightTransfer_ = SDL_CreateGPUTransferBuffer(gpu, &transfer);
+    if (!lightTransfer_) {
+        fail("Falha ao criar o buffer de envio das luzes");
+    }
+}
+
+void SceneRenderer::uploadLights(SDL_GPUCommandBuffer* cmd, const CameraData& camera, glm::uvec2 size, float aspect) {
+    clusters::Grid grid;
+    grid.tilesX = kClusterTilesX;
+    grid.tilesY = kClusterTilesY;
+    grid.slices = kClusterSlices;
+    grid.nearZ = std::max(camera.nearZ, 0.05f);
+    grid.farZ = std::max(camera.farZ, grid.nearZ * 2.0f);
+
+    std::vector<clusters::Sphere> spheres;
+    spheres.reserve(lights_.size());
+    for (const PointLight& light : lights_) {
+        spheres.push_back({light.position, light.range});
+    }
+    const clusters::Result result =
+        clusters::build(grid, camera.view, camera.projection(aspect), spheres, static_cast<std::size_t>(kMaxLightIndices));
+    if (result.overflow && !clusterOverflow_) {
+        log::warn("Luzes demais na mesma região da tela: algumas foram ignoradas nos clusters");
+    }
+    clusterOverflow_ = result.overflow;
+    clusterParams_ = glm::vec4(static_cast<float>(grid.tilesX), static_cast<float>(grid.tilesY),
+                               static_cast<float>(grid.slices), static_cast<float>(lights_.size()));
+    clusterDepth_ = glm::vec4(grid.nearZ, clusters::sliceScale(grid),
+                              static_cast<float>(std::max(size.x, 1u)) / static_cast<float>(grid.tilesX),
+                              static_cast<float>(std::max(size.y, 1u)) / static_cast<float>(grid.tilesY));
+
+    auto* mapped = static_cast<unsigned char*>(SDL_MapGPUTransferBuffer(device_.handle(), lightTransfer_, true));
+    if (!mapped) {
+        return;
+    }
+    auto* gpuLights = reinterpret_cast<GpuLight*>(mapped);
+    for (std::size_t i = 0; i < lights_.size(); ++i) {
+        const PointLight& l = lights_[i];
+        gpuLights[i] = {glm::vec4(l.position, l.range), glm::vec4(l.radiance, l.coneScale),
+                        glm::vec4(l.direction, l.cosOuter),
+                        glm::vec4(static_cast<float>(l.firstTile), l.texelAtOneMeter, 0.0f, 0.0f)};
+    }
+    std::memcpy(mapped + kLightBytes, result.clusters.data(), result.clusters.size() * sizeof(glm::uvec2));
+    std::memcpy(mapped + kLightBytes + kClusterBytes, result.indices.data(), result.indices.size() * sizeof(std::uint32_t));
+    SDL_UnmapGPUTransferBuffer(device_.handle(), lightTransfer_);
+
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    const auto upload = [&](std::uint32_t offset, SDL_GPUBuffer* buffer, std::size_t bytes) {
+        if (bytes == 0) {
+            return;
+        }
+        const SDL_GPUTransferBufferLocation source{lightTransfer_, offset};
+        const SDL_GPUBufferRegion destination{buffer, 0, static_cast<std::uint32_t>(bytes)};
+        SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+    };
+    upload(0, lightBuffer_, lights_.size() * sizeof(GpuLight));
+    upload(kLightBytes, clusterBuffer_, result.clusters.size() * sizeof(glm::uvec2));
+    upload(kLightBytes + kClusterBytes, lightIndexBuffer_, result.indices.size() * sizeof(std::uint32_t));
+    SDL_EndGPUCopyPass(copy);
 }
 
 void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env,
@@ -1184,6 +1416,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     const float texelWorld = 2.0f * radius / static_cast<float>(kShadowMapSize);
     // Chão genérico (albedo ~0.25) iluminado pelo sol e pelo céu: o que metais refletem embaixo.
     const glm::vec3 groundRadiance = ibl::proceduralSkyOf(env).ground;
+    const glm::vec3 forward = -glm::vec3(camera.view[0][2], camera.view[1][2], camera.view[2][2]);
     FrameUniforms frame{
         glm::vec4(env.sunDirection(), 0.0f),
         glm::vec4(sunColor, 0.0f),
@@ -1202,22 +1435,15 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
                   0.0f, 0.0f, 0.0f),
         {},
         lightViewProjection,
-        glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
-        {},
-        {},
-        {},
+        clusterParams_,
+        clusterDepth_,
+        glm::vec4(forward, 0.0f),
         glm::vec4(static_cast<float>(shadows::kTilesPerRow), 1.0f / static_cast<float>(shadows::kAtlasSize),
                   std::clamp(env.shadowSoftness, 0.25f, 4.0f), 0.0f),
         {},
-        {},
     };
-    for (std::size_t i = 0; i < lights_.size(); ++i) {
-        frame.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
-        frame.pointRadiance[i] = glm::vec4(lights_[i].radiance, lights_[i].coneScale);
-        frame.pointSpot[i] = glm::vec4(lights_[i].direction, lights_[i].cosOuter);
-        frame.pointShadow[i] = glm::vec4(static_cast<float>(lights_[i].firstTile), lights_[i].texelAtOneMeter, 0.0f, 0.0f);
-    }
     std::copy(shadowTiles_.begin(), shadowTiles_.end(), frame.shadowTiles);
+    const std::array<SDL_GPUBuffer*, 3> lightBuffers{lightBuffer_, clusterBuffer_, lightIndexBuffer_};
     environmentIrradiance(frame.irradiance);
 
     const Frustum frustum = Frustum::fromMatrix(viewProjection);
@@ -1233,6 +1459,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
+            SDL_BindGPUFragmentStorageBuffers(pass, 0, lightBuffers.data(), 3);
             bound = pipeline;
         }
         std::array<SDL_GPUTextureSamplerBinding, 8> samplers{};
@@ -1321,8 +1548,10 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
                          env.volumetricBaseHeight, static_cast<float>(kVolumetricSteps));
     u.localShadowParams = glm::vec4(static_cast<float>(shadows::kTilesPerRow),
                                     1.0f / static_cast<float>(shadows::kAtlasSize), 0.0f, 0.0f);
-    u.pointLightCount = glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f);
-    for (std::size_t i = 0; i < lights_.size(); ++i) {
+    // Na névoa, só as mais próximas (lights_ vem ordenada por proximidade).
+    const std::size_t fogLights = std::min(lights_.size(), static_cast<std::size_t>(kMaxPointLights));
+    u.pointLightCount = glm::vec4(static_cast<float>(fogLights), 0.0f, 0.0f, 0.0f);
+    for (std::size_t i = 0; i < fogLights; ++i) {
         u.pointPositionRange[i] = glm::vec4(lights_[i].position, lights_[i].range);
         u.pointRadiance[i] = glm::vec4(lights_[i].radiance, lights_[i].coneScale);
         u.pointSpot[i] = glm::vec4(lights_[i].direction, lights_[i].cosOuter);
