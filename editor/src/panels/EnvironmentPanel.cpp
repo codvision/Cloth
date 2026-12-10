@@ -347,8 +347,20 @@ void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open)
                            "Brilho que se espalha em volta de luzes fortes.");
         ui::sliderProperty(editor, "Vinheta", env.vignette, 0.0f, 1.0f, kUndo, "%.2f",
                            "Escurece as bordas da imagem.");
-        ui::checkboxProperty(editor, "Antisserrilhado", env.antialiasing, kUndo,
-                             "FXAA: suaviza bordas serrilhadas.");
+        ui::propertyRow("Antisserrilhado", "Temporal (TAA): acumula quadros; suaviza bordas, brilhos finos e "
+                                           "sombras. FXAA: mais rápido, só bordas.");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##antisserrilhado", antialiasingLabel(env.antialiasing))) {
+            for (Antialiasing mode : {Antialiasing::Taa, Antialiasing::Fxaa, Antialiasing::None}) {
+                if (ImGui::Selectable(antialiasingLabel(mode), mode == env.antialiasing) && mode != env.antialiasing) {
+                    editor.execute(kUndo, [&env, mode] { env.antialiasing = mode; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (env.antialiasing == Antialiasing::Taa && !renderer.temporalAASupported()) {
+            ImGui::TextColored(theme::kError, "Esta GPU não suporta TAA: usando FXAA.");
+        }
         ui::endProperties();
     }
 

@@ -49,7 +49,8 @@ struct RenderStats {
 //   1. Sombras: do sol (mapa ajustado à área visível) e das luzes locais (atlas)
 //   2. Cena em HDR: materiais PBR, ambiente, névoa e céu
 //   2b. Névoa volumétrica (meia resolução), aplicada sobre a cena
-//   2c. Profundidade de campo (meia resolução), aplicada sobre a cena
+//   2c. Antisserrilhado temporal (TAA): acumula quadros com deslocamento de subpixel
+//   2d. Profundidade de campo (meia resolução), aplicada sobre a cena
 //   3. Bloom (cadeia de reduções e ampliações)
 //   4. Composição: exposição, tonemapping ACES, vinheta, gama
 //   5. FXAA (opcional)
@@ -81,6 +82,8 @@ public:
     bool gpuTiming() const { return gpuTiming_; }
     // Profundidade de campo precisa do HDR em RGBA16F (em GPUs sem ele, fica desligada).
     bool depthOfFieldSupported() const { return depthOfFieldSupported_; }
+    // Antisserrilhado temporal (sem ele, o modo TAA usa FXAA).
+    bool temporalAASupported() const { return temporalSupported_; }
 
     // Luz do céu (IBL): recalculada numa thread separada quando o céu muda.
     // Erro ao ler o panorama do céu da cena (vazio = tudo certo).
@@ -104,6 +107,7 @@ private:
         SDL_GPUGraphicsPipeline* sky = nullptr;
         SDL_GPUGraphicsPipeline* volumetric = nullptr;
         SDL_GPUGraphicsPipeline* volumetricApply = nullptr;
+        SDL_GPUGraphicsPipeline* taa = nullptr;
         SDL_GPUGraphicsPipeline* dofPrepare = nullptr;
         SDL_GPUGraphicsPipeline* dofTiles = nullptr;
         SDL_GPUGraphicsPipeline* dofBlur = nullptr;
@@ -117,6 +121,7 @@ private:
     struct DrawItem {
         const GpuMeshPart* part;
         glm::mat4 model;
+        glm::mat4 previousModel; // no quadro anterior (vetor de movimento do TAA)
         Aabb worldBounds;
         glm::vec4 baseColor;
         glm::vec4 emissive;
@@ -150,6 +155,8 @@ private:
         SDL_GPUTexture* ldr = nullptr; // entrada do FXAA
         SDL_GPUTexture* volume = nullptr; // névoa volumétrica (meia resolução)
         glm::uvec2 volumeSize{0};
+        SDL_GPUTexture* velocity = nullptr;   // movimento na tela de cada pixel desde o quadro anterior
+        SDL_GPUTexture* history[2] = {};      // resultado do TAA (um lê o anterior, o outro recebe)
         SDL_GPUTexture* dofHalf = nullptr;  // cena em meia resolução + raio do desfoque
         SDL_GPUTexture* dofBlur = nullptr;  // desfoque + quanto substitui a cena
         SDL_GPUTexture* dofTiles = nullptr; // maior raio à frente por bloco de 8x8
@@ -206,6 +213,7 @@ private:
     void renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
                            const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
                            bool sunShadows);
+    void renderTemporalAA(SDL_GPUCommandBuffer* cmd);
     void renderDepthOfField(SDL_GPUCommandBuffer* cmd, const Environment& env);
     void renderBloom(SDL_GPUCommandBuffer* cmd);
     void renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target, const Environment& env);
@@ -224,6 +232,8 @@ private:
     SDL_GPUSampler* nearestSampler_ = nullptr; // profundidade da cena (sem filtro)
     bool volumetricSupported_ = false; // GPU lê a profundidade e renderiza RGBA16F
     bool depthOfFieldSupported_ = false; // HDR com alfa (RGBA16F) para levar o desfoque
+    bool temporalSupported_ = false;     // TAA: lê a profundidade, RGBA16F e vetores de movimento
+    std::uint32_t velocityFormat_ = 0;
     SDL_GPUTexture* shadowMap_ = nullptr;
     SDL_GPUTexture* localShadowAtlas_ = nullptr;
     std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho usado
@@ -246,6 +256,16 @@ private:
     // bloco de uniforms do shader ter o tamanho certo).
     std::vector<std::vector<glm::mat4>> palettes_;
     std::size_t paletteCount_ = 0;
+    // Quadro anterior, para o TAA: matrizes do mundo e de skinning de cada entidade, a
+    // view-projeção sem deslocamento e a câmera (para detectar cortes).
+    std::unordered_map<entt::entity, glm::mat4> previousWorld_;
+    std::unordered_map<entt::entity, std::vector<glm::mat4>> previousJoints_;
+    std::vector<std::vector<glm::mat4>> previousPalettes_; // paralelo a palettes_
+    glm::mat4 motionViewProjection_{1.0f};   // quadro atual, sem deslocamento
+    glm::mat4 previousViewProjection_{1.0f}; // quadro anterior, sem deslocamento
+    std::optional<CameraData> previousCamera_;
+    bool historyValid_ = false;
+    int historyIndex_ = 0; // history[historyIndex_] recebe o quadro atual
     std::vector<PointLight> lights_;
     RenderStats stats_;
     bool gpuTiming_ = false;

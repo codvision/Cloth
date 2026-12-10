@@ -14,7 +14,11 @@ layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUv;
 layout(location = 3) in vec4 vTangent;
 
+layout(location = 4) in vec4 vCurrentClip;
+layout(location = 5) in vec4 vPreviousClip;
+
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outVelocity; // xy: deslocamento na tela desde o quadro anterior (uv)
 
 layout(set = 2, binding = 0) uniform sampler2DShadow shadowMap;
 layout(set = 2, binding = 1) uniform sampler2D baseColorMap;
@@ -38,6 +42,7 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 groundRadiance; // rgb: brilho aproximado do chão iluminado (reflexos para baixo)
     vec4 environmentParams; // x: luz difusa do panorama (harmônicos), y: último mip, z: força dos reflexos
     vec4 depthOfField;      // x: distância do foco, y: faixa nítida (total), z: ligada
+    vec4 frameParams;       // x: deslocamento do pontilhado (muda a cada quadro com TAA)
     vec4 irradiance[9];     // harmônicos esféricos da luz do céu (já divididos por PI)
     mat4 lightViewProj;
     vec4 pointLightCount;                      // x: quantidade
@@ -192,7 +197,8 @@ void main() {
         discard;
     }
     // Objeto entre a câmera e o jogador: vazado.
-    if (m.alpha.y > 0.0 && bayer4(gl_FragCoord.xy) < m.alpha.y) {
+    // Com TAA o padrão muda a cada quadro e a média vira transparência lisa.
+    if (m.alpha.y > 0.0 && fract(bayer4(gl_FragCoord.xy) + f.frameParams.x) < m.alpha.y) {
         discard;
     }
 
@@ -274,4 +280,7 @@ void main() {
     color = mix(color, fogColor, clamp(fog, 0.0, 1.0));
 
     outColor = vec4(color, circleOfConfusion(dist));
+    vec2 current = vCurrentClip.xy / vCurrentClip.w;
+    vec2 previous = vPreviousClip.xy / vPreviousClip.w;
+    outVelocity = vec4((current - previous) * vec2(0.5, -0.5), 0.0, 1.0);
 }

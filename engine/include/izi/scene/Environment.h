@@ -2,6 +2,7 @@
 
 #include "izi/render/ColorGrading.h"
 #include "izi/render/DepthOfField.h"
+#include "izi/render/TemporalAA.h"
 
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
@@ -56,7 +57,7 @@ struct Environment {
     float exposure = 0.8f;
     float bloomIntensity = 0.04f;
     float vignette = 0.25f;
-    bool antialiasing = true; // FXAA
+    Antialiasing antialiasing = Antialiasing::Taa;
     ColorGrading grading;     // correção de cor da imagem final
     DepthOfField depthOfField; // desfoque pela distância do foco, por camada
 

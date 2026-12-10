@@ -6,6 +6,7 @@
 // panorama equirretangular (centro para +Y, topo para +Z), igual ao ibl::panoramaUv.
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outVelocity; // o TAA reprojeta o céu pela câmera
 
 layout(set = 2, binding = 0) uniform sampler2D panorama;
 
@@ -20,6 +21,7 @@ layout(std140, set = 3, binding = 0) uniform SkyUniforms {
 } s;
 
 void main() {
+    outVelocity = vec4(0.0);
     vec2 ndc = vec2(vUv.x * 2.0 - 1.0, 1.0 - vUv.y * 2.0);
     vec4 far = s.inverseViewProj * vec4(ndc, 1.0, 1.0);
     vec3 dir = normalize(far.xyz / far.w - s.cameraPosition.xyz);

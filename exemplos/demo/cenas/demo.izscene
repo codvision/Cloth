@@ -4899,7 +4899,7 @@
     }
   ],
   "environment": {
-    "antialiasing": true,
+    "antialiasing": "taa",
     "bloomIntensity": 0.04,
     "depthOfField": {
       "enabled": true,

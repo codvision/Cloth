@@ -694,12 +694,13 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
      diferença de profundidade (sem halo nas bordas). Mistura: `cena × transmitância + luz`.
    - Precisa ler a profundidade da cena e de RGBA16F. Numa GPU sem isso, ela fica
      desligada com um aviso no log.
-6. **Profundidade de campo** (opcional; ver *Profundidade de campo*), em meia resolução.
-7. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
+6. **Antisserrilhado temporal** (opcional; ver *Antisserrilhado temporal*).
+7. **Profundidade de campo** (opcional; ver *Profundidade de campo*), em meia resolução.
+8. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
    primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
-8. **Composição.** Exposição, bloom, correção de cor, ACES, vinheta e gama (ver
+9. **Composição.** Exposição, bloom, correção de cor, ACES, vinheta e gama (ver
    *Correção de cor*).
-9. **FXAA.**
+10. **FXAA** (quando escolhido no lugar do TAA).
 
 Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
 compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
@@ -781,6 +782,33 @@ painel mostra o erro (`SceneRenderer::colorLutError`).
 No editor: **Ambiente → Cor (color grading)**, com predefinições (Quente, Frio,
 Desbotado, Contraste forte, Preto e branco, Tóxico) que trocam os números e mantêm a LUT.
 Um `.cube` no painel Assets tem **Usar como LUT da cena** (ou Enter / clique duplo).
+
+### Antisserrilhado temporal (TAA)
+
+`Environment::antialiasing` escolhe entre **Temporal (TAA)** (padrão), **FXAA** e nenhum
+(`izi/render/TemporalAA.h`). Cenas antigas guardavam um booleano: `true` vira FXAA.
+
+- **Deslocamento**: com TAA, a projeção anda menos de um pixel a cada quadro
+  (`taa::jitter`, Halton 2,3 com 8 posições; `taa::jitterProjection`).
+- **Vetores de movimento**: o `lit.frag` grava num segundo alvo (RG16F) quanto cada pixel
+  andou na tela desde o quadro anterior, com as matrizes sem deslocamento: a do modelo no
+  quadro anterior (guardada por entidade) e, em malhas com skin, as juntas do quadro
+  anterior. Assim o personagem andando e os objetos da física não deixam rastro. O céu
+  é reprojetado só pela câmera.
+- **Resolução** (`taa.frag`): o histórico é lido com Catmull-Rom (não borra a cada
+  quadro) no ponto reprojetado. Usa o movimento do pixel mais próximo da câmera na
+  vizinhança 3×3, para as bordas acompanharem o objeto. Depois o histórico é recortado à
+  média ± 1,25 desvio da vizinhança em YCoCg, o que evita fantasmas quando algo aparece
+  ou some. Mistura 10% do quadro atual (até 35% com movimento rápido), em cores
+  comprimidas por `1/(1 + luminância)`, para brilhos fortes não piscarem.
+- O resultado vai para um de dois históricos (alternados) e é copiado de volta para o HDR;
+  profundidade de campo, bloom e composição seguem dele. O alfa (profundidade de campo)
+  passa direto.
+- **Histórico zerado** ao mudar o tamanho da imagem, ao ligar o TAA e em cortes de
+  câmera (`taa::isCameraCut`: salto de mais de 2 m ou giro de mais de ~15° num quadro).
+- O pontilhado que esmaece quem tapa o jogador muda a cada quadro com TAA, e a média vira
+  uma transparência lisa.
+- Precisa ler a profundidade e de RGBA16F, como a névoa volumétrica; sem isso, usa FXAA.
 
 ### Profundidade de campo
 
@@ -921,7 +949,7 @@ da GPU.
 - [x] HDR, bloom, ACES, vinheta, FXAA
 - [x] Correção de cor: balanço de branco, contraste, saturação, tons e LUT `.cube`
 - [x] Profundidade de campo por camada
-- [ ] TAA
+- [x] Antisserrilhado temporal (TAA) com vetores de movimento por objeto
 
 ### Fase 5: Física, animação e jogo
 - [x] Mundo 3D com Z para cima e movimento livre em X, Y e Z (migração das cenas antigas)

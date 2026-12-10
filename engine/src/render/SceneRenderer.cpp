@@ -9,6 +9,7 @@
 #include "izi/geometry/LightShadows.h"
 #include "izi/render/ColorGrading.h"
 #include "izi/render/DepthOfField.h"
+#include "izi/render/TemporalAA.h"
 #include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
@@ -36,6 +37,14 @@ struct DrawUniforms {
     glm::mat4 viewProjection;
     glm::mat4 model;
     glm::mat4 normalMatrix;
+    glm::mat4 motionCurrent;  // view-projeção sem deslocamento * modelo
+    glm::mat4 motionPrevious; // o mesmo no quadro anterior
+};
+
+struct TaaUniforms {
+    glm::mat4 inverseViewProjection;
+    glm::mat4 previousViewProjection;
+    glm::vec4 params; // xy: 1/tamanho, z: histórico válido, w: peso mínimo do quadro atual
 };
 
 struct FrameUniforms {
@@ -51,6 +60,7 @@ struct FrameUniforms {
     glm::vec4 groundRadiance;
     glm::vec4 environmentParams; // x: difusa da imagem, y: último mip dos reflexos, z: força dos reflexos
     glm::vec4 depthOfField;      // x: foco (m), y: faixa nítida (m), z: ligada
+    glm::vec4 frameParams;       // x: deslocamento do pontilhado de esmaecimento (TAA)
     glm::vec4 irradiance[9];     // harmônicos esféricos (ibl::Irradiance)
     glm::mat4 lightViewProjection;
     glm::vec4 pointLightCount; // x: quantidade
@@ -200,6 +210,16 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
         SDL_GPUTextureSupportsFormat(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D, hdrUsage);
     if (!volumetricSupported_) {
         log::warn("GPU sem os formatos da névoa volumétrica; ela fica desligada");
+    }
+    // TAA: lê a profundidade (como a névoa), acumula em RGBA16F e precisa de um alvo para os
+    // vetores de movimento (RG16F; senão RGBA16F).
+    velocityFormat_ = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+    if (!SDL_GPUTextureSupportsFormat(gpu, format(velocityFormat_), SDL_GPU_TEXTURETYPE_2D, hdrUsage)) {
+        velocityFormat_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    }
+    temporalSupported_ = volumetricSupported_ && depthOfFieldSupported_;
+    if (!temporalSupported_) {
+        log::warn("GPU sem os formatos do antisserrilhado temporal; usando FXAA");
     }
 
     createShadowResources();
@@ -357,8 +377,11 @@ void SceneRenderer::createPipelines(Pipelines& out) {
             info, load("shadow_skinned.vert.spv", 2, "shadow.frag.spv", 0, 0), "de sombra com skin");
     }
 
-    SDL_GPUColorTargetDescription hdrTarget{};
-    hdrTarget.format = format(hdrFormat_);
+    // Cena: cor HDR e (com TAA) o vetor de movimento de cada pixel.
+    std::array<SDL_GPUColorTargetDescription, 2> sceneTargets{};
+    sceneTargets[0].format = format(hdrFormat_);
+    sceneTargets[1].format = format(velocityFormat_);
+    const std::uint32_t sceneTargetCount = temporalSupported_ ? 2 : 1;
 
     // 2. Materiais PBR em HDR (uma face e dupla face).
     for (bool doubleSided : {false, true}) {
@@ -372,8 +395,8 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.depth_stencil_state.enable_depth_test = true;
         info.depth_stencil_state.enable_depth_write = true;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-        info.target_info.color_target_descriptions = &hdrTarget;
-        info.target_info.num_color_targets = 1;
+        info.target_info.color_target_descriptions = sceneTargets.data();
+        info.target_info.num_color_targets = sceneTargetCount;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? out.litDoubleSided : out.lit) =
@@ -384,7 +407,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
         (doubleSided ? out.litSkinnedDoubleSided : out.litSkinned) =
-            build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 8), "PBR com skin");
+            build(info, load("lit_skinned.vert.spv", 3, "lit.frag.spv", 2, 8), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -394,8 +417,8 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.depth_stencil_state.enable_depth_test = true;
         info.depth_stencil_state.enable_depth_write = false;
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-        info.target_info.color_target_descriptions = &hdrTarget;
-        info.target_info.num_color_targets = 1;
+        info.target_info.color_target_descriptions = sceneTargets.data();
+        info.target_info.num_color_targets = sceneTargetCount;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         out.sky = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 1), "do céu");
@@ -441,6 +464,10 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         out.volumetricApply = build(info, load("fullscreen.vert.spv", 0, "volumetric_apply.frag.spv", 1, 2),
                                          "de aplicar a névoa volumétrica");
     }
+    if (temporalSupported_) {
+        out.taa = fullscreen("taa.frag.spv", 4, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false,
+                             "do antisserrilhado temporal");
+    }
     if (depthOfFieldSupported_) {
         const SDL_GPUTextureFormat half = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         out.dofPrepare = fullscreen("dof_prepare.frag.spv", 1, half, false, "da profundidade de campo (redução)");
@@ -475,7 +502,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
 void SceneRenderer::releasePipelines(Pipelines& pipelines) {
     SDL_GPUDevice* gpu = device_.handle();
     for (SDL_GPUGraphicsPipeline** pipeline :
-         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.dofPrepare, &pipelines.dofTiles, &pipelines.dofBlur, &pipelines.dofApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
+         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.taa, &pipelines.dofPrepare, &pipelines.dofTiles, &pipelines.dofBlur, &pipelines.dofApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
         if (*pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, *pipeline);
             *pipeline = nullptr;
@@ -506,6 +533,9 @@ void SceneRenderer::releaseFrameTextures() {
     releaseTexture(gpu, frame_.depth);
     releaseTexture(gpu, frame_.ldr);
     releaseTexture(gpu, frame_.volume);
+    releaseTexture(gpu, frame_.velocity);
+    releaseTexture(gpu, frame_.history[0]);
+    releaseTexture(gpu, frame_.history[1]);
     releaseTexture(gpu, frame_.dofHalf);
     releaseTexture(gpu, frame_.dofBlur);
     releaseTexture(gpu, frame_.dofTiles);
@@ -533,6 +563,13 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
         frame_.volumeSize = glm::max(size / 2u, glm::uvec2(1u));
         frame_.volume = createTexture(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, sampled, frame_.volumeSize,
                                       "névoa volumétrica");
+    }
+    historyValid_ = false;
+    if (temporalSupported_) {
+        frame_.velocity = createTexture(gpu, format(velocityFormat_), sampled, size, "movimento");
+        for (SDL_GPUTexture*& history : frame_.history) {
+            history = createTexture(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, sampled, size, "histórico do TAA");
+        }
     }
     if (depthOfFieldSupported_) {
         const auto half = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -738,6 +775,8 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
     const GpuModel* fallback = library.find("cube");
     auto texture = [](SDL_GPUTexture* t, SDL_GPUTexture* neutral) { return t ? t : neutral; };
     const DepthOfField& dof = scene.environment().depthOfField;
+    std::unordered_map<entt::entity, glm::mat4> nextWorld;
+    std::unordered_map<entt::entity, std::vector<glm::mat4>> nextJoints;
 
     for (auto [e, renderer] : scene.registry().view<const MeshRendererComponent>().each()) {
         if (!renderer.visible) {
@@ -768,17 +807,26 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             std::vector<glm::mat4>& out = palettes_[paletteCount_];
             out.assign(Skeleton::kMaxJoints, glm::mat4(1.0f));
             std::copy_n(skinMatrices.begin(), std::min(skinMatrices.size(), out.size()), out.begin());
+            if (previousPalettes_.size() < palettes_.size()) {
+                previousPalettes_.resize(palettes_.size());
+            }
+            const auto previous = previousJoints_.find(e);
+            previousPalettes_[paletteCount_] = previous != previousJoints_.end() ? previous->second : out;
+            nextJoints[e] = out;
             palette = static_cast<int>(paletteCount_++);
         }
         const glm::vec3 extraEmissive =
             renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f);
         const float layerBlur = std::max(dof.blurOf(layerOf(scene, e)), 0.0f);
+        const auto previousWorld = previousWorld_.find(e);
+        nextWorld[e] = world;
 
         for (const GpuMeshPart& part : model->parts) {
             const GpuMaterial& m = model->materials[part.material];
             DrawItem item{};
             item.part = &part;
             item.model = world;
+            item.previousModel = previousWorld != previousWorld_.end() ? previousWorld->second : world;
             item.worldBounds = part.bounds.transformed(world);
             // Os valores do componente multiplicam os do arquivo (num cubo, o arquivo é neutro).
             item.baseColor = renderer.color * m.baseColor;
@@ -799,6 +847,8 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             items_.push_back(item);
         }
     }
+    previousWorld_ = std::move(nextWorld);
+    previousJoints_ = std::move(nextJoints);
     // Agrupa por pipeline (uma face primeiro) para trocar de estado o mínimo possível.
     std::stable_sort(items_.begin(), items_.end(), [](const DrawItem& a, const DrawItem& b) {
         const int keyA = (a.palette >= 0 ? 2 : 0) + (a.doubleSided ? 1 : 0);
@@ -874,7 +924,20 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     ensureFrameTextures(target.size());
 
     const Environment& env = scene.environment();
-    const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
+    // TAA: a projeção anda menos de um pixel a cada quadro; o movimento (e a reprojeção)
+    // usa as matrizes sem esse deslocamento.
+    const bool temporal = env.antialiasing == Antialiasing::Taa && temporalSupported_;
+    const glm::mat4 projection = camera.projection(target.aspect());
+    motionViewProjection_ = projection * camera.view;
+    const glm::mat4 viewProjection =
+        temporal ? taa::jitterProjection(projection, taa::jitter(frameCounter_), target.size()) * camera.view
+                 : motionViewProjection_;
+    if (!temporal || (previousCamera_ && taa::isCameraCut(*previousCamera_, camera))) {
+        historyValid_ = false;
+    }
+    if (!historyValid_) {
+        previousViewProjection_ = motionViewProjection_; // sem histórico, a câmera "não andou"
+    }
 
     updateEnvironmentLighting(env);
     {
@@ -929,6 +992,9 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
             renderVolumetrics(c, env, camera, viewProjection, lightViewProjection, sunShadows);
         });
     }
+    if (temporal) {
+        stage("Antisserrilhado temporal", [&](SDL_GPUCommandBuffer* c) { renderTemporalAA(c); });
+    }
     if (env.depthOfField.enabled && depthOfFieldSupported_) {
         stage("Profundidade de campo", [&](SDL_GPUCommandBuffer* c) { renderDepthOfField(c, env); });
     }
@@ -939,6 +1005,8 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
         IZI_PROFILE("Composição");
         renderComposite(cmd, target, env); // a janela pertence ao command buffer do quadro
     }
+    previousViewProjection_ = motionViewProjection_;
+    previousCamera_ = camera;
     profiler::counter("Objetos desenhados", stats_.drawCalls);
     profiler::counter("Objetos fora da câmera", stats_.culled);
     profiler::counter("Objetos nas sombras", stats_.shadowDrawCalls);
@@ -1086,6 +1154,7 @@ void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
 void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& env,
                                 const CameraData& camera, const glm::mat4& viewProjection,
                                 const glm::mat4& lightViewProjection, bool shadowsEnabled) {
+    const bool temporal = env.antialiasing == Antialiasing::Taa && temporalSupported_;
     SDL_GPUColorTargetInfo color{};
     color.texture = frame_.hdr;
     color.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -1102,7 +1171,13 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.cycle = true;
 
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+    std::array<SDL_GPUColorTargetInfo, 2> colors{color, {}};
+    colors[1].texture = frame_.velocity;
+    colors[1].clear_color = {0.0f, 0.0f, 0.0f, 0.0f};
+    colors[1].load_op = SDL_GPU_LOADOP_CLEAR;
+    colors[1].store_op = SDL_GPU_STOREOP_STORE;
+    colors[1].cycle = true;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, colors.data(), temporalSupported_ ? 2 : 1, &depth);
 
     const glm::vec3 sunColor = env.sunColor * std::max(env.sunIntensity, 0.0f);
     const float radius = std::max(env.shadowDistance, 1.0f);
@@ -1123,6 +1198,8 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(groundRadiance, 0.0f),
         environmentUniforms(env),
         depthOfFieldUniforms(env.depthOfField, camera, depthOfFieldSupported_),
+        glm::vec4(temporal ? std::fmod(static_cast<float>(frameCounter_ % 64) * 0.618034f, 1.0f) : 0.0f,
+                  0.0f, 0.0f, 0.0f),
         {},
         lightViewProjection,
         glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
@@ -1167,12 +1244,18 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         samplers[7] = environmentCubeBinding();
         SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 8);
 
-        const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model)};
+        const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model),
+                                motionViewProjection_ * item.model, previousViewProjection_ * item.previousModel};
         const MaterialUniforms material{item.baseColor, item.emissive, item.params, item.alpha};
         SDL_PushGPUVertexUniformData(cmd, 0, &draw, sizeof(draw));
         SDL_PushGPUFragmentUniformData(cmd, 1, &material, sizeof(material));
 
         bindGeometry(cmd, pass, item);
+        if (item.palette >= 0) {
+            const std::vector<glm::mat4>& previous = previousPalettes_[static_cast<std::size_t>(item.palette)];
+            SDL_PushGPUVertexUniformData(cmd, 2, previous.data(),
+                                         static_cast<std::uint32_t>(previous.size() * sizeof(glm::mat4)));
+        }
         SDL_DrawGPUIndexedPrimitives(pass, item.part->indexCount, 1, 0, 0, 0);
         ++stats_.drawCalls;
     }
@@ -1284,6 +1367,27 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
     }
 }
 
+void SceneRenderer::renderTemporalAA(SDL_GPUCommandBuffer* cmd) {
+    SDL_GPUTexture* output = frame_.history[historyIndex_];
+    SDL_GPUTexture* previous = frame_.history[1 - historyIndex_];
+    const TaaUniforms uniforms{glm::inverse(motionViewProjection_), previousViewProjection_,
+                               glm::vec4(1.0f / glm::vec2(frame_.size), historyValid_ ? 1.0f : 0.0f, 0.1f)};
+    SDL_GPUTexture* inputs[4] = {frame_.hdr, previous, frame_.depth, frame_.velocity};
+    drawFullscreen(cmd, output, pipelines_.taa, inputs, 4, &uniforms, sizeof(uniforms), true);
+
+    // O resultado volta para o HDR (o resto do quadro segue dele) e fica como histórico.
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureLocation source{};
+    source.texture = output;
+    SDL_GPUTextureLocation destination{};
+    destination.texture = frame_.hdr;
+    SDL_CopyGPUTextureToTexture(copy, &source, &destination, frame_.size.x, frame_.size.y, 1, false);
+    SDL_EndGPUCopyPass(copy);
+
+    historyIndex_ = 1 - historyIndex_;
+    historyValid_ = true;
+}
+
 void SceneRenderer::renderDepthOfField(SDL_GPUCommandBuffer* cmd, const Environment& env) {
     const DepthOfField& d = env.depthOfField;
     // Raios do painel estão em pixels de uma tela de 1080 linhas; aqui, da meia resolução.
@@ -1332,7 +1436,8 @@ void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {
 
 void SceneRenderer::renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target,
                                     const Environment& env) {
-    const bool fxaa = env.antialiasing;
+    const bool fxaa = env.antialiasing == Antialiasing::Fxaa ||
+                      (env.antialiasing == Antialiasing::Taa && !temporalSupported_);
     SDL_GPUTexture* output = fxaa ? frame_.ldr : target.color();
 
     const float bloomLevels = static_cast<float>(std::max<std::size_t>(frame_.bloom.size(), 1));

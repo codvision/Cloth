@@ -900,7 +900,7 @@ json writeEnvironment(const Environment& e) {
         {"exposure", number(e.exposure)},
         {"bloomIntensity", number(e.bloomIntensity)},
         {"vignette", number(e.vignette)},
-        {"antialiasing", e.antialiasing},
+        {"antialiasing", antialiasingKey(e.antialiasing)},
         {"colorGrading", writeGrading(e.grading)},
         {"depthOfField", writeDepthOfField(e.depthOfField)},
     };
@@ -938,7 +938,13 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "exposure", e.exposure);
     read(j, "bloomIntensity", e.bloomIntensity);
     read(j, "vignette", e.vignette);
-    read(j, "antialiasing", e.antialiasing);
+    if (const auto it = j.find("antialiasing"); it != j.end()) {
+        if (it->is_boolean()) {
+            e.antialiasing = it->get<bool>() ? Antialiasing::Fxaa : Antialiasing::None; // formato antigo
+        } else if (it->is_string()) {
+            e.antialiasing = parseAntialiasing(it->get<std::string>()).value_or(Antialiasing::Fxaa);
+        }
+    }
     if (const auto it = j.find("colorGrading"); it != j.end() && it->is_object()) {
         readGrading(*it, e.grading);
     }

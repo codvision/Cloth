@@ -19,6 +19,7 @@ add_executable(izi_tests
     test_ibl.cpp
     test_grading.cpp
     test_depth_of_field.cpp
+    test_temporal_aa.cpp
     test_script.cpp
     test_package.cpp
     test_demo.cpp
