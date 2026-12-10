@@ -39,6 +39,7 @@ add_library(izi_core STATIC
     src/scene/systems/TriggerSystem.cpp
     src/render/ShaderSources.cpp
     src/render/EnvironmentMap.cpp
+    src/render/ColorGrading.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)

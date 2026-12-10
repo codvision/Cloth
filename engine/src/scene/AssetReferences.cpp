@@ -8,6 +8,7 @@ namespace izi {
 
 void forEachAssetReference(Scene& scene, const std::function<void(std::string&)>& fn) {
     fn(scene.environment().skyImage);
+    fn(scene.environment().grading.lut);
     entt::registry& registry = scene.registry();
     for (auto [e, mesh] : registry.view<MeshRendererComponent>().each()) {
         fn(mesh.mesh);

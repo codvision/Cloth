@@ -48,6 +48,8 @@ public:
     const std::vector<std::string>& scriptFiles() const { return scriptFiles_; }
     // Imagens que servem de céu (.hdr, .png, .jpg...).
     const std::vector<std::string>& imageFiles() const { return imageFiles_; }
+    // Tabelas de cor 3D (.cube) para a correção de cor.
+    const std::vector<std::string>& lutFiles() const { return lutFiles_; }
     void refresh();
 
     ModelLibrary& library() { return library_; }
@@ -76,6 +78,7 @@ private:
     std::vector<std::string> audioFiles_;
     std::vector<std::string> scriptFiles_;
     std::vector<std::string> imageFiles_;
+    std::vector<std::string> lutFiles_;
     std::uint64_t lastCheckTicks_ = 0;
 };
 

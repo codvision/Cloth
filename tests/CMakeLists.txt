@@ -17,6 +17,7 @@ add_executable(izi_tests
     test_profiler.cpp
     test_shaders.cpp
     test_ibl.cpp
+    test_grading.cpp
     test_script.cpp
     test_package.cpp
     test_demo.cpp

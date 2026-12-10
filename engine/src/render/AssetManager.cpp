@@ -1,4 +1,5 @@
 #include "izi/render/AssetManager.h"
+#include "izi/render/ColorGrading.h"
 #include "izi/render/EnvironmentMap.h"
 
 #include "izi/asset/ModelLoader.h"
@@ -175,6 +176,7 @@ void AssetManager::refresh() {
     audioFiles_.clear();
     scriptFiles_.clear();
     imageFiles_.clear();
+    lutFiles_.clear();
     std::error_code ec;
     if (root_.empty() || !fs::is_directory(root_, ec)) {
         return;
@@ -201,12 +203,15 @@ void AssetManager::refresh() {
             scriptFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
         } else if (it->is_regular_file(ec) && ibl::isPanoramaFile(it->path())) {
             imageFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
+        } else if (it->is_regular_file(ec) && grading::isLutFile(it->path())) {
+            lutFiles_.push_back(fs::relative(it->path(), root_, ec).generic_string());
         }
     }
     std::sort(modelFiles_.begin(), modelFiles_.end());
     std::sort(audioFiles_.begin(), audioFiles_.end());
     std::sort(scriptFiles_.begin(), scriptFiles_.end());
     std::sort(imageFiles_.begin(), imageFiles_.end());
+    std::sort(lutFiles_.begin(), lutFiles_.end());
 }
 
 ClipDurationLookup AssetManager::clipDurations() {

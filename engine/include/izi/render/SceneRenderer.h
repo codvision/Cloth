@@ -7,6 +7,7 @@
 #include <entt/entity/entity.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <chrono>
@@ -30,6 +31,7 @@ class RenderDevice;
 class RenderTarget;
 class Scene;
 struct Environment;
+struct ColorGrading;
 struct GpuMeshPart;
 struct GpuModel;
 struct AnimatorComponent;
@@ -84,6 +86,8 @@ public:
     // Luz que o panorama `skyImage`, com brilho 1, dá numa superfície virada para cima
     // (luminância). Vazio enquanto ele não foi calculado.
     std::optional<float> skyImageUpLuminance(const std::string& skyImage) const;
+    // Erro ao ler a LUT da correção de cor (vazio = tudo certo).
+    const std::string& colorLutError() const;
 
 private:
     // Recriados juntos ao recarregar os shaders (reloadPipelines).
@@ -154,6 +158,14 @@ private:
     glm::vec3 averageAmbient(const Environment& env) const;
     SDL_GPUTextureSamplerBinding environmentCubeBinding() const;
     SDL_GPUTextureSamplerBinding skyImageBinding() const;
+    // LUT 3D da correção de cor (carregada e enviada quando muda; neutra sem LUT).
+    struct LutBinding {
+        SDL_GPUTexture* texture;
+        int size; // < 2 = sem LUT
+        glm::vec3 domainMin;
+        glm::vec3 domainMax;
+    };
+    LutBinding colorLut(const ColorGrading& grading);
 
     void createPipelines(Pipelines& out);
     void releasePipelines(Pipelines& pipelines);

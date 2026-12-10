@@ -696,7 +696,8 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
      desligada com um aviso no log.
 6. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
    primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
-7. **Composição.** Exposição, bloom, ACES, vinheta e gama.
+7. **Composição.** Exposição, bloom, correção de cor, ACES, vinheta e gama (ver
+   *Correção de cor*).
 8. **FXAA.**
 
 Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
@@ -753,6 +754,32 @@ brilho do panorama para a luz de cima (`SceneRenderer::skyImageUpLuminance`, med
 A demo usa `wasteland_clouds_puresky_2k.hdr` (Poly Haven, CC0) com brilho 0,2.
 `tools/gerar_ceu_exemplo.py` gera `exemplos/demo/texturas/ceu_entardecer.hdr`, um
 entardecer com nuvens para comparar.
+
+### Correção de cor
+
+`Environment::grading` (`izi/render/ColorGrading.h`) é aplicada no `composite.frag`, nesta
+ordem:
+
+1. HDR × exposição (+ bloom).
+2. **Balanço de branco** (`grading::whiteBalance`): matriz no espaço LMS, como no Unity.
+   Temperatura e matiz vão de −100 a 100; (0, 0) dá exatamente a identidade.
+3. **Contraste** em escala logarítmica em torno do cinza médio 0,18 (não escurece a cena
+   toda), depois **saturação** pela luminância Rec.709.
+4. ACES, vinheta.
+5. **Sombras, meios-tons e realces**: multiplicadores de cor misturados pela luminância
+   já na faixa 0–1.
+6. Gama 2,2 e, por último, a **LUT 3D** (`.cube`), que trabalha na imagem de tela, como
+   sai do DaVinci Resolve, Photoshop ou Affinity. **Força** mistura com a imagem sem LUT.
+
+O leitor de `.cube` (`grading::parseCube`) aceita `TITLE`, `LUT_3D_SIZE` de 2 a 128 e
+`DOMAIN_MIN`/`DOMAIN_MAX`, ignora palavras desconhecidas e recusa LUTs 1D. A LUT vira
+uma textura 3D RGBA16F com filtro linear; o arquivo é verificado no máximo uma vez por
+segundo e recarrega quando muda. Se não abrir, a composição usa uma LUT neutra 2³ e o
+painel mostra o erro (`SceneRenderer::colorLutError`).
+
+No editor: **Ambiente → Cor (color grading)**, com predefinições (Quente, Frio,
+Desbotado, Contraste forte, Preto e branco, Tóxico) que trocam os números e mantêm a LUT.
+Um `.cube` no painel Assets tem **Usar como LUT da cena** (ou Enter / clique duplo).
 
 ### Recarregar shaders
 
@@ -866,7 +893,8 @@ da GPU.
 - [x] Neblina volumétrica e feixes de luz (sol e luzes locais, com sombras)
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
 - [x] HDR, bloom, ACES, vinheta, FXAA
-- [ ] TAA, profundidade de campo por camada, color grading
+- [x] Correção de cor: balanço de branco, contraste, saturação, tons e LUT `.cube`
+- [ ] TAA, profundidade de campo por camada
 
 ### Fase 5: Física, animação e jogo
 - [x] Mundo 3D com Z para cima e movimento livre em X, Y e Z (migração das cenas antigas)

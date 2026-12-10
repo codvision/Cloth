@@ -5,6 +5,7 @@
 #include "Widgets.h"
 
 #include <izi/render/AssetManager.h>
+#include <izi/render/ColorGrading.h>
 #include <izi/render/EnvironmentMap.h>
 #include <izi/render/SceneRenderer.h>
 
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace izi::editor {
 
@@ -40,10 +42,13 @@ void skyImageProperty(Editor& editor, SceneRenderer& renderer, std::string& valu
         ImGui::EndCombo();
     }
     if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ui::kAssetPayload)) {
-            const std::string path(static_cast<const char*>(payload->Data));
-            if (ibl::isPanoramaFile(path) && path != value) {
-                editor.execute(kUndo, [&] { value = path; });
+        // Imagens e LUTs saem do painel Assets como arquivo comum (não vão para a cena).
+        for (const char* type : {ui::kFilePayload, ui::kAssetPayload}) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) {
+                const std::string path(static_cast<const char*>(payload->Data));
+                if (ibl::isPanoramaFile(path) && path != value) {
+                    editor.execute(kUndo, [&] { value = path; });
+                }
             }
         }
         ImGui::EndDragDropTarget();
@@ -56,6 +61,130 @@ void skyImageProperty(Editor& editor, SceneRenderer& renderer, std::string& valu
         ImGui::TextDisabled("calculando a luz do céu...");
     }
     ImGui::PopID();
+}
+
+// LUT 3D (.cube) do projeto: lista, aceita arrastar do Assets e mostra erro de leitura.
+void lutProperty(Editor& editor, SceneRenderer& renderer, std::string& value) {
+    constexpr const char* kUndo = "Trocar LUT";
+    ui::propertyRow("LUT", "Tabela de cores 3D (.cube), exportada do DaVinci Resolve, Photoshop, "
+                           "Affinity e afins. Aplicada por último, sobre a imagem final.");
+    ImGui::PushID("lut");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##lut", value.empty() ? "(nenhuma)" : value.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("(nenhuma)", value.empty()) && !value.empty()) {
+            editor.execute(kUndo, [&] { value.clear(); });
+        }
+        const auto& luts = editor.assets().lutFiles();
+        if (luts.empty()) {
+            ImGui::TextDisabled("Nenhum .cube no projeto");
+        }
+        for (const std::string& name : luts) {
+            if (ImGui::Selectable(name.c_str(), name == value) && name != value) {
+                editor.execute(kUndo, [&] { value = name; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        // Imagens e LUTs saem do painel Assets como arquivo comum (não vão para a cena).
+        for (const char* type : {ui::kFilePayload, ui::kAssetPayload}) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) {
+                const std::string path(static_cast<const char*>(payload->Data));
+                if (grading::isLutFile(path) && path != value) {
+                    editor.execute(kUndo, [&] { value = path; });
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (!value.empty() && !renderer.colorLutError().empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(theme::kError, "Não abriu: %s", renderer.colorLutError().c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopID();
+}
+
+// Pontos de partida para a correção de cor (só os números; a LUT fica como está).
+struct GradingPreset {
+    const char* name;
+    ColorGrading grading;
+};
+
+std::vector<GradingPreset> gradingPresets() {
+    std::vector<GradingPreset> presets;
+    presets.push_back({"Neutro", {}});
+    ColorGrading warm;
+    warm.temperature = 30.0f;
+    warm.tint = 5.0f;
+    warm.contrast = 1.05f;
+    warm.saturation = 1.1f;
+    warm.shadows = {0.95f, 0.92f, 1.0f};
+    warm.highlights = {1.05f, 0.98f, 0.9f};
+    presets.push_back({"Quente (entardecer)", warm});
+    ColorGrading cold;
+    cold.temperature = -35.0f;
+    cold.contrast = 1.1f;
+    cold.saturation = 0.8f;
+    cold.shadows = {0.85f, 0.95f, 1.15f};
+    cold.highlights = {0.95f, 1.0f, 1.05f};
+    presets.push_back({"Frio (noite, caverna)", cold});
+    ColorGrading faded;
+    faded.contrast = 0.85f;
+    faded.saturation = 0.7f;
+    faded.shadows = {1.1f, 1.05f, 1.0f};
+    faded.highlights = {1.0f, 0.97f, 0.9f};
+    presets.push_back({"Desbotado (filme antigo)", faded});
+    ColorGrading punchy;
+    punchy.contrast = 1.25f;
+    punchy.saturation = 1.2f;
+    presets.push_back({"Contraste forte", punchy});
+    ColorGrading noir;
+    noir.contrast = 1.3f;
+    noir.saturation = 0.0f;
+    presets.push_back({"Preto e branco", noir});
+    ColorGrading toxic;
+    toxic.temperature = -10.0f;
+    toxic.tint = -40.0f;
+    toxic.saturation = 0.9f;
+    toxic.shadows = {0.85f, 1.05f, 0.85f};
+    presets.push_back({"Tóxico (esverdeado)", toxic});
+    return presets;
+}
+
+void gradingSection(Editor& editor, SceneRenderer& renderer, ColorGrading& g) {
+    constexpr const char* kUndo = "Ajustar cor";
+    if (ui::beginProperties("cor")) {
+        ui::propertyRow("Predefinição", "Troca todos os ajustes abaixo de uma vez (a LUT continua).");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##predefinicao", "Escolher...")) {
+            for (const GradingPreset& preset : gradingPresets()) {
+                if (ImGui::Selectable(preset.name)) {
+                    ColorGrading next = preset.grading;
+                    next.lut = g.lut;
+                    next.lutStrength = g.lutStrength;
+                    if (!(next == g)) {
+                        editor.execute("Predefinição de cor", [&g, next] { g = next; });
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::sliderProperty(editor, "Temperatura", g.temperature, -100.0f, 100.0f, kUndo, "%.0f",
+                           "Negativo = frio (azulado); positivo = quente (alaranjado).");
+        ui::sliderProperty(editor, "Matiz", g.tint, -100.0f, 100.0f, kUndo, "%.0f",
+                           "Negativo = esverdeado; positivo = magenta.");
+        ui::sliderProperty(editor, "Contraste", g.contrast, 0.0f, 2.0f, kUndo, "%.2f");
+        ui::sliderProperty(editor, "Saturação", g.saturation, 0.0f, 2.0f, kUndo, "%.2f", "0 = preto e branco.");
+        ui::colorProperty(editor, "Sombras", g.shadows, kUndo);
+        ui::colorProperty(editor, "Meios-tons", g.midtones, kUndo);
+        ui::colorProperty(editor, "Realces", g.highlights, kUndo);
+        lutProperty(editor, renderer, g.lut);
+        if (!g.lut.empty()) {
+            ui::sliderProperty(editor, "Força da LUT", g.lutStrength, 0.0f, 1.0f, kUndo, "%.2f");
+        }
+        ui::endProperties();
+    }
 }
 
 } // namespace
@@ -183,6 +312,9 @@ void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open)
                              "FXAA: suaviza bordas serrilhadas.");
         ui::endProperties();
     }
+
+    ImGui::SeparatorText("Cor (color grading)");
+    gradingSection(editor, renderer, env.grading);
 
     ImGui::SeparatorText("Física");
     if (ui::beginProperties("fisica")) {

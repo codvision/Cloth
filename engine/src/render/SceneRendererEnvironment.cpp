@@ -5,6 +5,7 @@
 #include "izi/core/Log.h"
 #include "izi/core/Profiler.h"
 #include "izi/render/AssetManager.h"
+#include "izi/render/ColorGrading.h"
 #include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/scene/Environment.h"
@@ -143,7 +144,131 @@ struct SceneRenderer::EnvironmentLighting {
     SDL_GPUTexture* blank = nullptr; // 1x1, quando o céu é procedural
     SDL_GPUSampler* cubeSampler = nullptr;
     SDL_GPUSampler* panoramaSampler = nullptr;
+
+    // LUT da correção de cor.
+    SDL_GPUTexture* lut = nullptr;     // nulo = sem LUT
+    SDL_GPUTexture* neutralLut = nullptr; // 2x2x2, para o shader sempre ter o que ler
+    int lutSize = 0;
+    glm::vec3 lutDomainMin{0.0f};
+    glm::vec3 lutDomainMax{1.0f};
+    std::string lutKey; // caminho + data do arquivo carregado (ou tentado)
+    std::string lutName;
+    std::chrono::steady_clock::time_point nextLutCheck{};
+    std::string lutError;
 };
+
+namespace {
+
+// Cria uma textura 3D RGBA16F e envia as cores (nulo se a GPU recusar).
+SDL_GPUTexture* uploadLut(SDL_GPUDevice* gpu, const grading::Lut3D& lut) {
+    const auto n = static_cast<std::uint32_t>(lut.size);
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_3D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = n;
+    info.height = n;
+    info.layer_count_or_depth = n;
+    info.num_levels = 1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(gpu, &info);
+    if (!texture) {
+        return nullptr;
+    }
+    std::vector<std::uint16_t> halfs;
+    halfs.reserve(lut.data.size() * 4);
+    appendHalfs(halfs, lut.data);
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = alignUpload(halfs.size() * sizeof(std::uint16_t));
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(gpu, &transferInfo);
+    SDL_GPUCommandBuffer* cmd = transfer ? SDL_AcquireGPUCommandBuffer(gpu) : nullptr;
+    if (!cmd) {
+        if (transfer) {
+            SDL_ReleaseGPUTransferBuffer(gpu, transfer);
+        }
+        SDL_ReleaseGPUTexture(gpu, texture);
+        return nullptr;
+    }
+    void* mapped = SDL_MapGPUTransferBuffer(gpu, transfer, false);
+    std::memcpy(mapped, halfs.data(), halfs.size() * sizeof(std::uint16_t));
+    SDL_UnmapGPUTransferBuffer(gpu, transfer);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = transfer;
+    source.pixels_per_row = n;
+    source.rows_per_layer = n;
+    SDL_GPUTextureRegion destination{};
+    destination.texture = texture;
+    destination.w = n;
+    destination.h = n;
+    destination.d = n;
+    SDL_UploadToGPUTexture(copy, &source, &destination, false);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(gpu, transfer);
+    return texture;
+}
+
+} // namespace
+
+const std::string& SceneRenderer::colorLutError() const {
+    return environment_->lutError;
+}
+
+SceneRenderer::LutBinding SceneRenderer::colorLut(const ColorGrading& g) {
+    EnvironmentLighting& e = *environment_;
+    SDL_GPUDevice* gpu = device_.handle();
+    if (g.lut.empty()) {
+        e.lutName.clear();
+        e.lutError.clear();
+    } else {
+        const auto now = std::chrono::steady_clock::now();
+        if (g.lut != e.lutName || now >= e.nextLutCheck) {
+            e.lutName = g.lut;
+            e.nextLutCheck = now + std::chrono::seconds(1);
+            const std::filesystem::path path = device_.assets().root() / std::filesystem::path(g.lut);
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(path, ec);
+            const std::string key = g.lut + "@" + (ec ? std::string("?") : std::to_string(time.time_since_epoch().count()));
+            if (key != e.lutKey) {
+                e.lutKey = key;
+                IZI_PROFILE("Carregar LUT");
+                std::string error;
+                SDL_GPUTexture* texture = nullptr;
+                if (auto lut = grading::loadCube(path, &error)) {
+                    texture = uploadLut(gpu, *lut);
+                    if (!texture) {
+                        error = std::string("a GPU recusou a textura 3D (") + SDL_GetError() + ")";
+                    } else {
+                        e.lutSize = lut->size;
+                        e.lutDomainMin = lut->domainMin;
+                        e.lutDomainMax = lut->domainMax;
+                    }
+                }
+                if (texture) {
+                    if (e.lut) {
+                        SDL_ReleaseGPUTexture(gpu, e.lut);
+                    }
+                    e.lut = texture;
+                    e.lutError.clear();
+                } else {
+                    if (e.lut) {
+                        SDL_ReleaseGPUTexture(gpu, e.lut);
+                        e.lut = nullptr;
+                    }
+                    if (error != e.lutError) {
+                        log::warn("LUT '{}': {}", g.lut, error);
+                    }
+                    e.lutError = std::move(error);
+                }
+            }
+        }
+    }
+    if (g.lut.empty() || !e.lut) {
+        return {e.neutralLut, 0, glm::vec3(0.0f), glm::vec3(1.0f)};
+    }
+    return {e.lut, e.lutSize, e.lutDomainMin, e.lutDomainMax};
+}
 
 const std::string& SceneRenderer::skyImageError() const {
     return environment_->error;
@@ -199,6 +324,10 @@ void SceneRenderer::createEnvironmentLighting() {
     if (!e.blank) {
         throw std::runtime_error(std::string("Falha ao criar textura do céu: ") + SDL_GetError());
     }
+    e.neutralLut = uploadLut(gpu, grading::neutral(2));
+    if (!e.neutralLut) {
+        throw std::runtime_error(std::string("Falha ao criar a LUT neutra: ") + SDL_GetError());
+    }
 }
 
 void SceneRenderer::releaseEnvironmentLighting() {
@@ -210,7 +339,7 @@ void SceneRenderer::releaseEnvironmentLighting() {
         e.job.wait(); // a thread não pode sobreviver ao renderer
     }
     SDL_GPUDevice* gpu = device_.handle();
-    for (SDL_GPUTexture* texture : {e.cube, e.panoramaTexture, e.blank}) {
+    for (SDL_GPUTexture* texture : {e.cube, e.panoramaTexture, e.blank, e.lut, e.neutralLut}) {
         if (texture) {
             SDL_ReleaseGPUTexture(gpu, texture);
         }

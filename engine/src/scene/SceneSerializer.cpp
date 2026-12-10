@@ -813,6 +813,32 @@ void read(const json& j, ScriptComponent& c) {
 }
 
 // ---------------------------------------------------------------------------
+json writeGrading(const ColorGrading& g) {
+    return {
+        {"temperature", number(g.temperature)},
+        {"tint", number(g.tint)},
+        {"contrast", number(g.contrast)},
+        {"saturation", number(g.saturation)},
+        {"shadows", vec(g.shadows)},
+        {"midtones", vec(g.midtones)},
+        {"highlights", vec(g.highlights)},
+        {"lut", g.lut},
+        {"lutStrength", number(g.lutStrength)},
+    };
+}
+
+void readGrading(const json& j, ColorGrading& g) {
+    read(j, "temperature", g.temperature);
+    read(j, "tint", g.tint);
+    read(j, "contrast", g.contrast);
+    read(j, "saturation", g.saturation);
+    read(j, "shadows", g.shadows);
+    read(j, "midtones", g.midtones);
+    read(j, "highlights", g.highlights);
+    read(j, "lut", g.lut);
+    read(j, "lutStrength", g.lutStrength);
+}
+
 json writeEnvironment(const Environment& e) {
     return {
         {"sunAzimuthDegrees", number(e.sunAzimuthDegrees)},
@@ -847,6 +873,7 @@ json writeEnvironment(const Environment& e) {
         {"bloomIntensity", number(e.bloomIntensity)},
         {"vignette", number(e.vignette)},
         {"antialiasing", e.antialiasing},
+        {"colorGrading", writeGrading(e.grading)},
     };
 }
 
@@ -883,6 +910,9 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "bloomIntensity", e.bloomIntensity);
     read(j, "vignette", e.vignette);
     read(j, "antialiasing", e.antialiasing);
+    if (const auto it = j.find("colorGrading"); it != j.end() && it->is_object()) {
+        readGrading(*it, e.grading);
+    }
 }
 
 template <class... T>

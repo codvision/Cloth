@@ -7,6 +7,7 @@
 #include "izi/core/Log.h"
 #include "izi/geometry/Frustum.h"
 #include "izi/geometry/LightShadows.h"
+#include "izi/render/ColorGrading.h"
 #include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
@@ -96,6 +97,18 @@ struct VolumeUniforms {
 struct PostUniforms {
     glm::vec4 params;
     glm::vec4 extra;
+};
+
+struct CompositeUniforms {
+    glm::vec4 params;
+    glm::vec4 extra;
+    glm::vec4 whiteBalance[3];
+    glm::vec4 grading;
+    glm::vec4 shadows;
+    glm::vec4 midtones;
+    glm::vec4 highlights;
+    glm::vec4 lutDomainMin;
+    glm::vec4 lutDomainMax;
 };
 
 constexpr std::uint32_t kMaxBloomLevels = 6;
@@ -411,7 +424,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
     out.bloomUp =
         fullscreen("bloom_up.frag.spv", 1, format(hdrFormat_), true, "de bloom (ampliação)");
     out.composite =
-        fullscreen("composite.frag.spv", 2, device_.colorFormat(), false, "de composição");
+        fullscreen("composite.frag.spv", 3, device_.colorFormat(), false, "de composição");
     out.fxaa = fullscreen("fxaa.frag.spv", 1, device_.colorFormat(), false, "FXAA");
 }
 
@@ -1237,14 +1250,27 @@ void SceneRenderer::renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& tar
     SDL_GPUTexture* output = fxaa ? frame_.ldr : target.color();
 
     const float bloomLevels = static_cast<float>(std::max<std::size_t>(frame_.bloom.size(), 1));
-    const PostUniforms composite{
-        glm::vec4(std::max(env.exposure, 0.0f),
-                  frame_.bloom.empty() ? 0.0f : std::clamp(env.bloomIntensity, 0.0f, 1.0f),
-                  std::clamp(env.vignette, 0.0f, 1.0f), target.aspect()),
-        glm::vec4(1.0f / bloomLevels, 0.0f, 0.0f, 0.0f),
-    };
-    SDL_GPUTexture* inputs[2] = {frame_.hdr, frame_.bloom.empty() ? frame_.hdr : frame_.bloom[0]};
-    drawFullscreen(cmd, output, pipelines_.composite, inputs, 2, &composite, sizeof(composite),
+    const ColorGrading& g = env.grading;
+    const glm::mat3 balance = grading::whiteBalance(g.temperature, g.tint);
+    const LutBinding lut = colorLut(g);
+    CompositeUniforms composite{};
+    composite.params = glm::vec4(std::max(env.exposure, 0.0f),
+                                 frame_.bloom.empty() ? 0.0f : std::clamp(env.bloomIntensity, 0.0f, 1.0f),
+                                 std::clamp(env.vignette, 0.0f, 1.0f), target.aspect());
+    composite.extra = glm::vec4(1.0f / bloomLevels, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 3; ++i) {
+        composite.whiteBalance[i] = glm::vec4(balance[i], 0.0f);
+    }
+    composite.grading = glm::vec4(std::max(g.contrast, 0.0f), std::max(g.saturation, 0.0f),
+                                  lut.size > 1 ? std::clamp(g.lutStrength, 0.0f, 1.0f) : 0.0f,
+                                  static_cast<float>(std::max(lut.size, 2)));
+    composite.shadows = glm::vec4(glm::max(g.shadows, glm::vec3(0.0f)), 0.0f);
+    composite.midtones = glm::vec4(glm::max(g.midtones, glm::vec3(0.0f)), 0.0f);
+    composite.highlights = glm::vec4(glm::max(g.highlights, glm::vec3(0.0f)), 0.0f);
+    composite.lutDomainMin = glm::vec4(lut.domainMin, 0.0f);
+    composite.lutDomainMax = glm::vec4(lut.domainMax, 1.0f);
+    SDL_GPUTexture* inputs[3] = {frame_.hdr, frame_.bloom.empty() ? frame_.hdr : frame_.bloom[0], lut.texture};
+    drawFullscreen(cmd, output, pipelines_.composite, inputs, 3, &composite, sizeof(composite),
                    true);
 
     if (fxaa) {

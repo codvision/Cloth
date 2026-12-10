@@ -1,5 +1,7 @@
 #pragma once
 
+#include "izi/render/ColorGrading.h"
+
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
 
@@ -54,6 +56,7 @@ struct Environment {
     float bloomIntensity = 0.04f;
     float vignette = 0.25f;
     bool antialiasing = true; // FXAA
+    ColorGrading grading;     // correção de cor da imagem final
 
     // Direção em que a luz do sol viaja (normalizada).
     glm::vec3 sunDirection() const {

@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/render/ColorGrading.h>
 #include <izi/render/EnvironmentMap.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
@@ -28,7 +29,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-enum class Kind { Folder, Model, Prefab, Scene, Image, Audio, Script, Other };
+enum class Kind { Folder, Model, Prefab, Scene, Image, Audio, Script, Lut, Other };
 
 Kind kindOf(const fs::path& path, bool directory) {
     if (directory) {
@@ -52,6 +53,9 @@ Kind kindOf(const fs::path& path, bool directory) {
     if (isImageFile(path) || ibl::isPanoramaFile(path)) {
         return Kind::Image;
     }
+    if (grading::isLutFile(path)) {
+        return Kind::Lut;
+    }
     return Kind::Other;
 }
 
@@ -64,6 +68,7 @@ ImVec4 kindColor(Kind kind) {
     case Kind::Image:  return {0.55f, 0.82f, 0.55f, 1.0f};
     case Kind::Audio:  return {0.36f, 0.82f, 0.80f, 1.0f};
     case Kind::Script: return {0.95f, 0.82f, 0.36f, 1.0f};
+    case Kind::Lut:    return {0.85f, 0.55f, 0.90f, 1.0f};
     case Kind::Other:  return theme::kTextMuted;
     }
     return theme::kTextMuted;
@@ -166,6 +171,15 @@ void drawKindIcon(ImDrawList* dl, Kind kind, ImVec2 c, float s) {
         }
         break;
     }
+    case Kind::Lut: {
+        // Três faixas de cor sobrepostas: "uma tabela de cores".
+        const float r = s * 0.2f;
+        dl->AddCircleFilled({c.x, c.y - r * 0.7f}, r, ui::color({0.95f, 0.40f, 0.40f, 1.0f}, 0.85f));
+        dl->AddCircleFilled({c.x - r * 0.7f, c.y + r * 0.5f}, r, ui::color({0.40f, 0.85f, 0.45f, 1.0f}, 0.85f));
+        dl->AddCircleFilled({c.x + r * 0.7f, c.y + r * 0.5f}, r, ui::color({0.40f, 0.55f, 0.95f, 1.0f}, 0.85f));
+        dl->AddRect({c.x - s * 0.42f, c.y - s * 0.42f}, {c.x + s * 0.42f, c.y + s * 0.42f}, col, s * 0.05f, 0, t);
+        break;
+    }
     case Kind::Other: {
         const ImVec2 a{c.x - s * 0.32f, c.y - s * 0.42f};
         const ImVec2 b{c.x + s * 0.32f, c.y + s * 0.42f};
@@ -188,6 +202,7 @@ const char* kindLabel(Kind kind) {
     case Kind::Image:  return "Imagem";
     case Kind::Audio:  return "Som";
     case Kind::Script: return "Script Lua";
+    case Kind::Lut:    return "Tabela de cor (LUT)";
     case Kind::Other:  return "Arquivo";
     }
     return "Arquivo";
@@ -546,6 +561,11 @@ void AssetsPanel::openItem(Editor& editor, Frame& frame, const Item& item) {
         }
         break;
     case Kind::Script: editor.openCode(item.path); break;
+    case Kind::Lut:
+        if (editor.isEditing() && editor.scene().environment().grading.lut != relative) {
+            editor.execute("Trocar LUT", [&editor, relative] { editor.scene().environment().grading.lut = relative; });
+        }
+        break;
     default: editor.openInSystem(item.path); break;
     }
 }
@@ -702,6 +722,17 @@ void AssetsPanel::itemMenu(Editor& editor, Frame& frame, const Item& item) {
             }
         }
         if (ImGui::MenuItem("Abrir com o programa padrão", "Enter")) {
+            editor.openInSystem(item.path);
+        }
+        break;
+    case Kind::Lut:
+        if (ImGui::MenuItem("Usar como LUT da cena", "Enter", false, editing && single)) {
+            std::string& lut = editor.scene().environment().grading.lut;
+            if (lut != relative) {
+                editor.execute("Trocar LUT", [&] { lut = relative; });
+            }
+        }
+        if (ImGui::MenuItem("Abrir com o programa padrão")) {
             editor.openInSystem(item.path);
         }
         break;
