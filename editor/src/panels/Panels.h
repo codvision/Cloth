@@ -2,6 +2,7 @@
 
 #include "EditorCamera.h"
 
+#include <izi/core/Profiler.h>
 #include <izi/core/UUID.h>
 #include <izi/geometry/Aabb.h>
 #include <izi/render/RenderTarget.h>
@@ -14,6 +15,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -48,7 +50,24 @@ inline constexpr const char* kAssets = "Assets";
 inline constexpr const char* kCode = "Código";
 inline constexpr const char* kControls = "Controles do jogo";
 inline constexpr const char* kAnimation = "Animação";
+inline constexpr const char* kProfiler = "Profiler";
 } // namespace window
+
+// Tempo de CPU por zona, etapas da GPU, histórico de quadros e capturas para o Perfetto.
+class ProfilerPanel {
+public:
+    void draw(Editor& editor, SceneRenderer& renderer, bool* open);
+
+private:
+    void drawHistory(const std::deque<profiler::Frame>& frames, std::size_t current);
+    void drawTimeline(const profiler::Frame& frame);
+    void drawZoneTable(const std::vector<profiler::ZoneSummary>& zones, double totalMs);
+    void drawGpu(const std::deque<profiler::Frame>& frames, const profiler::Frame& frame, bool measuring);
+
+    std::optional<std::size_t> selected_; // índice no histórico (só com o profiler pausado)
+    bool average_ = true;
+    std::filesystem::path lastCapture_;
+};
 
 // Ações do jogo (pular, atacar...) e as teclas e botões de cada uma.
 class ControlsPanel {

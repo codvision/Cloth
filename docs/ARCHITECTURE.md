@@ -688,6 +688,48 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 | Vértice | `set = 0` | `set = 1` |
 | Fragmento | `set = 2` | `set = 3` |
 
+## Profiler
+
+`core/Profiler.h` mede o tempo de CPU por zonas. `IZI_PROFILE("Nome")` abre uma zona que
+fecha no fim do bloco. As zonas podem ser aninhadas.
+
+- `Application` chama `profiler::beginFrame()` no começo de cada volta do laço. Só a
+  thread que chama `beginFrame` grava; nas outras (e nos testes sem `beginFrame`) a macro
+  não faz nada.
+- O histórico guarda os últimos 300 quadros, com até 4096 zonas cada. Os nomes ficam
+  como ponteiros: use literais ou `profiler::intern()`. Cada script entra com o caminho
+  do arquivo (`scripts/jogador.lua`).
+- Zonas já marcadas:
+  - laço: Eventos, Atualizar, Passo fixo, Atualizar (fim), Esperar GPU e vsync,
+    Desenhar, Enviar à GPU;
+  - cena: scripts (por arquivo), física, personagens, gatilhos, animação, câmeras;
+  - render: cada etapa do `SceneRenderer`.
+- `summarize` junta as chamadas repetidas de um quadro numa árvore (total, tempo próprio,
+  vezes). `averageZones` faz a média de vários quadros, e `frameStats` calcula média,
+  mínimo, máximo e o "1% mais lento".
+- `toTraceJson` gera o formato Trace Event, que o [Perfetto](https://ui.perfetto.dev) e o
+  `chrome://tracing` abrem.
+
+O SDL3 GPU não tem consultas de tempo (*timestamp queries*). Com
+`SceneRenderer::setGpuTiming(true)`, cada etapa (sombras, cena, névoa, bloom, composição)
+grava num command buffer próprio. Ele é enviado com fence, e a CPU espera a GPU terminar.
+O tempo dessa espera, com a GPU parada antes da primeira etapa, é o tempo da etapa. Isso
+deixa o quadro mais lento, então só fica ligado quando pedido. Os números servem para
+comparar etapas, não para medir o quadro inteiro. Quando o destino é a janela (o jogo
+exportado), a composição fica no command buffer do quadro e não é medida.
+
+No editor, a janela **Profiler** (Janela → Profiler, ou clique no FPS da barra de
+status) tem:
+
+- o gráfico dos últimos quadros, empilhado pelas zonas de primeiro nível;
+- a linha do tempo do quadro escolhido;
+- a árvore de zonas (média de 120 quadros ou só o quadro escolhido);
+- as etapas da GPU e os contadores (objetos desenhados, cortados, nas sombras, luzes).
+
+**Salvar captura** grava em `perfil/` dentro do projeto. A pasta fica fora da exportação
+e do git. No jogo, **F3** mostra um painel de desempenho no canto e **F4** liga a medição
+da GPU.
+
 ## Qualidade
 
 - `izi::core` compila com avisos estritos (`-Wconversion`, `-Wshadow`, ...). O CI liga
@@ -759,6 +801,6 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 - [ ] Streaming de níveis por segmentos em X
 
 ### Fase 6: Produção
-- [ ] Profiler de CPU e GPU no editor
+- [x] Profiler de CPU e GPU no editor (e painel F3 no jogo)
 - [x] Empacotamento de builds do jogo (Arquivo → Exportar jogo)
 - [x] Build para Windows 10/11 (MSVC, no CI)

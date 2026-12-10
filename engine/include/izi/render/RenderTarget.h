@@ -27,6 +27,7 @@ public:
 
     SDL_GPUTexture* color() const { return color_; }
     glm::uvec2 size() const { return size_; }
+    Kind kind() const { return kind_; }
     float aspect() const;
 
 private:

@@ -14,6 +14,7 @@ add_executable(iziengine-editor
     src/panels/ConsolePanel.cpp
     src/panels/ControlsPanel.cpp
     src/panels/AnimationPanel.cpp
+    src/panels/ProfilerPanel.cpp
     src/panels/EnvironmentPanel.cpp
     src/panels/HierarchyPanel.cpp
     src/panels/InspectorPanel.cpp

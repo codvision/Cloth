@@ -35,6 +35,7 @@ struct Module {
 struct Instance {
     UUID id;
     std::string path;
+    const char* profileName = ""; // "scripts/x.lua", guardado no profiler
     int self = LUA_NOREF;
     bool started = false;
     bool failed = false;

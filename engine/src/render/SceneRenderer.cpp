@@ -1,5 +1,7 @@
 #include "izi/render/SceneRenderer.h"
 
+#include "izi/core/Profiler.h"
+
 #include "izi/geometry/Occlusion.h"
 
 #include "izi/core/Log.h"
@@ -774,24 +776,69 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     const Environment& env = scene.environment();
     const glm::mat4 viewProjection = camera.projection(target.aspect()) * camera.view;
 
-    collectDrawItems(scene);
-    fadeOccluders(camera);
-    collectPointLights(scene, camera, viewProjection);
+    {
+        IZI_PROFILE("Coletar objetos e luzes");
+        collectDrawItems(scene);
+        fadeOccluders(camera);
+        collectPointLights(scene, camera, viewProjection);
+    }
+
+    // Cada etapa grava no command buffer do quadro. Medindo a GPU, ganha um envio próprio
+    // (com fence) e a CPU espera: o tempo da espera é o da etapa na GPU.
+    const bool timing = gpuTiming_ && profiler::active();
+    if (timing) {
+        SDL_WaitForGPUIdle(device_.handle()); // começa com a GPU parada
+    }
+    const auto stage = [&](const char* name, auto&& record) {
+        IZI_PROFILE(name);
+        if (!timing) {
+            record(cmd);
+            return;
+        }
+        SDL_GPUCommandBuffer* own = SDL_AcquireGPUCommandBuffer(device_.handle());
+        if (!own) {
+            record(cmd);
+            return;
+        }
+        record(own);
+        const auto start = std::chrono::steady_clock::now();
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(own);
+        if (fence) {
+            SDL_WaitForGPUFences(device_.handle(), true, &fence, 1);
+            SDL_ReleaseGPUFence(device_.handle(), fence);
+            profiler::addGpu(name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+    };
 
     const bool sunShadows = env.shadows && env.sunIntensity > 0.0f;
     glm::mat4 lightViewProjection{1.0f};
     if (sunShadows) {
         lightViewProjection = computeLightViewProjection(env, camera, target.aspect());
-        renderShadows(cmd, lightViewProjection);
+        stage("Sombras do sol", [&](SDL_GPUCommandBuffer* c) { renderShadows(c, lightViewProjection); });
     }
     assignShadowTiles(env, camera);
-    renderLocalShadows(cmd);
-    renderScene(cmd, env, camera, viewProjection, lightViewProjection, sunShadows);
-    if (env.volumetricFog && volumetricSupported_ && env.volumetricDensity > 0.0f) {
-        renderVolumetrics(cmd, env, camera, viewProjection, lightViewProjection, sunShadows);
+    if (!shadowTiles_.empty()) {
+        stage("Sombras das luzes", [&](SDL_GPUCommandBuffer* c) { renderLocalShadows(c); });
     }
-    renderBloom(cmd);
-    renderComposite(cmd, target, env);
+    stage("Cena (materiais e céu)", [&](SDL_GPUCommandBuffer* c) {
+        renderScene(c, env, camera, viewProjection, lightViewProjection, sunShadows);
+    });
+    if (env.volumetricFog && volumetricSupported_ && env.volumetricDensity > 0.0f) {
+        stage("Névoa volumétrica", [&](SDL_GPUCommandBuffer* c) {
+            renderVolumetrics(c, env, camera, viewProjection, lightViewProjection, sunShadows);
+        });
+    }
+    stage("Bloom", [&](SDL_GPUCommandBuffer* c) { renderBloom(c); });
+    if (target.kind() == RenderTarget::Kind::Offscreen) {
+        stage("Composição", [&](SDL_GPUCommandBuffer* c) { renderComposite(c, target, env); });
+    } else {
+        IZI_PROFILE("Composição");
+        renderComposite(cmd, target, env); // a janela pertence ao command buffer do quadro
+    }
+    profiler::counter("Objetos desenhados", stats_.drawCalls);
+    profiler::counter("Objetos fora da câmera", stats_.culled);
+    profiler::counter("Objetos nas sombras", stats_.shadowDrawCalls);
+    profiler::counter("Luzes", stats_.pointLights);
 }
 
 void SceneRenderer::fadeOccluders(const CameraData& camera) {

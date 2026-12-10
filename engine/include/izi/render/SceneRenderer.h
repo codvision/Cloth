@@ -63,6 +63,12 @@ public:
 
     const RenderStats& stats() const { return stats_; }
 
+    // Mede o tempo de cada etapa na GPU (vai para o profiler). Cada etapa vira um envio
+    // separado e a CPU espera a GPU terminar: o quadro fica mais lento enquanto estiver
+    // ligado. A composição na tela (quando o destino é a janela) não é medida à parte.
+    void setGpuTiming(bool enabled) { gpuTiming_ = enabled; }
+    bool gpuTiming() const { return gpuTiming_; }
+
 private:
     struct DrawItem {
         const GpuMeshPart* part;
@@ -183,6 +189,7 @@ private:
     std::size_t paletteCount_ = 0;
     std::vector<PointLight> lights_;
     RenderStats stats_;
+    bool gpuTiming_ = false;
 };
 
 } // namespace izi

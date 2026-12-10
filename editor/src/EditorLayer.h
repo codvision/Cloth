@@ -53,6 +53,7 @@ private:
     CodePanel code_;
     ControlsPanel controls_;
     AnimationPanel animation_;
+    ProfilerPanel profiler_;
 
     bool showHierarchy_ = true;
     bool showInspector_ = true;
@@ -62,6 +63,7 @@ private:
     bool showCode_ = false;
     bool showControls_ = false;
     bool showAnimation_ = false;
+    bool showProfiler_ = false;
     std::filesystem::path startPath_;
     bool resetLayout_ = false;
     bool openShortcuts_ = false;

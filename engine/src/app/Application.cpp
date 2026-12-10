@@ -2,6 +2,7 @@
 
 #include "izi/audio/AudioDevice.h"
 #include "izi/core/Log.h"
+#include "izi/core/Profiler.h"
 #include "izi/platform/Window.h"
 #include "izi/render/RenderDevice.h"
 
@@ -88,8 +89,10 @@ void Application::mainLoop() {
 
     running_ = true;
     while (running_) {
+        profiler::beginFrame();
         input_.beginFrame();
         SDL_Event event;
+        profiler::beginZone("Eventos");
         while (SDL_PollEvent(&event)) {
             input_.handleEvent(event);
             for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
@@ -101,6 +104,7 @@ void Application::mainLoop() {
                 requestQuit();
             }
         }
+        profiler::endZone();
         if (!running_) {
             break;
         }
@@ -111,12 +115,16 @@ void Application::mainLoop() {
         previous = now;
         const auto dt = static_cast<float>(frameDt);
 
-        for (auto& layer : layers_) {
-            layer->onUpdate(dt);
+        {
+            IZI_PROFILE("Atualizar");
+            for (auto& layer : layers_) {
+                layer->onUpdate(dt);
+            }
         }
 
         accumulator += frameDt;
         while (accumulator >= fixedDt) {
+            IZI_PROFILE("Passo fixo");
             for (auto& layer : layers_) {
                 layer->onFixedUpdate(static_cast<float>(fixedDt));
             }
@@ -124,8 +132,11 @@ void Application::mainLoop() {
         }
 
         const auto alpha = static_cast<float>(accumulator / fixedDt);
-        for (auto& layer : layers_) {
-            layer->onLateUpdate(dt, alpha);
+        {
+            IZI_PROFILE("Atualizar (fim)");
+            for (auto& layer : layers_) {
+                layer->onLateUpdate(dt, alpha);
+            }
         }
 
         renderFrame();
@@ -143,18 +154,26 @@ void Application::renderFrame() {
     frame.commandBuffer = commandBuffer;
     Uint32 width = 0;
     Uint32 height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, window_->handle(), &frame.swapchain,
-                                               &width, &height)) {
-        log::error("SDL_WaitAndAcquireGPUSwapchainTexture: {}", SDL_GetError());
+    {
+        // Fica aqui enquanto a GPU termina quadros anteriores ou espera o vsync.
+        IZI_PROFILE("Esperar GPU e vsync");
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, window_->handle(), &frame.swapchain,
+                                                   &width, &height)) {
+            log::error("SDL_WaitAndAcquireGPUSwapchainTexture: {}", SDL_GetError());
+        }
     }
     frame.swapchainSize = {width, height};
 
     if (frame.swapchain) {
+        IZI_PROFILE("Desenhar");
         for (auto& layer : layers_) {
             layer->onRender(frame);
         }
     }
-    SDL_SubmitGPUCommandBuffer(commandBuffer);
+    {
+        IZI_PROFILE("Enviar à GPU");
+        SDL_SubmitGPUCommandBuffer(commandBuffer);
+    }
 
     if (!frame.swapchain) {
         SDL_Delay(16); // janela minimizada: não gasta CPU à toa

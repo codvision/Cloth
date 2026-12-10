@@ -93,7 +93,10 @@ bool EditorLayer::onQuitRequested() {
 // Simulação: só roda no modo de jogo
 // ---------------------------------------------------------------------------
 void EditorLayer::onUpdate(float dt) {
-    editor_->updateAudio(dt);
+    {
+        IZI_PROFILE("Áudio");
+        editor_->updateAudio(dt);
+    }
     app().input().setMap(editor_->inputMap()); // controles do projeto (Janela > Controles do jogo)
     if (editor_->mode() != Mode::Play) {
         return;
@@ -123,12 +126,19 @@ void EditorLayer::onLateUpdate(float dt, float alpha) {
 // ---------------------------------------------------------------------------
 void EditorLayer::onRender(FrameContext& frame) {
     viewport_->prepare();
-    imgui_->beginFrame();
-    editor_->beginFrame();
-    handleShortcuts();
-    drawInterface();
-    viewport_->render(frame.commandBuffer, *editor_); // cena -> textura do viewport
-    imgui_->render(frame);                            // interface -> janela
+    {
+        IZI_PROFILE("Interface do editor");
+        imgui_->beginFrame();
+        editor_->beginFrame();
+        handleShortcuts();
+        drawInterface();
+    }
+    {
+        IZI_PROFILE("Cena");
+        viewport_->render(frame.commandBuffer, *editor_); // cena -> textura do viewport
+    }
+    IZI_PROFILE("Interface (GPU)");
+    imgui_->render(frame); // interface -> janela
 }
 
 void EditorLayer::drawInterface() {
@@ -147,6 +157,9 @@ void EditorLayer::drawInterface() {
     if (editor_->consumeAnimationWindowRequest()) {
         showAnimation_ = true;
         ImGui::SetWindowFocus(window::kAnimation);
+    }
+    if (showProfiler_) {
+        profiler_.draw(*editor_, *sceneRenderer_, &showProfiler_);
     }
     if (showAnimation_) {
         animation_.draw(*editor_, &showAnimation_);
@@ -324,6 +337,7 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kCode, nullptr, &showCode_);
         ImGui::MenuItem(window::kControls, nullptr, &showControls_);
         ImGui::MenuItem(window::kAnimation, nullptr, &showAnimation_);
+        ImGui::MenuItem(window::kProfiler, nullptr, &showProfiler_);
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
             showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;
@@ -456,6 +470,11 @@ void EditorLayer::drawStatusBar() {
             1000.0f / std::max(ImGui::GetIO().Framerate, 1.0f), app().renderDevice().backendName());
         ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats.c_str()).x - ui::em(0.8f));
         ImGui::TextDisabled("%s", stats.c_str());
+        if (ImGui::IsItemClicked()) {
+            showProfiler_ = true;
+            ImGui::SetWindowFocus(window::kProfiler);
+        }
+        ImGui::SetItemTooltip("Clique para abrir o Profiler");
     }
     ImGui::End();
     ImGui::PopStyleColor();

@@ -86,7 +86,13 @@ public:
             window.setFullscreen(!window.isFullscreen());
         }
         const bool developer = !launch_.game.has_value();
-        const GameMenu::Result menu = menu_->update(app().input(), window, developer);
+        if (input.pressed(SDL_SCANCODE_F3)) {
+            menu_->toggleStats();
+        }
+        if (input.pressed(SDL_SCANCODE_F4) && menu_->statsVisible()) {
+            renderer_->setGpuTiming(!renderer_->gpuTiming());
+        }
+        const GameMenu::Result menu = menu_->update(app().input(), window, developer, renderer_->gpuTiming());
         if (menu.quit) {
             app().quit();
             return;

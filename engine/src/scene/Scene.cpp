@@ -1,4 +1,5 @@
 #include "izi/scene/Scene.h"
+#include "izi/core/Profiler.h"
 
 #include "izi/core/Log.h"
 #include "izi/scene/Systems.h"
@@ -332,7 +333,11 @@ void Scene::update(float dt, const PlayerInput& input) {
         if (scripts_) {
             scripts_->setInput(input);
         }
-        systems::updateCharacterInput(*this, dt, input);
+        {
+            IZI_PROFILE("Personagens (entrada)");
+            systems::updateCharacterInput(*this, dt, input);
+        }
+        IZI_PROFILE("Animação");
         systems::updateAnimators(*this, dt);
     }
 }
@@ -349,12 +354,23 @@ void Scene::fixedUpdate(float dt) {
         }
     }
     if (scripts_) {
+        IZI_PROFILE("Scripts");
         scripts_->update(*this, dt); // antes da física: o que o script mexe já vale neste passo
         prepareRuntimeState();
     }
-    physics_->sync(*this, dt);
-    systems::stepCharacters(*this, dt);
-    physics_->step(*this, dt);
+    {
+        IZI_PROFILE("Física: sincronizar");
+        physics_->sync(*this, dt);
+    }
+    {
+        IZI_PROFILE("Personagens");
+        systems::stepCharacters(*this, dt);
+    }
+    {
+        IZI_PROFILE("Física: passo");
+        physics_->step(*this, dt);
+    }
+    IZI_PROFILE("Gatilhos");
     systems::updateTriggers(*this); // os scripts recebem onEnter/onExit no próximo passo
 }
 
@@ -370,6 +386,7 @@ void Scene::lateUpdate(float dt, float alpha) {
                 glm::slerp(interpolation.previousRotation, glm::quat(glm::radians(transform.rotation)), alpha);
         }
     }
+    IZI_PROFILE("Câmeras");
     systems::updateCameras(*this, dt);
 }
 

@@ -17,7 +17,7 @@ horizonte.
 |---|---|
 | **Núcleo** (`izi::core`) | Log com sinks, UUID, cena com ECS (EnTT), hierarquia pai/filho, componentes, sistemas de personagem e câmera, animação esquelética (clipes glTF, máquina de estados, eventos, IK de pés), cenas (`.izscene`) e prefabs (`.izprefab`) em JSON, leitura de modelos glTF 2.0 com texturas e skins, sons WAV/Ogg com mixer e som posicional, física 3D (Jolt: caixas, esferas, cápsulas, rampas, degraus, pilhas, plataformas móveis, juntas), câmera cinematográfica com zonas de câmera, scripts de jogo em Lua com recarga automática, projetos. Não depende de janela nem de GPU e é testado sem tela. |
 | **Engine** (`izi::engine`) | Aplicação com camadas, laço com passo fixo de 60 Hz e interpolação, janela (SDL3), entrada e o renderizador Vulkan (SDL3 GPU). O renderizador tem PBR (metal/rugosidade, mapas de cor, normal, AO e emissão), luzes pontuais e spots, skinning na GPU, sombras do sol ajustadas à câmera, sombras das luzes pontuais e spots, névoa volumétrica com feixes de luz, céu, névoa atmosférica, HDR, bloom, ACES, vinheta e FXAA. Inclui um gerenciador de assets com recarga automática e a saída de áudio. |
-| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console, navegador de assets (com prévia de sons) e editor de código Lua com realce, erros na linha e autocompletar da API. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5), salvar/abrir cenas e exportar o jogo pronto para distribuir. |
+| **Editor** (`iziengine-editor`) | Interface em português com tema escuro. Viewport 3D com gizmos, hierarquia em árvore (arrastar para mudar o pai), inspetor com materiais, ambiente, console, navegador de assets (com prévia de sons) e editor de código Lua com realce, erros na linha e autocompletar da API. Tem desfazer/refazer, copiar/colar, prefabs, importação de modelos, testar a fase dentro do editor (F5), profiler de CPU e GPU, salvar/abrir cenas e exportar o jogo pronto para distribuir. |
 | **Player** (`iziengine-player`) | Roda uma cena `.izscene` como jogo, com os modelos do projeto dela. É também o executável dos jogos exportados. |
 | **Testes** (`izi_tests`) | Testes do núcleo: UUID, cena, hierarquia, prefabs, serialização, física (personagem 3D, rampas, degraus, empurrar, pilhas, juntas), scripts, exportação, câmera, geometria, modelos glTF, animação, áudio. |
 
@@ -188,6 +188,11 @@ meu_jogo/
   transições com condições, parâmetros (como `atacar`, disparado por
   `e:triggerAnim("atacar")`) e eventos que chamam `onAnimationEvent` no script. Ligue
   **IK de pés** para os pés acompanharem degraus e rampas.
+- **Desempenho.** **Janela → Profiler** (ou um clique no FPS da barra de status) mostra
+  o tempo de cada parte do quadro: scripts por arquivo, física, animação, sombras, cena.
+  Clique numa barra do gráfico para examinar um quadro lento. **Medir GPU por etapa** diz
+  quanto cada etapa do desenho custa na placa de vídeo. **Salvar captura** grava os últimos
+  quadros em `perfil/`, para abrir em [ui.perfetto.dev](https://ui.perfetto.dev).
 - **Sons.** O componente **Som** toca um arquivo ao começar o jogo.
   - *Posicional* (o padrão): o volume cai com a distância e o som vai para o lado em que
     está. Na cena, o círculo cheio marca a distância de volume total e o tracejado, o
@@ -216,14 +221,15 @@ exportar/Meu Jogo-linux/
 - Escolha o nome, a cena inicial, tela cheia ou janela e a pasta de destino. As escolhas
   ficam salvas no `projeto.izproject`.
 - A cena aberta é salva antes, se tiver alterações.
-- Não vão para o jogo: pastas ocultas (`.git`), `build/`, `exportar/` e arquivos de
+- Não vão para o jogo: pastas ocultas (`.git`), `build/`, `exportar/`, `perfil/` e arquivos de
   trabalho como `.blend`, `.psd` e `.kra`.
 - Assets que as cenas usam mas não existem aparecem como avisos no fim.
 - Exportar de novo na mesma pasta substitui a exportação anterior. Uma pasta com outros
   arquivos é recusada, para nada ser apagado por engano.
 - **Jogar** abre o jogo exportado como um jogador abriria. No jogo, F11 ou Alt+Enter
   alternam a tela cheia. **Esc** (ou **Start** no controle) abre o menu de pausa:
-  continuar, **Controles**, tela cheia e sair.
+  continuar, **Controles**, tela cheia e sair. **F3** mostra o FPS e o tempo de cada parte
+  do jogo, e **F4** mede também a GPU por etapa.
 - Em **Controles**, quem joga escolhe uma ação e aperta a tecla ou o botão novo. A troca
   fica salva no computador do jogador (`%APPDATA%\IziEngine\<jogo>\preferencias.json`),
   não na pasta do jogo, e **Restaurar padrão** volta ao que o projeto definiu.

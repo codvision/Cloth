@@ -1,5 +1,7 @@
 #include "GameMenu.h"
 
+#include <izi/core/Profiler.h>
+
 #include <izi/app/Input.h>
 #include <izi/app/Layer.h>
 #include <izi/core/Log.h>
@@ -13,6 +15,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <string_view>
+#include <vector>
 #include <fstream>
 #include <utility>
 
@@ -181,7 +185,7 @@ void GameMenu::finishCapture(izi::Input& input) {
     setNavigation(true);
 }
 
-GameMenu::Result GameMenu::update(izi::Input& input, izi::Window& window, bool developer) {
+GameMenu::Result GameMenu::update(izi::Input& input, izi::Window& window, bool developer, bool gpuTiming) {
     Result result;
     drew_ = false;
     const bool toggle = input.pressed(SDL_SCANCODE_ESCAPE) || input.pressed(SDL_GAMEPAD_BUTTON_START);
@@ -205,29 +209,34 @@ GameMenu::Result GameMenu::update(izi::Input& input, izi::Window& window, bool d
         page_ = Page::Main; // B / Círculo volta
         focusFirst_ = true;
     }
-    if (!open_) {
+    if (!open_ && !stats_) {
         return result;
     }
-    result.paused = true;
+    result.paused = open_;
 
     ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::GetBackgroundDrawList()->AddRectFilled(viewport->Pos,
-                                                  {viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y},
-                                                  IM_COL32(0, 0, 0, 140));
-    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
-    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##menu", nullptr, kFlags)) {
-        if (page_ == Page::Main) {
-            drawMain(window, developer, result);
-        } else {
-            drawControls();
-        }
+    if (stats_) {
+        drawStats(gpuTiming);
     }
-    ImGui::End();
+    if (open_) {
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        ImGui::GetBackgroundDrawList()->AddRectFilled(
+            viewport->Pos, {viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y},
+            IM_COL32(0, 0, 0, 140));
+        ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
+        constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+        if (ImGui::Begin("##menu", nullptr, kFlags)) {
+            if (page_ == Page::Main) {
+                drawMain(window, developer, result);
+            } else {
+                drawControls();
+            }
+        }
+        ImGui::End();
+    }
     ImGui::Render();
     drew_ = true;
     return result; // fechou agora ("Continuar"): este quadro ainda é de menu, o A não pula
@@ -327,6 +336,62 @@ void GameMenu::drawControls() {
         page_ = Page::Main;
         focusFirst_ = true;
     }
+}
+
+void GameMenu::drawStats(bool gpuTiming) {
+    namespace profiler = izi::profiler;
+    constexpr std::size_t kFrames = 60;
+    const auto& frames = profiler::history();
+    ImGui::SetNextWindowPos({8.0f, 8.0f}, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.72f);
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                                        ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##desempenho", nullptr, kFlags) && !frames.empty()) {
+        const profiler::FrameStats stats = profiler::frameStats(frames, kFrames);
+        ImGui::Text("%.0f FPS   %.2f ms", 1000.0 / std::max(stats.averageMs, 0.001), stats.averageMs);
+        ImGui::TextDisabled("1%% mais lentos %.2f ms   máx %.2f ms", stats.worstPercentMs, stats.maxMs);
+        ImGui::Separator();
+        for (const profiler::ZoneSummary& zone : profiler::averageZones(frames, kFrames)) {
+            if (zone.depth > 1 || zone.ms < 0.05) {
+                continue;
+            }
+            ImGui::TextUnformatted(std::string(static_cast<std::size_t>(zone.depth) * 2, ' ').append(zone.name).c_str());
+            ImGui::SameLine(ImGui::GetFontSize() * 13.0f);
+            ImGui::Text("%6.2f ms", zone.ms);
+        }
+        ImGui::Separator();
+        if (!gpuTiming) {
+            ImGui::TextDisabled("F4: medir a GPU por etapa");
+        } else {
+            std::vector<profiler::GpuPass> passes;
+            std::size_t measured = 0;
+            for (std::size_t i = frames.size() > kFrames ? frames.size() - kFrames : 0; i < frames.size(); ++i) {
+                if (frames[i].gpu.empty()) {
+                    continue;
+                }
+                ++measured;
+                for (const profiler::GpuPass& pass : frames[i].gpu) {
+                    auto it = std::find_if(passes.begin(), passes.end(), [&](const profiler::GpuPass& p) {
+                        return std::string_view(p.name) == pass.name;
+                    });
+                    if (it == passes.end()) {
+                        passes.push_back({pass.name, 0.0});
+                        it = passes.end() - 1;
+                    }
+                    it->ms += pass.ms;
+                }
+            }
+            ImGui::TextUnformatted("GPU (F4 desliga)");
+            for (const profiler::GpuPass& pass : passes) {
+                ImGui::TextUnformatted((std::string("  ") + pass.name).c_str());
+                ImGui::SameLine(ImGui::GetFontSize() * 13.0f);
+                ImGui::Text("%6.2f ms", pass.ms / static_cast<double>(std::max<std::size_t>(measured, 1)));
+            }
+        }
+    }
+    ImGui::End();
 }
 
 void GameMenu::render(const izi::FrameContext& frame) {

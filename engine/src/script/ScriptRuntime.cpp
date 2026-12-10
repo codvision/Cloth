@@ -1,5 +1,7 @@
 #include "izi/script/ScriptRuntime.h"
 
+#include "izi/core/Profiler.h"
+
 #include "ScriptInternal.h"
 
 #include "izi/core/Log.h"
@@ -171,6 +173,7 @@ void createInstance(State& state, entt::entity handle, const ScriptComponent& co
     Instance instance;
     instance.id = id;
     instance.path = component.path;
+    instance.profileName = profiler::intern(component.path);
     Module& module = ensureModule(state, component.path);
     if (!module.loaded) {
         instance.failed = true;
@@ -682,14 +685,21 @@ void ScriptRuntime::update(Scene& scene, float dt) {
         }
     }
     // --- eventos da física (toques e gatilhos), depois update e corrotinas
-    script::dispatchEvents(state, scene);
+    {
+        IZI_PROFILE("Eventos");
+        script::dispatchEvents(state, scene);
+    }
     for (const entt::entity handle : order) {
         const auto it = state.instances.find(handle);
         if (it != state.instances.end() && it->second.started) {
+            IZI_PROFILE(it->second.profileName);
             script::callMethod(state, handle, it->second, "update", script::Argument::of(static_cast<double>(dt)));
         }
     }
-    script::runCoroutines(state);
+    {
+        IZI_PROFILE("Corrotinas");
+        script::runCoroutines(state);
+    }
 
     script::processDestroyQueue(state, scene);
     state.jumpPressed = false;
