@@ -6,6 +6,7 @@
 
 #include <izi/app/Layer.h>
 #include <izi/render/SceneRenderer.h>
+#include <izi/render/ShaderReloader.h>
 
 #include <filesystem>
 #include <memory>
@@ -34,6 +35,7 @@ private:
     void drawMenuBar();
     void drawToolbar();
     void drawStatusBar();
+    void reloadShaders();
     void drawDockspace();
     void buildDefaultLayout(unsigned int dockspaceId);
     void drawModals();
@@ -44,6 +46,7 @@ private:
     std::unique_ptr<Editor> editor_;
     std::unique_ptr<ImGuiSystem> imgui_;
     std::unique_ptr<SceneRenderer> sceneRenderer_;
+    std::unique_ptr<ShaderReloader> shaders_;
     std::unique_ptr<ViewportPanel> viewport_;
     HierarchyPanel hierarchy_;
     InspectorPanel inspector_;

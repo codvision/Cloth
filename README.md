@@ -193,6 +193,10 @@ meu_jogo/
   Clique numa barra do gráfico para examinar um quadro lento. **Medir GPU por etapa** diz
   quanto cada etapa do desenho custa na placa de vídeo. **Salvar captura** grava os últimos
   quadros em `perfil/`, para abrir em [ui.perfetto.dev](https://ui.perfetto.dev).
+- **Shaders.** Com a engine compilada da fonte, salvar um arquivo em `engine/shaders`
+  recompila e aplica o shader na hora, sem fechar o editor. Um erro aparece no Console e
+  na barra de status, e o shader anterior continua em uso até a correção.
+  **Executar → Recompilar shaders** (Ctrl+Shift+R) refaz todos.
 - **Sons.** O componente **Som** toca um arquivo ao começar o jogo.
   - *Posicional* (o padrão): o volume cai com a distância e o som vai para o lado em que
     está. Na cena, o círculo cheio marca a distância de volume total e o tracejado, o

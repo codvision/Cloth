@@ -36,6 +36,7 @@ add_library(izi_core STATIC
     src/scene/systems/CameraSystem.cpp
     src/scene/systems/CharacterSystem.cpp
     src/scene/systems/TriggerSystem.cpp
+    src/render/ShaderSources.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
@@ -62,6 +63,7 @@ add_library(izi_engine STATIC
     src/render/RenderDevice.cpp
     src/render/RenderTarget.cpp
     src/render/SceneRenderer.cpp
+    src/render/ShaderReloader.cpp
 )
 add_library(izi::engine ALIAS izi_engine)
 target_include_directories(izi_engine PUBLIC include)
@@ -83,3 +85,14 @@ izi_compile_shaders(izi_engine
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fxaa.frag)
+
+# Recarga de shaders (ShaderReloader): onde estão os fontes e qual compilador usar.
+# Numa cópia da engine sem esses caminhos (o jogo exportado), a recarga fica desligada.
+set(_izi_glslc 0)
+if(_izi_shader_style STREQUAL "glslc")
+    set(_izi_glslc 1)
+endif()
+target_compile_definitions(izi_engine PRIVATE
+    IZI_SHADER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+    IZI_SHADER_COMPILER="${_izi_shader_compiler}"
+    IZI_SHADER_GLSLC=${_izi_glslc})

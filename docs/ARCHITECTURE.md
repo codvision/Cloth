@@ -688,6 +688,28 @@ compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
 | Vértice | `set = 0` | `set = 1` |
 | Fragmento | `set = 2` | `set = 3` |
 
+### Recarregar shaders
+
+Os shaders ficam em `engine/shaders` (GLSL) e são compilados para SPIR-V em
+`bin/shaders` na hora do build. O `ShaderReloader` (`render/ShaderReloader.h`) deixa
+mudá-los com a engine aberta:
+
+1. A cada 0,4 s, ele vê a data dos `.vert`, `.frag` e `.glsl`. Uma mudança espera 0,2 s
+   sem novas gravações, porque muitos editores salvam em mais de um passo.
+2. `shaders::stagesAffectedBy` acha os estágios afetados seguindo os `#include`. Mudar
+   `common.glsl` recompila todos que o usam, direta ou indiretamente.
+3. O compilador do build (glslangValidator ou glslc) roda num processo à parte
+   (`SDL_CreateProcess`), fora da thread principal, e grava `x.frag.spv.novo`.
+4. Os que compilaram trocam o `.spv`. `SceneRenderer::reloadPipelines` cria todos os
+   pipelines de novo; se algum falhar, os antigos continuam.
+5. Um erro não troca nada. A mensagem (`lit.frag:42: 'foo' : undeclared identifier`)
+   vai para o Console, e a barra de status do editor fica vermelha até ser corrigido.
+
+O editor recarrega sozinho. **Executar → Recompilar shaders** (Ctrl+Shift+R) refaz
+todos. O player recarrega em modo de desenvolvimento (aberto com uma cena). A pasta dos
+fontes e o compilador são gravados no build. Numa cópia sem eles, como o jogo exportado,
+a recarga fica desligada e o menu diz o motivo.
+
 ## Profiler
 
 `core/Profiler.h` mede o tempo de CPU por zonas. `IZI_PROFILE("Nome")` abre uma zona que
@@ -802,5 +824,6 @@ da GPU.
 
 ### Fase 6: Produção
 - [x] Profiler de CPU e GPU no editor (e painel F3 no jogo)
+- [x] Recarregar shaders com a engine aberta (erro mantém a versão anterior)
 - [x] Empacotamento de builds do jogo (Arquivo → Exportar jogo)
 - [x] Build para Windows 10/11 (MSVC, no CI)

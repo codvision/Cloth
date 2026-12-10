@@ -12,6 +12,7 @@
 #include "GameMenu.h"
 
 #include <izi/Izi.h>
+#include <izi/render/ShaderReloader.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h> // no Windows, cria o WinMain que chama o main()
@@ -56,6 +57,9 @@ public:
 
     void onAttach() override {
         renderer_ = std::make_unique<izi::SceneRenderer>(app().renderDevice());
+        if (!launch_.game) { // modo de desenvolvimento: shaders recarregam ao salvar
+            shaders_ = std::make_unique<izi::ShaderReloader>();
+        }
         izi::AssetManager& assets = app().renderDevice().assets();
         audio_ = std::make_unique<izi::SceneAudio>(
             app().audio().mixer(), [&assets](const std::string& path) { return assets.audioClip(path); });
@@ -75,6 +79,7 @@ public:
         menu_.reset();
         audio_.reset();
         target_.reset();
+        shaders_.reset();
         renderer_.reset();
     }
 
@@ -103,6 +108,12 @@ public:
         }
         app().input().setMap(menu_->map()); // controles do projeto + trocas do jogador
         app().renderDevice().assets().checkForChanges(); // modelos editados aparecem na hora
+        if (shaders_ && shaders_->poll()) {
+            std::string error;
+            if (!renderer_->reloadPipelines(&error)) {
+                izi::log::error("Shaders novos não foram aceitos pela GPU: {}", error);
+            }
+        }
         if (paused_) {
             return;
         }
@@ -173,6 +184,7 @@ private:
     std::filesystem::path scenePath_;
     izi::Scene scene_;
     std::unique_ptr<izi::SceneRenderer> renderer_;
+    std::unique_ptr<izi::ShaderReloader> shaders_;
     std::unique_ptr<izi::RenderTarget> target_;
     std::unique_ptr<izi::SceneAudio> audio_;
     std::unique_ptr<GameMenu> menu_;

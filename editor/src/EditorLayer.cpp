@@ -5,6 +5,8 @@
 
 #include <izi/app/Application.h>
 #include <izi/audio/AudioDevice.h>
+#include <izi/core/Log.h>
+#include <izi/core/Profiler.h>
 #include <izi/core/Text.h>
 #include <izi/render/RenderDevice.h>
 
@@ -13,6 +15,7 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
+#include <algorithm>
 #include <format>
 
 namespace izi::editor {
@@ -42,6 +45,7 @@ void EditorLayer::onAttach() {
     editor_ = std::make_unique<Editor>(app());
     imgui_ = std::make_unique<ImGuiSystem>(app().window(), device);
     sceneRenderer_ = std::make_unique<SceneRenderer>(device);
+    shaders_ = std::make_unique<ShaderReloader>();
     viewport_ = std::make_unique<ViewportPanel>(device, *sceneRenderer_);
     if (!startPath_.empty()) {
         if (std::filesystem::is_directory(startPath_)) {
@@ -70,6 +74,7 @@ void EditorLayer::onAttach() {
 
 void EditorLayer::onDetach() {
     viewport_.reset();
+    shaders_.reset();
     sceneRenderer_.reset();
     imgui_.reset();
     editor_.reset();
@@ -92,7 +97,19 @@ bool EditorLayer::onQuitRequested() {
 // ---------------------------------------------------------------------------
 // Simulação: só roda no modo de jogo
 // ---------------------------------------------------------------------------
+void EditorLayer::reloadShaders() {
+    std::string error;
+    if (sceneRenderer_->reloadPipelines(&error)) {
+        log::info("Pipelines recriados com os shaders novos");
+    } else {
+        log::error("Shaders novos não foram aceitos pela GPU: {}", error);
+    }
+}
+
 void EditorLayer::onUpdate(float dt) {
+    if (shaders_->poll()) {
+        reloadShaders();
+    }
     {
         IZI_PROFILE("Áudio");
         editor_->updateAudio(dt);
@@ -198,6 +215,9 @@ void EditorLayer::handleShortcuts() {
     }
     if (ImGui::Shortcut(ImGuiKey_F6, global)) ed.togglePause();
     if (ImGui::Shortcut(ImGuiKey_F7, global)) ed.stepFrame();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_R, global) && shaders_->available()) {
+        shaders_->requestAll();
+    }
 
     if (ed.mode() == Mode::Edit && !ImGui::GetIO().WantTextInput) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global)) ed.duplicateSelected();
@@ -326,6 +346,17 @@ void EditorLayer::drawMenuBar() {
             ed.togglePause();
         }
         if (ImGui::MenuItem("Avançar um passo", "F7")) ed.stepFrame();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Recompilar shaders", "Ctrl+Shift+R", false, shaders_->available() && !shaders_->busy())) {
+            shaders_->requestAll();
+        }
+        if (!shaders_->available()) {
+            ImGui::SetItemTooltip("Indisponível: %s.", shaders_->unavailableReason().c_str());
+        } else {
+            ImGui::SetItemTooltip("Os shaders já recarregam sozinhos ao salvar um arquivo em\n%s.\n"
+                                  "Isto recompila todos de uma vez.",
+                                  shaders_->sourceDir().string().c_str());
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Janela")) {
@@ -457,6 +488,21 @@ void EditorLayer::drawStatusBar() {
         if (ed.isDirty()) {
             ImGui::SameLine();
             ImGui::TextColored(theme::kWarning, "• não salvo");
+        }
+        // Shader com erro: o jogo segue com a versão anterior, mas avisa até ser corrigido.
+        const auto& diagnostics = shaders_->diagnostics();
+        const auto firstError = std::find_if(diagnostics.begin(), diagnostics.end(),
+                                             [](const shaders::Diagnostic& d) { return d.error; });
+        if (firstError != diagnostics.end()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextColored(theme::kError, "Erro no shader %s:%d", firstError->file.c_str(), firstError->line);
+            ImGui::SetItemTooltip("%s\n\nA versão anterior continua em uso. Detalhes no Console.",
+                                  firstError->message.c_str());
+        } else if (shaders_->busy()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("| compilando shaders...");
         }
 
         // Estatísticas à direita

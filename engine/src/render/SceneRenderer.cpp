@@ -164,7 +164,7 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
     }
 
     createShadowResources();
-    createPipelines();
+    createPipelines(pipelines_);
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -173,15 +173,7 @@ SceneRenderer::~SceneRenderer() {
     releaseFrameTextures();
     releaseTexture(gpu, shadowMap_);
     releaseTexture(gpu, localShadowAtlas_);
-    for (SDL_GPUGraphicsPipeline* pipeline :
-         {shadowPipeline_, shadowSkinnedPipeline_, litPipeline_, litDoubleSidedPipeline_,
-          litSkinnedPipeline_, litSkinnedDoubleSidedPipeline_, skyPipeline_, volumetricPipeline_,
-          volumetricApplyPipeline_, bloomDownPipeline_,
-          bloomUpPipeline_, compositePipeline_, fxaaPipeline_}) {
-        if (pipeline) {
-            SDL_ReleaseGPUGraphicsPipeline(gpu, pipeline);
-        }
-    }
+    releasePipelines(pipelines_);
     for (SDL_GPUSampler* sampler : {linearSampler_, shadowSampler_, materialSampler_, nearestSampler_}) {
         if (sampler) {
             SDL_ReleaseGPUSampler(gpu, sampler);
@@ -241,7 +233,7 @@ void SceneRenderer::createShadowResources() {
     }
 }
 
-void SceneRenderer::createPipelines() {
+void SceneRenderer::createPipelines(Pipelines& out) {
     SDL_GPUDevice* gpu = device_.handle();
 
     struct Shaders {
@@ -250,9 +242,13 @@ void SceneRenderer::createPipelines() {
     };
     auto load = [&](const char* vs, std::uint32_t vsUniforms, const char* fs,
                     std::uint32_t fsUniforms, std::uint32_t fsSamplers) {
-        return Shaders{device_.loadShader(vs, SDL_GPU_SHADERSTAGE_VERTEX, vsUniforms),
-                       device_.loadShader(fs, SDL_GPU_SHADERSTAGE_FRAGMENT, fsUniforms,
-                                          fsSamplers)};
+        SDL_GPUShader* vertex = device_.loadShader(vs, SDL_GPU_SHADERSTAGE_VERTEX, vsUniforms);
+        try {
+            return Shaders{vertex, device_.loadShader(fs, SDL_GPU_SHADERSTAGE_FRAGMENT, fsUniforms, fsSamplers)};
+        } catch (...) {
+            SDL_ReleaseGPUShader(gpu, vertex);
+            throw;
+        }
     };
     auto build = [&](SDL_GPUGraphicsPipelineCreateInfo& info, Shaders shaders,
                      const char* name) {
@@ -309,14 +305,14 @@ void SceneRenderer::createPipelines() {
         info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
         info.target_info.depth_stencil_format = format(shadowFormat_);
         info.target_info.has_depth_stencil_target = true;
-        shadowPipeline_ =
+        out.shadow =
             build(info, load("shadow.vert.spv", 1, "shadow.frag.spv", 0, 0), "de sombra");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = shadowSkinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 3;
-        shadowSkinnedPipeline_ = build(
+        out.shadowSkinned = build(
             info, load("shadow_skinned.vert.spv", 2, "shadow.frag.spv", 0, 0), "de sombra com skin");
     }
 
@@ -339,14 +335,14 @@ void SceneRenderer::createPipelines() {
         info.target_info.num_color_targets = 1;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
-        (doubleSided ? litDoubleSidedPipeline_ : litPipeline_) =
+        (doubleSided ? out.litDoubleSided : out.lit) =
             build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 7), "PBR");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
-        (doubleSided ? litSkinnedDoubleSidedPipeline_ : litSkinnedPipeline_) =
+        (doubleSided ? out.litSkinnedDoubleSided : out.litSkinned) =
             build(info, load("lit_skinned.vert.spv", 2, "lit.frag.spv", 2, 7), "PBR com skin");
     }
 
@@ -361,7 +357,7 @@ void SceneRenderer::createPipelines() {
         info.target_info.num_color_targets = 1;
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
-        skyPipeline_ = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 0), "do céu");
+        out.sky = build(info, load("fullscreen.vert.spv", 0, "sky.frag.spv", 1, 0), "do céu");
     }
 
     // 4. Pós-processamento: triângulos de tela cheia.
@@ -385,7 +381,7 @@ void SceneRenderer::createPipelines() {
         return build(info, load("fullscreen.vert.spv", 0, fragment, 1, samplers), name);
     };
     if (volumetricSupported_) {
-        volumetricPipeline_ = fullscreen("volumetric.frag.spv", 3, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false,
+        out.volumetric = fullscreen("volumetric.frag.spv", 3, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false,
                                          "da névoa volumétrica");
         // Sobre a cena: destino * transmitância (alfa da névoa) + luz espalhada.
         SDL_GPUColorTargetDescription target{};
@@ -401,16 +397,44 @@ void SceneRenderer::createPipelines() {
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
-        volumetricApplyPipeline_ = build(info, load("fullscreen.vert.spv", 0, "volumetric_apply.frag.spv", 1, 2),
+        out.volumetricApply = build(info, load("fullscreen.vert.spv", 0, "volumetric_apply.frag.spv", 1, 2),
                                          "de aplicar a névoa volumétrica");
     }
-    bloomDownPipeline_ =
+    out.bloomDown =
         fullscreen("bloom_down.frag.spv", 1, format(hdrFormat_), false, "de bloom (redução)");
-    bloomUpPipeline_ =
+    out.bloomUp =
         fullscreen("bloom_up.frag.spv", 1, format(hdrFormat_), true, "de bloom (ampliação)");
-    compositePipeline_ =
+    out.composite =
         fullscreen("composite.frag.spv", 2, device_.colorFormat(), false, "de composição");
-    fxaaPipeline_ = fullscreen("fxaa.frag.spv", 1, device_.colorFormat(), false, "FXAA");
+    out.fxaa = fullscreen("fxaa.frag.spv", 1, device_.colorFormat(), false, "FXAA");
+}
+
+void SceneRenderer::releasePipelines(Pipelines& pipelines) {
+    SDL_GPUDevice* gpu = device_.handle();
+    for (SDL_GPUGraphicsPipeline** pipeline :
+         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
+        if (*pipeline) {
+            SDL_ReleaseGPUGraphicsPipeline(gpu, *pipeline);
+            *pipeline = nullptr;
+        }
+    }
+}
+
+bool SceneRenderer::reloadPipelines(std::string* error) {
+    Pipelines fresh;
+    try {
+        createPipelines(fresh);
+    } catch (const std::exception& e) {
+        releasePipelines(fresh); // os que chegaram a ser criados
+        if (error) {
+            *error = e.what();
+        }
+        return false;
+    }
+    device_.waitIdle(); // nenhum quadro em voo usa mais os antigos
+    releasePipelines(pipelines_);
+    pipelines_ = fresh;
+    return true;
 }
 
 void SceneRenderer::releaseFrameTextures() {
@@ -910,7 +934,7 @@ void SceneRenderer::renderShadows(SDL_GPUCommandBuffer* cmd,
         if (!item.castShadows || !frustum.intersects(item.worldBounds)) {
             continue;
         }
-        SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? shadowSkinnedPipeline_ : shadowPipeline_;
+        SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? pipelines_.shadowSkinned : pipelines_.shadow;
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound = pipeline;
@@ -964,7 +988,7 @@ void SceneRenderer::renderLocalShadows(SDL_GPUCommandBuffer* cmd) {
             if (item.worldBounds.contains(light) && std::max({size.x, size.y, size.z}) < 1.5f) {
                 continue;
             }
-            SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? shadowSkinnedPipeline_ : shadowPipeline_;
+            SDL_GPUGraphicsPipeline* pipeline = item.palette >= 0 ? pipelines_.shadowSkinned : pipelines_.shadow;
             if (pipeline != bound) {
                 SDL_BindGPUGraphicsPipeline(pass, pipeline);
                 bound = pipeline;
@@ -1045,8 +1069,8 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
             continue;
         }
         SDL_GPUGraphicsPipeline* pipeline =
-            item.palette >= 0 ? (item.doubleSided ? litSkinnedDoubleSidedPipeline_ : litSkinnedPipeline_)
-                              : (item.doubleSided ? litDoubleSidedPipeline_ : litPipeline_);
+            item.palette >= 0 ? (item.doubleSided ? pipelines_.litSkinnedDoubleSided : pipelines_.litSkinned)
+                              : (item.doubleSided ? pipelines_.litDoubleSided : pipelines_.lit);
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             SDL_PushGPUFragmentUniformData(cmd, 0, &frame, sizeof(frame));
@@ -1079,7 +1103,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(env.sunDirection(), 0.0f),
         glm::vec4(sunColor, 0.0f),
     };
-    SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);
+    SDL_BindGPUGraphicsPipeline(pass, pipelines_.sky);
     SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
@@ -1143,7 +1167,7 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
         color.store_op = SDL_GPU_STOREOP_STORE;
         color.cycle = true;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, volumetricPipeline_);
+        SDL_BindGPUGraphicsPipeline(pass, pipelines_.volumetric);
         const std::array<SDL_GPUTextureSamplerBinding, 3> inputs{
             SDL_GPUTextureSamplerBinding{frame_.depth, nearestSampler_},
             SDL_GPUTextureSamplerBinding{shadowMap_, shadowSampler_},
@@ -1160,7 +1184,7 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
         color.load_op = SDL_GPU_LOADOP_LOAD;
         color.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, volumetricApplyPipeline_);
+        SDL_BindGPUGraphicsPipeline(pass, pipelines_.volumetricApply);
         const std::array<SDL_GPUTextureSamplerBinding, 2> inputs{
             SDL_GPUTextureSamplerBinding{frame_.volume, nearestSampler_},
             SDL_GPUTextureSamplerBinding{frame_.depth, nearestSampler_}};
@@ -1182,7 +1206,7 @@ void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {
     for (std::size_t i = 0; i < frame_.bloom.size(); ++i) {
         const PostUniforms uniforms{
             glm::vec4(1.0f / glm::vec2(sourceSize), i == 0 ? 1.0f : 0.0f, 0.0f), glm::vec4(0.0f)};
-        drawFullscreen(cmd, frame_.bloom[i], bloomDownPipeline_, &source, 1, &uniforms,
+        drawFullscreen(cmd, frame_.bloom[i], pipelines_.bloomDown, &source, 1, &uniforms,
                        sizeof(uniforms), true);
         source = frame_.bloom[i];
         sourceSize = frame_.bloomSizes[i];
@@ -1191,7 +1215,7 @@ void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {
     for (std::size_t i = frame_.bloom.size() - 1; i > 0; --i) {
         const PostUniforms uniforms{glm::vec4(1.0f / glm::vec2(frame_.bloomSizes[i]), 1.0f, 0.0f),
                                     glm::vec4(0.0f)};
-        drawFullscreen(cmd, frame_.bloom[i - 1], bloomUpPipeline_, &frame_.bloom[i], 1, &uniforms,
+        drawFullscreen(cmd, frame_.bloom[i - 1], pipelines_.bloomUp, &frame_.bloom[i], 1, &uniforms,
                        sizeof(uniforms), false);
     }
 }
@@ -1209,13 +1233,13 @@ void SceneRenderer::renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& tar
         glm::vec4(1.0f / bloomLevels, 0.0f, 0.0f, 0.0f),
     };
     SDL_GPUTexture* inputs[2] = {frame_.hdr, frame_.bloom.empty() ? frame_.hdr : frame_.bloom[0]};
-    drawFullscreen(cmd, output, compositePipeline_, inputs, 2, &composite, sizeof(composite),
+    drawFullscreen(cmd, output, pipelines_.composite, inputs, 2, &composite, sizeof(composite),
                    true);
 
     if (fxaa) {
         const PostUniforms uniforms{glm::vec4(1.0f / glm::vec2(frame_.size), 0.0f, 0.0f),
                                     glm::vec4(0.0f)};
-        drawFullscreen(cmd, target.color(), fxaaPipeline_, &frame_.ldr, 1, &uniforms,
+        drawFullscreen(cmd, target.color(), pipelines_.fxaa, &frame_.ldr, 1, &uniforms,
                        sizeof(uniforms), true);
     }
 }

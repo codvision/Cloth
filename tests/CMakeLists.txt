@@ -15,6 +15,7 @@ add_executable(izi_tests
     test_physics.cpp
     test_joints.cpp
     test_profiler.cpp
+    test_shaders.cpp
     test_script.cpp
     test_package.cpp
     test_demo.cpp
@@ -35,6 +36,7 @@ add_test(NAME izi_tests COMMAND izi_tests)
 add_executable(izi_engine_tests
     main.cpp
     test_input.cpp
+    test_shader_reload.cpp
 )
 target_link_libraries(izi_engine_tests PRIVATE izi::engine doctest::doctest)
 izi_set_warnings(izi_engine_tests)

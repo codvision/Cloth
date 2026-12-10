@@ -67,9 +67,30 @@ public:
     // separado e a CPU espera a GPU terminar: o quadro fica mais lento enquanto estiver
     // ligado. A composição na tela (quando o destino é a janela) não é medida à parte.
     void setGpuTiming(bool enabled) { gpuTiming_ = enabled; }
+
+    // Lê de novo os .spv e recria os pipelines. Se algum falhar, os atuais continuam e a
+    // mensagem vai para `error`.
+    bool reloadPipelines(std::string* error = nullptr);
     bool gpuTiming() const { return gpuTiming_; }
 
 private:
+    // Recriados juntos ao recarregar os shaders (reloadPipelines).
+    struct Pipelines {
+        SDL_GPUGraphicsPipeline* shadow = nullptr;
+        SDL_GPUGraphicsPipeline* shadowSkinned = nullptr;
+        SDL_GPUGraphicsPipeline* litSkinned = nullptr;
+        SDL_GPUGraphicsPipeline* litSkinnedDoubleSided = nullptr;
+        SDL_GPUGraphicsPipeline* lit = nullptr;
+        SDL_GPUGraphicsPipeline* litDoubleSided = nullptr;
+        SDL_GPUGraphicsPipeline* sky = nullptr;
+        SDL_GPUGraphicsPipeline* volumetric = nullptr;
+        SDL_GPUGraphicsPipeline* volumetricApply = nullptr;
+        SDL_GPUGraphicsPipeline* bloomDown = nullptr;
+        SDL_GPUGraphicsPipeline* bloomUp = nullptr;
+        SDL_GPUGraphicsPipeline* composite = nullptr;
+        SDL_GPUGraphicsPipeline* fxaa = nullptr;
+    };
+
     struct DrawItem {
         const GpuMeshPart* part;
         glm::mat4 model;
@@ -110,7 +131,8 @@ private:
         std::vector<glm::uvec2> bloomSizes;
     };
 
-    void createPipelines();
+    void createPipelines(Pipelines& out);
+    void releasePipelines(Pipelines& pipelines);
     void createShadowResources();
     void ensureFrameTextures(glm::uvec2 size);
     void releaseFrameTextures();
@@ -146,19 +168,7 @@ private:
 
     RenderDevice& device_;
 
-    SDL_GPUGraphicsPipeline* shadowPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadowSkinnedPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* litSkinnedPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* litSkinnedDoubleSidedPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* litPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* litDoubleSidedPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricApplyPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* bloomDownPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* bloomUpPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* compositePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* fxaaPipeline_ = nullptr;
+    Pipelines pipelines_;
 
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUSampler* shadowSampler_ = nullptr;
