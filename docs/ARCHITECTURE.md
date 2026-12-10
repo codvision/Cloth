@@ -13,7 +13,7 @@ sem prender o jogo a ele:
 | A profundidade da cena é limitada e conhecida | Mais orçamento de GPU por pixel: materiais, volumetria, GI |
 | O nível avança ao longo de X | Streaming por segmentos em um eixo só |
 | O enquadramento conta a história | Câmera com tomadas por zona (seguir, fixa, trilho) e misturas suaves |
-| A cena é montada em camadas | Camadas para organizar, filtrar e, no futuro, profundidade de campo por camada |
+| A cena é montada em camadas | Camadas para organizar, filtrar e dosar a profundidade de campo |
 
 ## Módulos e dependências
 
@@ -694,11 +694,12 @@ Forward shading sobre a API de GPU do SDL3 (Vulkan no Windows e no Linux). Cada 
      diferença de profundidade (sem halo nas bordas). Mistura: `cena × transmitância + luz`.
    - Precisa ler a profundidade da cena e de RGBA16F. Numa GPU sem isso, ela fica
      desligada com um aviso no log.
-6. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
+6. **Profundidade de campo** (opcional; ver *Profundidade de campo*), em meia resolução.
+7. **Bloom.** Até 6 níveis. Desce com filtro de 13 amostras (com média de Karis no
    primeiro, contra vagalumes) e sobe com filtro tenda aditivo.
-7. **Composição.** Exposição, bloom, correção de cor, ACES, vinheta e gama (ver
+8. **Composição.** Exposição, bloom, correção de cor, ACES, vinheta e gama (ver
    *Correção de cor*).
-8. **FXAA.**
+9. **FXAA.**
 
 Os shaders GLSL são compilados para SPIR-V durante o build (`cmake/Shaders.cmake`) e
 compartilham `common.glsl`. Seguindo a convenção do SDL GPU:
@@ -780,6 +781,31 @@ painel mostra o erro (`SceneRenderer::colorLutError`).
 No editor: **Ambiente → Cor (color grading)**, com predefinições (Quente, Frio,
 Desbotado, Contraste forte, Preto e branco, Tóxico) que trocam os números e mantêm a LUT.
 Um `.cube` no painel Assets tem **Usar como LUT da cena** (ou Enter / clique duplo).
+
+### Profundidade de campo
+
+`Environment::depthOfField` (`izi/render/DepthOfField.h`). Pensada para 2.5D: o desfoque
+cresce com a distância do foco, como numa lente, e cada camada multiplica o seu. No
+padrão, a **Área de jogo** fica sempre nítida (multiplicador 0) e o primeiro plano, o
+fundo e o horizonte desfocam conforme a distância.
+
+- **Foco**: a distância escolhida, ou (automático) o centro do alvo da câmera. Sem alvo,
+  como na câmera do editor, onde o centro da tela cruza o plano de jogo (Y = 0).
+- **Círculo de confusão** (`dof::circleOfConfusion`): `(d − foco) / d` fora da faixa
+  nítida, de −1 (à frente) a 1 (no infinito). O `lit.frag` grava esse valor, vezes o
+  multiplicador da camada da entidade (ou do ancestral mais próximo que tem camada), no
+  alfa do HDR; o céu grava o multiplicador do horizonte.
+- **Etapas** (meia resolução): `dof_prepare` reduz a cena e converte o círculo em pixels
+  (o pixel mais à frente do bloco 2×2 decide, para as bordas nítidas não herdarem o
+  desfoque do fundo); `dof_tiles` guarda o maior raio à frente por bloco de 8×8;
+  `dof_blur` coleta 64 amostras numa espiral de Vogel com raio igual ao do pixel ou ao do
+  primeiro plano por perto; `dof_apply` mistura sobre a cena pelo alfa.
+- **Coleta**: uma amostra entra se o desfoque dela alcança o pixel; quem não alcança é
+  trocado pela cor do próprio pixel, então a proporção nas bordas fica certa. Atrás de um
+  pixel em foco, o fundo não vaza por cima dele; no primeiro plano desfocado, o fundo
+  aparece pelas bordas (o desfoque fica meio transparente, como numa lente).
+- Os raios do painel são pixels numa tela de 1080 linhas (até 32) e escalam com a
+  resolução. Precisa do HDR em RGBA16F; sem ele, fica desligada com um aviso no painel.
 
 ### Recarregar shaders
 
@@ -894,7 +920,8 @@ da GPU.
 - [ ] Iluminação global: light probes pré-calculadas, depois DDGI
 - [x] HDR, bloom, ACES, vinheta, FXAA
 - [x] Correção de cor: balanço de branco, contraste, saturação, tons e LUT `.cube`
-- [ ] TAA, profundidade de campo por camada
+- [x] Profundidade de campo por camada
+- [ ] TAA
 
 ### Fase 5: Física, animação e jogo
 - [x] Mundo 3D com Z para cima e movimento livre em X, Y e Z (migração das cenas antigas)

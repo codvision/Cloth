@@ -49,6 +49,7 @@ struct RenderStats {
 //   1. Sombras: do sol (mapa ajustado à área visível) e das luzes locais (atlas)
 //   2. Cena em HDR: materiais PBR, ambiente, névoa e céu
 //   2b. Névoa volumétrica (meia resolução), aplicada sobre a cena
+//   2c. Profundidade de campo (meia resolução), aplicada sobre a cena
 //   3. Bloom (cadeia de reduções e ampliações)
 //   4. Composição: exposição, tonemapping ACES, vinheta, gama
 //   5. FXAA (opcional)
@@ -78,6 +79,8 @@ public:
     // mensagem vai para `error`.
     bool reloadPipelines(std::string* error = nullptr);
     bool gpuTiming() const { return gpuTiming_; }
+    // Profundidade de campo precisa do HDR em RGBA16F (em GPUs sem ele, fica desligada).
+    bool depthOfFieldSupported() const { return depthOfFieldSupported_; }
 
     // Luz do céu (IBL): recalculada numa thread separada quando o céu muda.
     // Erro ao ler o panorama do céu da cena (vazio = tudo certo).
@@ -101,6 +104,10 @@ private:
         SDL_GPUGraphicsPipeline* sky = nullptr;
         SDL_GPUGraphicsPipeline* volumetric = nullptr;
         SDL_GPUGraphicsPipeline* volumetricApply = nullptr;
+        SDL_GPUGraphicsPipeline* dofPrepare = nullptr;
+        SDL_GPUGraphicsPipeline* dofTiles = nullptr;
+        SDL_GPUGraphicsPipeline* dofBlur = nullptr;
+        SDL_GPUGraphicsPipeline* dofApply = nullptr;
         SDL_GPUGraphicsPipeline* bloomDown = nullptr;
         SDL_GPUGraphicsPipeline* bloomUp = nullptr;
         SDL_GPUGraphicsPipeline* composite = nullptr;
@@ -143,6 +150,10 @@ private:
         SDL_GPUTexture* ldr = nullptr; // entrada do FXAA
         SDL_GPUTexture* volume = nullptr; // névoa volumétrica (meia resolução)
         glm::uvec2 volumeSize{0};
+        SDL_GPUTexture* dofHalf = nullptr;  // cena em meia resolução + raio do desfoque
+        SDL_GPUTexture* dofBlur = nullptr;  // desfoque + quanto substitui a cena
+        SDL_GPUTexture* dofTiles = nullptr; // maior raio à frente por bloco de 8x8
+        glm::uvec2 dofHalfSize{0};
         std::vector<SDL_GPUTexture*> bloom;
         std::vector<glm::uvec2> bloomSizes;
     };
@@ -195,6 +206,7 @@ private:
     void renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environment& env, const CameraData& camera,
                            const glm::mat4& viewProjection, const glm::mat4& lightViewProjection,
                            bool sunShadows);
+    void renderDepthOfField(SDL_GPUCommandBuffer* cmd, const Environment& env);
     void renderBloom(SDL_GPUCommandBuffer* cmd);
     void renderComposite(SDL_GPUCommandBuffer* cmd, RenderTarget& target, const Environment& env);
     void drawFullscreen(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* output,
@@ -211,6 +223,7 @@ private:
     SDL_GPUSampler* materialSampler_ = nullptr;
     SDL_GPUSampler* nearestSampler_ = nullptr; // profundidade da cena (sem filtro)
     bool volumetricSupported_ = false; // GPU lê a profundidade e renderiza RGBA16F
+    bool depthOfFieldSupported_ = false; // HDR com alfa (RGBA16F) para levar o desfoque
     SDL_GPUTexture* shadowMap_ = nullptr;
     SDL_GPUTexture* localShadowAtlas_ = nullptr;
     std::vector<glm::mat4> shadowTiles_; // mundo -> clip de cada ladrilho usado

@@ -37,6 +37,7 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 skyZenith;      // rgb: cor do céu no alto (o que superfícies lisas refletem)
     vec4 groundRadiance; // rgb: brilho aproximado do chão iluminado (reflexos para baixo)
     vec4 environmentParams; // x: luz difusa do panorama (harmônicos), y: último mip, z: força dos reflexos
+    vec4 depthOfField;      // x: distância do foco, y: faixa nítida (total), z: ligada
     vec4 irradiance[9];     // harmônicos esféricos da luz do céu (já divididos por PI)
     mat4 lightViewProj;
     vec4 pointLightCount;                      // x: quantidade
@@ -52,8 +53,20 @@ layout(std140, set = 3, binding = 1) uniform MaterialUniforms {
     vec4 baseColor;
     vec4 emissive;       // rgb * intensidade
     vec4 params;         // x: metálico, y: rugosidade, z: força do normal map, w: força da oclusão
-    vec4 alpha;          // x: limite de recorte (< 0 = sem recorte), y: esmaecimento (0 = opaco)
+    vec4 alpha;          // x: limite de recorte (< 0 = sem recorte), y: esmaecimento (0 = opaco),
+                         // z: desfoque da camada (profundidade de campo)
 } m;
+
+// Círculo de confusão normalizado (igual a dof::circleOfConfusion), já com o peso da
+// camada: vai no alfa do HDR para a etapa de profundidade de campo.
+float circleOfConfusion(float dist) {
+    if (f.depthOfField.z < 0.5) {
+        return 0.0;
+    }
+    float offset = dist - f.depthOfField.x;
+    float outside = max(abs(offset) - f.depthOfField.y * 0.5, 0.0);
+    return clamp(sign(offset) * outside / max(dist, 1e-3), -1.0, 1.0) * m.alpha.z;
+}
 
 float distributionGGX(float NdotH, float a) {
     float a2 = a * a;
@@ -260,5 +273,5 @@ void main() {
     vec3 fogColor = atmosphereColor(-v, f.fogColor.rgb, l, f.sunColor.rgb, f.fogColor.w);
     color = mix(color, fogColor, clamp(fog, 0.0, 1.0));
 
-    outColor = vec4(color, 1.0);
+    outColor = vec4(color, circleOfConfusion(dist));
 }

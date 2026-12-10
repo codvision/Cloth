@@ -1,6 +1,7 @@
 #pragma once
 
 #include "izi/render/ColorGrading.h"
+#include "izi/render/DepthOfField.h"
 
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
@@ -57,6 +58,7 @@ struct Environment {
     float vignette = 0.25f;
     bool antialiasing = true; // FXAA
     ColorGrading grading;     // correção de cor da imagem final
+    DepthOfField depthOfField; // desfoque pela distância do foco, por camada
 
     // Direção em que a luz do sol viaja (normalizada).
     glm::vec3 sunDirection() const {

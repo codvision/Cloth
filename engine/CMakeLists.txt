@@ -40,6 +40,7 @@ add_library(izi_core STATIC
     src/render/ShaderSources.cpp
     src/render/EnvironmentMap.cpp
     src/render/ColorGrading.cpp
+    src/render/DepthOfField.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
@@ -85,6 +86,10 @@ izi_compile_shaders(izi_engine
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/volumetric.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/volumetric_apply.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dof_prepare.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dof_tiles.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dof_blur.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dof_apply.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_up.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/composite.frag

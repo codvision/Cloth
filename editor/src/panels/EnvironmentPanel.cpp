@@ -187,6 +187,45 @@ void gradingSection(Editor& editor, SceneRenderer& renderer, ColorGrading& g) {
     }
 }
 
+void depthOfFieldSection(Editor& editor, const SceneRenderer& renderer, DepthOfField& d) {
+    constexpr const char* kUndo = "Ajustar profundidade de campo";
+    if (!renderer.depthOfFieldSupported()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(theme::kError, "Esta GPU não tem RGBA16F renderizável: a profundidade de campo fica desligada.");
+        ImGui::PopTextWrapPos();
+    }
+    if (ui::beginProperties("profundidade")) {
+        ui::checkboxProperty(editor, "Ligada", d.enabled, kUndo,
+                             "Desfoca o que está longe do foco, como uma lente de câmera.");
+        ImGui::BeginDisabled(!d.enabled);
+        bool automatic = d.focusDistance <= 0.0f;
+        ui::propertyRow("Foco automático", "Foca no alvo da câmera (o jogador). Sem alvo, como no "
+                                           "editor, foca onde o centro da tela cruza o plano de jogo.");
+        if (ImGui::Checkbox("##auto", &automatic)) {
+            const float next = automatic ? 0.0f : dof::kFallbackFocus;
+            editor.execute(kUndo, [&d, next] { d.focusDistance = next; });
+        }
+        if (!automatic) {
+            ui::floatProperty(editor, "Distância do foco", d.focusDistance, 0.05f, 0.1f, 500.0f, kUndo, "%.1f m");
+        }
+        ui::floatProperty(editor, "Faixa nítida", d.focusRange, 0.05f, 0.0f, 100.0f, kUndo, "%.1f m",
+                          "Profundidade em volta do foco que fica totalmente nítida.");
+        ui::sliderProperty(editor, "Desfoque à frente", d.nearBlur, 0.0f, dof::kMaxRadius, kUndo, "%.0f px",
+                           "Raio máximo do desfoque entre a câmera e o foco (pixels numa tela de 1080 linhas).");
+        ui::sliderProperty(editor, "Desfoque ao fundo", d.farBlur, 0.0f, dof::kMaxRadius, kUndo, "%.0f px",
+                           "Raio máximo do desfoque atrás do foco; o céu recebe o máximo.");
+        ui::endProperties();
+        ImGui::TextDisabled("Quanto cada camada desfoca (0 = sempre nítida)");
+        if (ui::beginProperties("camadas")) {
+            for (DepthLayer layer : kAllDepthLayers) {
+                ui::sliderProperty(editor, depthLayerLabel(layer), d.blurOf(layer), 0.0f, 3.0f, kUndo, "%.2f");
+            }
+            ui::endProperties();
+        }
+        ImGui::EndDisabled();
+    }
+}
+
 } // namespace
 
 void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open) {
@@ -315,6 +354,9 @@ void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open)
 
     ImGui::SeparatorText("Cor (color grading)");
     gradingSection(editor, renderer, env.grading);
+
+    ImGui::SeparatorText("Profundidade de campo");
+    depthOfFieldSection(editor, renderer, env.depthOfField);
 
     ImGui::SeparatorText("Física");
     if (ui::beginProperties("fisica")) {

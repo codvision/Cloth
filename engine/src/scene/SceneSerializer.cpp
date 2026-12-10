@@ -827,6 +827,34 @@ json writeGrading(const ColorGrading& g) {
     };
 }
 
+json writeDepthOfField(const DepthOfField& d) {
+    json layers = json::object();
+    for (DepthLayer layer : kAllDepthLayers) {
+        layers[depthLayerKey(layer)] = number(d.blurOf(layer));
+    }
+    return {
+        {"enabled", d.enabled},
+        {"focusDistance", number(d.focusDistance)},
+        {"focusRange", number(d.focusRange)},
+        {"nearBlur", number(d.nearBlur)},
+        {"farBlur", number(d.farBlur)},
+        {"layerBlur", layers},
+    };
+}
+
+void readDepthOfField(const json& j, DepthOfField& d) {
+    read(j, "enabled", d.enabled);
+    read(j, "focusDistance", d.focusDistance);
+    read(j, "focusRange", d.focusRange);
+    read(j, "nearBlur", d.nearBlur);
+    read(j, "farBlur", d.farBlur);
+    if (const auto it = j.find("layerBlur"); it != j.end() && it->is_object()) {
+        for (DepthLayer layer : kAllDepthLayers) {
+            read(*it, depthLayerKey(layer), d.blurOf(layer));
+        }
+    }
+}
+
 void readGrading(const json& j, ColorGrading& g) {
     read(j, "temperature", g.temperature);
     read(j, "tint", g.tint);
@@ -874,6 +902,7 @@ json writeEnvironment(const Environment& e) {
         {"vignette", number(e.vignette)},
         {"antialiasing", e.antialiasing},
         {"colorGrading", writeGrading(e.grading)},
+        {"depthOfField", writeDepthOfField(e.depthOfField)},
     };
 }
 
@@ -912,6 +941,9 @@ void readEnvironment(const json& j, Environment& e) {
     read(j, "antialiasing", e.antialiasing);
     if (const auto it = j.find("colorGrading"); it != j.end() && it->is_object()) {
         readGrading(*it, e.grading);
+    }
+    if (const auto it = j.find("depthOfField"); it != j.end() && it->is_object()) {
+        readDepthOfField(*it, e.depthOfField);
     }
 }
 

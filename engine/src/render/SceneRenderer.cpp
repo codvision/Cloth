@@ -8,6 +8,7 @@
 #include "izi/geometry/Frustum.h"
 #include "izi/geometry/LightShadows.h"
 #include "izi/render/ColorGrading.h"
+#include "izi/render/DepthOfField.h"
 #include "izi/render/EnvironmentMap.h"
 #include "izi/render/RenderDevice.h"
 #include "izi/render/RenderTarget.h"
@@ -49,6 +50,7 @@ struct FrameUniforms {
     glm::vec4 skyZenith;
     glm::vec4 groundRadiance;
     glm::vec4 environmentParams; // x: difusa da imagem, y: último mip dos reflexos, z: força dos reflexos
+    glm::vec4 depthOfField;      // x: foco (m), y: faixa nítida (m), z: ligada
     glm::vec4 irradiance[9];     // harmônicos esféricos (ibl::Irradiance)
     glm::mat4 lightViewProjection;
     glm::vec4 pointLightCount; // x: quantidade
@@ -98,6 +100,25 @@ struct PostUniforms {
     glm::vec4 params;
     glm::vec4 extra;
 };
+
+// Camada que vale para o desenho: a da entidade ou a do ancestral mais próximo que tem uma
+// (as peças de um modelo seguem o grupo). Sem nenhuma, área de jogo.
+DepthLayer layerOf(const Scene& scene, entt::entity e) {
+    const entt::registry& registry = scene.registry();
+    for (int guard = 0; e != entt::null && guard < 64; ++guard, e = scene.parentOf(e)) {
+        if (const auto* layer = registry.try_get<LayerComponent>(e)) {
+            return layer->layer;
+        }
+    }
+    return DepthLayer::Gameplay;
+}
+
+glm::vec4 depthOfFieldUniforms(const DepthOfField& d, const CameraData& camera, bool supported) {
+    if (!d.enabled || !supported) {
+        return glm::vec4(0.0f);
+    }
+    return {dof::focusDistance(d, camera), std::max(d.focusRange, 0.0f), 1.0f, 0.0f};
+}
 
 struct CompositeUniforms {
     glm::vec4 params;
@@ -162,6 +183,7 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
         hdrFormat_ = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
         log::warn("GPU sem RGBA16F renderizável; usando R11G11B10 para HDR");
     }
+    depthOfFieldSupported_ = hdrFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
     const auto shadowUsage =
         SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -419,6 +441,28 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         out.volumetricApply = build(info, load("fullscreen.vert.spv", 0, "volumetric_apply.frag.spv", 1, 2),
                                          "de aplicar a névoa volumétrica");
     }
+    if (depthOfFieldSupported_) {
+        const SDL_GPUTextureFormat half = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        out.dofPrepare = fullscreen("dof_prepare.frag.spv", 1, half, false, "da profundidade de campo (redução)");
+        out.dofTiles = fullscreen("dof_tiles.frag.spv", 1, half, false, "da profundidade de campo (blocos)");
+        out.dofBlur = fullscreen("dof_blur.frag.spv", 2, half, false, "da profundidade de campo (desfoque)");
+        // Sobre a cena, pelo alfa do desfoque; o alfa da cena fica como está.
+        SDL_GPUColorTargetDescription target{};
+        target.format = format(hdrFormat_);
+        target.blend_state.enable_blend = true;
+        target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.target_info.color_target_descriptions = &target;
+        info.target_info.num_color_targets = 1;
+        out.dofApply = build(info, load("fullscreen.vert.spv", 0, "dof_apply.frag.spv", 1, 1),
+                             "de aplicar a profundidade de campo");
+    }
     out.bloomDown =
         fullscreen("bloom_down.frag.spv", 1, format(hdrFormat_), false, "de bloom (redução)");
     out.bloomUp =
@@ -431,7 +475,7 @@ void SceneRenderer::createPipelines(Pipelines& out) {
 void SceneRenderer::releasePipelines(Pipelines& pipelines) {
     SDL_GPUDevice* gpu = device_.handle();
     for (SDL_GPUGraphicsPipeline** pipeline :
-         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
+         {&pipelines.shadow, &pipelines.shadowSkinned, &pipelines.litSkinned, &pipelines.litSkinnedDoubleSided, &pipelines.lit, &pipelines.litDoubleSided, &pipelines.sky, &pipelines.volumetric, &pipelines.volumetricApply, &pipelines.dofPrepare, &pipelines.dofTiles, &pipelines.dofBlur, &pipelines.dofApply, &pipelines.bloomDown, &pipelines.bloomUp, &pipelines.composite, &pipelines.fxaa}) {
         if (*pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpu, *pipeline);
             *pipeline = nullptr;
@@ -462,6 +506,9 @@ void SceneRenderer::releaseFrameTextures() {
     releaseTexture(gpu, frame_.depth);
     releaseTexture(gpu, frame_.ldr);
     releaseTexture(gpu, frame_.volume);
+    releaseTexture(gpu, frame_.dofHalf);
+    releaseTexture(gpu, frame_.dofBlur);
+    releaseTexture(gpu, frame_.dofTiles);
     for (SDL_GPUTexture*& texture : frame_.bloom) {
         releaseTexture(gpu, texture);
     }
@@ -486,6 +533,14 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
         frame_.volumeSize = glm::max(size / 2u, glm::uvec2(1u));
         frame_.volume = createTexture(gpu, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, sampled, frame_.volumeSize,
                                       "névoa volumétrica");
+    }
+    if (depthOfFieldSupported_) {
+        const auto half = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        frame_.dofHalfSize = glm::max(size / 2u, glm::uvec2(1u));
+        frame_.dofHalf = createTexture(gpu, half, sampled, frame_.dofHalfSize, "profundidade de campo");
+        frame_.dofBlur = createTexture(gpu, half, sampled, frame_.dofHalfSize, "profundidade de campo (desfoque)");
+        frame_.dofTiles = createTexture(gpu, half, sampled, (frame_.dofHalfSize + 7u) / 8u,
+                                        "profundidade de campo (blocos)");
     }
     frame_.ldr = createTexture(gpu, device_.colorFormat(), sampled, size, "LDR");
 
@@ -682,6 +737,7 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
     const ModelLibrary& library = assets.library();
     const GpuModel* fallback = library.find("cube");
     auto texture = [](SDL_GPUTexture* t, SDL_GPUTexture* neutral) { return t ? t : neutral; };
+    const DepthOfField& dof = scene.environment().depthOfField;
 
     for (auto [e, renderer] : scene.registry().view<const MeshRendererComponent>().each()) {
         if (!renderer.visible) {
@@ -716,6 +772,7 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
         }
         const glm::vec3 extraEmissive =
             renderer.emissive * std::max(renderer.emissiveIntensity, 0.0f);
+        const float layerBlur = std::max(dof.blurOf(layerOf(scene, e)), 0.0f);
 
         for (const GpuMeshPart& part : model->parts) {
             const GpuMaterial& m = model->materials[part.material];
@@ -729,7 +786,7 @@ void SceneRenderer::collectDrawItems(const Scene& scene) {
             item.params = glm::vec4(renderer.metallic * m.metallic,
                                     renderer.roughness * m.roughness, m.normalScale,
                                     m.occlusionTexture ? m.occlusionStrength : 0.0f);
-            item.alpha = glm::vec4(m.alphaMask ? m.alphaCutoff : -1.0f, 0.0f, 0.0f, 0.0f);
+            item.alpha = glm::vec4(m.alphaMask ? m.alphaCutoff : -1.0f, 0.0f, layerBlur, 0.0f);
             item.textures[0] = texture(m.baseColorTexture, library.whiteTexture());
             item.textures[1] = texture(m.metallicRoughnessTexture, library.whiteTexture());
             item.textures[2] = texture(m.normalTexture, library.flatNormalTexture());
@@ -871,6 +928,9 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
         stage("Névoa volumétrica", [&](SDL_GPUCommandBuffer* c) {
             renderVolumetrics(c, env, camera, viewProjection, lightViewProjection, sunShadows);
         });
+    }
+    if (env.depthOfField.enabled && depthOfFieldSupported_) {
+        stage("Profundidade de campo", [&](SDL_GPUCommandBuffer* c) { renderDepthOfField(c, env); });
     }
     stage("Bloom", [&](SDL_GPUCommandBuffer* c) { renderBloom(c); });
     if (target.kind() == RenderTarget::Kind::Offscreen) {
@@ -1062,6 +1122,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(env.skyZenithColor, 0.0f),
         glm::vec4(groundRadiance, 0.0f),
         environmentUniforms(env),
+        depthOfFieldUniforms(env.depthOfField, camera, depthOfFieldSupported_),
         {},
         lightViewProjection,
         glm::vec4(static_cast<float>(lights_.size()), 0.0f, 0.0f, 0.0f),
@@ -1117,7 +1178,7 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
     }
 
     // Céu por último: só aparece onde a profundidade ficou no plano distante.
-    const SkyUniforms sky{
+    SkyUniforms sky{
         glm::inverse(viewProjection),
         glm::vec4(camera.position, 1.0f),
         glm::vec4(env.skyZenithColor, 0.0f),
@@ -1126,6 +1187,9 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(sunColor, 0.0f),
         skyImageUniforms(env),
     };
+    if (env.depthOfField.enabled && depthOfFieldSupported_) {
+        sky.image.w = std::max(env.depthOfField.blurOf(DepthLayer::Far), 0.0f); // o céu está no infinito
+    }
     SDL_BindGPUGraphicsPipeline(pass, pipelines_.sky);
     const SDL_GPUTextureSamplerBinding panorama = skyImageBinding();
     SDL_BindGPUFragmentSamplers(pass, 0, &panorama, 1);
@@ -1218,6 +1282,28 @@ void SceneRenderer::renderVolumetrics(SDL_GPUCommandBuffer* cmd, const Environme
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }
+}
+
+void SceneRenderer::renderDepthOfField(SDL_GPUCommandBuffer* cmd, const Environment& env) {
+    const DepthOfField& d = env.depthOfField;
+    // Raios do painel estão em pixels de uma tela de 1080 linhas; aqui, da meia resolução.
+    const float scale = static_cast<float>(frame_.size.y) / 1080.0f * 0.5f;
+    const float nearRadius = std::clamp(d.nearBlur, 0.0f, dof::kMaxRadius) * scale;
+    const float farRadius = std::clamp(d.farBlur, 0.0f, dof::kMaxRadius) * scale;
+    const glm::vec2 halfTexel = 1.0f / glm::vec2(frame_.dofHalfSize);
+
+    const PostUniforms prepare{glm::vec4(1.0f / glm::vec2(frame_.size), nearRadius, farRadius), glm::vec4(0.0f)};
+    drawFullscreen(cmd, frame_.dofHalf, pipelines_.dofPrepare, &frame_.hdr, 1, &prepare, sizeof(prepare), true);
+
+    const PostUniforms tiles{glm::vec4(0.0f), glm::vec4(0.0f)};
+    drawFullscreen(cmd, frame_.dofTiles, pipelines_.dofTiles, &frame_.dofHalf, 1, &tiles, sizeof(tiles), true);
+
+    const PostUniforms blur{glm::vec4(halfTexel, dof::kMaxRadius * scale, 0.0f), glm::vec4(0.0f)};
+    SDL_GPUTexture* blurInputs[2] = {frame_.dofHalf, frame_.dofTiles};
+    drawFullscreen(cmd, frame_.dofBlur, pipelines_.dofBlur, blurInputs, 2, &blur, sizeof(blur), true);
+
+    const PostUniforms apply{glm::vec4(halfTexel, 0.0f, 0.0f), glm::vec4(0.0f)};
+    drawFullscreen(cmd, frame_.hdr, pipelines_.dofApply, &frame_.dofBlur, 1, &apply, sizeof(apply), false);
 }
 
 void SceneRenderer::renderBloom(SDL_GPUCommandBuffer* cmd) {

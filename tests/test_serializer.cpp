@@ -22,6 +22,10 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     original.environment().grading.saturation = 0.7f;
     original.environment().grading.shadows = {0.9f, 0.95f, 1.1f};
     original.environment().grading.lut = "cores/filme.cube";
+    original.environment().depthOfField.enabled = true;
+    original.environment().depthOfField.focusDistance = 12.5f;
+    original.environment().depthOfField.blurOf(DepthLayer::Far) = 1.5f;
+    original.environment().depthOfField.blurOf(DepthLayer::Gameplay) = 0.25f;
     original.physicsSettings().gravity = {0.0f, 1.0f, -12.0f};
 
     const std::string text = SceneSerializer::toString(original);
@@ -37,6 +41,7 @@ TEST_CASE("Salvar e carregar preserva a cena (ida e volta)") {
     CHECK(loaded.environment().skyImageIntensity == doctest::Approx(1.5f));
     CHECK(loaded.environment().reflectionIntensity == doctest::Approx(0.4f));
     CHECK(loaded.environment().grading == original.environment().grading);
+    CHECK(loaded.environment().depthOfField == original.environment().depthOfField);
     CHECK(loaded.physicsSettings().gravity.z == doctest::Approx(-12.0f));
     CHECK(loaded.physicsSettings().gravity.y == doctest::Approx(1.0f));
 

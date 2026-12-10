@@ -16,7 +16,7 @@ layout(std140, set = 3, binding = 0) uniform SkyUniforms {
     vec4 horizonColor;   // w: brilho da névoa na direção do sol
     vec4 sunDirection;   // xyz: direção em que a luz viaja
     vec4 sunColor;       // rgb * intensidade
-    vec4 image;          // x: panorama ligado, y: rotação (rad), z: intensidade
+    vec4 image;          // x: panorama ligado, y: rotação (rad), z: intensidade, w: desfoque (prof. de campo)
 } s;
 
 void main() {
@@ -28,7 +28,7 @@ void main() {
     if (s.image.x > 0.5) {
         float u = fract(0.5 + (atan(dir.x, dir.y) - s.image.y) / (2.0 * PI));
         float v = acos(clamp(dir.z, -1.0, 1.0)) / PI;
-        outColor = vec4(textureLod(panorama, vec2(u, v), 0.0).rgb * s.image.z, 1.0);
+        outColor = vec4(textureLod(panorama, vec2(u, v), 0.0).rgb * s.image.z, s.image.w);
         return;
     }
 
@@ -43,5 +43,5 @@ void main() {
     float disk = smoothstep(0.99955, 0.99975, sunDot);
     color += s.sunColor.rgb * disk * 12.0;
 
-    outColor = vec4(color, 1.0);
+    outColor = vec4(color, s.image.w);
 }
