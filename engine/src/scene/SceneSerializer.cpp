@@ -1181,13 +1181,8 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
                 }
             }
         }
-        // Pais que não existem (arquivo editado à mão): a entidade vira raiz.
-        for (entt::entity handle : loaded.entities()) {
-            if (loaded.registry().all_of<ParentComponent>(handle) &&
-                loaded.parentOf(handle) == entt::null) {
-                loaded.registry().remove<ParentComponent>(handle);
-            }
-        }
+        // Pais que não existem ou em ciclo (arquivo editado à mão): a entidade vira raiz.
+        loaded.repairHierarchy();
         scene.swap(loaded);
     } catch (const json::exception& e) {
         return fail(error, std::string("Erro ao ler a cena: ") + e.what());
@@ -1292,6 +1287,10 @@ std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std
                     joint->connectedTo = it->second;
                 }
             }
+        }
+        // Prefab com ciclo de pais (editado à mão): quem perdeu o pai vira raiz.
+        for (entt::entity handle : scene.repairHierarchy()) {
+            roots.push_back(scene.wrap(handle));
         }
     } catch (const json::exception& e) {
         fail(error, std::string("Erro ao ler o prefab: ") + e.what());
@@ -1816,6 +1815,9 @@ int SceneSerializer::syncPrefabsFromDisk(Scene& scene, const std::filesystem::pa
     std::map<std::string, std::optional<std::string>> files;
     int changed = 0;
     for (Entity instance : prefabInstances(scene)) {
+        if (!instance) {
+            continue; // instância aninhada que sumiu com a sincronização de outra
+        }
         const std::string path = instance.get<PrefabLinkComponent>().path;
         auto it = files.find(path);
         if (it == files.end()) {

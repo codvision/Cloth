@@ -347,7 +347,7 @@ public:
 
 private:
     std::string currentState() const;
-    void pushUndo(const std::string& label, std::string before);
+    void pushUndo(const std::string& label, std::string before, bool mergeable = false);
     void restore(const std::string& state, UUID selection);
     void perform(PendingAction action);
     void resetScene(bool demo);

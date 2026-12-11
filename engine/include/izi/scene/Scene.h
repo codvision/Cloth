@@ -61,6 +61,9 @@ public:
     bool isAncestor(entt::entity ancestor, entt::entity handle) const;
     // Coloca `handle` (e seus filhos) logo antes/depois de `anchor` na ordem da cena.
     void moveInOrder(entt::entity handle, entt::entity anchor, bool after);
+    // Conserta pais vindos de arquivo: pai inexistente ou ciclo (A filho de B filho de A)
+    // viram raiz. Devolve as entidades que perderam o pai.
+    std::vector<entt::entity> repairHierarchy();
 
     // Entidades na ordem da hierarquia (determinística, usada ao salvar).
     const std::vector<entt::entity>& entities() const { return order_; }

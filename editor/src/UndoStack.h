@@ -22,9 +22,10 @@ public:
 
     explicit UndoStack(std::size_t limit = 200) : limit_(limit) {}
 
-    // Edições seguidas com o mesmo nome em menos de 1 s viram uma só
-    // (arrastar um valor, mexer num seletor de cor...).
-    void push(Entry entry);
+    // Com `mergeable`, edições seguidas com o mesmo nome em menos de 1 s viram uma só
+    // (arrastar um valor, mexer num seletor de cor...). Ações avulsas (duplicar, colar)
+    // nunca se fundem: cada Ctrl+Z desfaz uma.
+    void push(Entry entry, bool mergeable = false);
 
     bool canUndo() const { return !undo_.empty(); }
     bool canRedo() const { return !redo_.empty(); }
@@ -53,6 +54,7 @@ private:
     std::vector<Entry> redo_;
     std::size_t limit_;
     Clock::time_point lastPush_{};
+    bool lastMergeable_ = false;
 };
 
 } // namespace izi::editor

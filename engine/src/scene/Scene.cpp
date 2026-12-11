@@ -184,6 +184,28 @@ bool Scene::setParent(Entity child, Entity parent, bool keepWorldTransform) {
     return true;
 }
 
+std::vector<entt::entity> Scene::repairHierarchy() {
+    std::vector<entt::entity> detached;
+    for (entt::entity handle : order_) {
+        if (!registry_.all_of<ParentComponent>(handle)) {
+            continue;
+        }
+        // Sobe pelos pais: voltar a si mesmo é ciclo. Quem só está acima de um ciclo
+        // fica como está; o ciclo é quebrado quando chegar a vez de um dos seus membros.
+        bool broken = parentOf(handle) == entt::null;
+        std::size_t steps = 0;
+        for (entt::entity p = parentOf(handle); !broken && p != entt::null && steps <= order_.size();
+             p = parentOf(p), ++steps) {
+            broken = p == handle;
+        }
+        if (broken) {
+            registry_.remove<ParentComponent>(handle);
+            detached.push_back(handle);
+        }
+    }
+    return detached;
+}
+
 void Scene::moveInOrder(entt::entity handle, entt::entity anchor, bool after) {
     if (handle == anchor || isAncestor(handle, anchor)) {
         return;

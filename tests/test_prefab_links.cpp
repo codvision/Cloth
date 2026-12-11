@@ -220,3 +220,32 @@ TEST_CASE("prefab ligado: o jogo sincroniza as cópias com os arquivos ao abrir 
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 }
+
+TEST_CASE("prefab ligado: sincronizar do disco com instância aninhada que some") {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "izi_prefab_nested_test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "prefabs");
+
+    Scene scene;
+    Entity original = buildLamp(scene);
+    const std::string v1 = SceneSerializer::makePrefab(scene, original, kPath);
+    REQUIRE(SceneSerializer::saveText(v1, root / kPath));
+    Entity box = scene.createEntity("Caixa");
+    box.add<BoxColliderComponent>();
+    const std::string boxPath = "prefabs/caixa.izprefab";
+    const std::string boxText = SceneSerializer::makePrefab(scene, box, boxPath);
+    REQUIRE(SceneSerializer::saveText(boxText, root / boxPath));
+
+    Entity lamp = SceneSerializer::instantiatePrefab(scene, v1, kPath).front();
+    Entity nested = SceneSerializer::instantiatePrefab(scene, boxText, boxPath).front();
+    REQUIRE(scene.setParent(nested, childNamed(scene, lamp, "Luz"), false)); // caixa presa na Luz
+
+    // O prefab do poste perde a Luz: a caixa presa nela vai junto.
+    scene.destroyEntity(childNamed(scene, original, "Luz"));
+    REQUIRE(SceneSerializer::saveText(SceneSerializer::makePrefab(scene, original, kPath), root / kPath));
+    CHECK(SceneSerializer::syncPrefabsFromDisk(scene, root) >= 1);
+    CHECK_FALSE(nested.valid());
+    CHECK_FALSE(childNamed(scene, lamp, "Luz"));
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}

@@ -329,7 +329,9 @@ void drawComponent(DrawContext& ctx, AudioSourceComponent& c) {
         if (c.clip != before && !c.clip.empty()) {
             const bool longClip = cachedAudioDuration(ed, c.clip).value_or(0.0f) > kStreamAboveSeconds;
             if (longClip != c.stream) {
-                ed.execute("Tocar do disco", [&] { c.stream = longClip; });
+                // Faz parte da troca do som: o mesmo Ctrl+Z desfaz as duas coisas.
+                c.stream = longClip;
+                ed.markDirty();
             }
         }
         if (!c.clip.empty()) {

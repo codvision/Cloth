@@ -149,3 +149,31 @@ TEST_CASE("prefab: instanciar cria cópias independentes com referências refeit
     CHECK(SceneSerializer::instantiate(other, "{\"format\": \"izi-scene\"}", &error).empty());
     CHECK(other.entityCount() == 6);
 }
+
+TEST_CASE("arquivo com ciclo de pais carrega sem travar e quebra o ciclo") {
+    const char* text = R"({"format":"izi-scene","version":2,"entities":[
+        {"id":"00000000000000a1","name":"A","parent":"00000000000000b2"},
+        {"id":"00000000000000b2","name":"B","parent":"00000000000000a1"},
+        {"id":"00000000000000c3","name":"C","parent":"00000000000000c3"},
+        {"id":"00000000000000d4","name":"D","parent":"00000000000000b2"}]})";
+    Scene scene;
+    REQUIRE(SceneSerializer::fromString(scene, text));
+    Entity a = scene.findByName("A");
+    Entity b = scene.findByName("B");
+    Entity c = scene.findByName("C");
+    Entity d = scene.findByName("D");
+    REQUIRE((a && b && c && d));
+    CHECK((scene.parentOf(c.handle()) == entt::null)); // pai de si mesmo
+    // Um dos dois do ciclo vira raiz; D continua filho de B.
+    CHECK((scene.parentOf(a.handle()) == entt::null) != (scene.parentOf(b.handle()) == entt::null));
+    CHECK(scene.parentOf(d.handle()) == b.handle());
+    scene.duplicateEntity(a); // recursões pela hierarquia terminam
+    scene.destroyEntity(a);
+    CHECK_FALSE(d.valid()); // D era neto de A
+
+    const char* prefab = R"({"format":"izi-prefab","version":2,"entities":[
+        {"id":"00000000000000a1","name":"P","parent":"00000000000000b2"},
+        {"id":"00000000000000b2","name":"Q","parent":"00000000000000a1"}]})";
+    const auto roots = SceneSerializer::instantiate(scene, prefab);
+    CHECK(roots.size() == 1);
+}

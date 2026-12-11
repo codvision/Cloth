@@ -202,8 +202,8 @@ std::string Editor::currentState() const {
     return SceneSerializer::toString(scene_);
 }
 
-void Editor::pushUndo(const std::string& label, std::string before) {
-    undo_.push({label, std::move(before), selection_});
+void Editor::pushUndo(const std::string& label, std::string before, bool mergeable) {
+    undo_.push({label, std::move(before), selection_}, mergeable);
 }
 
 void Editor::markDirty() {
@@ -236,7 +236,7 @@ void Editor::beginContinuousEdit() {
 
 void Editor::endContinuousEdit(const char* undoLabel) {
     if (isEditing()) {
-        pushUndo(undoLabel, editPending_ ? std::move(pendingBefore_) : frameSnapshot_);
+        pushUndo(undoLabel, editPending_ ? std::move(pendingBefore_) : frameSnapshot_, true);
     }
     editPending_ = false;
 }

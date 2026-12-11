@@ -8,11 +8,12 @@ namespace {
 const std::string kEmpty;
 }
 
-void UndoStack::push(Entry entry) {
+void UndoStack::push(Entry entry, bool mergeable) {
     const auto now = Clock::now();
-    const bool merge = !undo_.empty() && undo_.back().label == entry.label &&
+    const bool merge = mergeable && lastMergeable_ && !undo_.empty() && undo_.back().label == entry.label &&
                        now - lastPush_ < std::chrono::seconds(1);
     lastPush_ = now;
+    lastMergeable_ = mergeable;
     redo_.clear();
     if (merge) {
         return; // mantém o estado mais antigo: desfazer volta ao início da sequência

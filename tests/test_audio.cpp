@@ -405,7 +405,13 @@ TEST_CASE("stream: toca do arquivo igual ao som inteiro, com laço e fim") {
     CHECK(mixer.isPlaying(again));
     mixer.stopAll(0.002f);
     mixFrames(mixer, 512);
-    std::filesystem::remove(path);
+    CHECK(mixer.voiceCount() == 0);
+    // O arquivo fica aberto enquanto há quem segure o stream (no Windows, não dá para apagar).
+    stream.reset();
+    looping.reset();
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK_FALSE(ec);
 
     CHECK_FALSE(AudioStream::open(kTestData / "nao_existe.ogg", false, &error));
 }
@@ -516,5 +522,6 @@ TEST_CASE("SceneAudio toca do disco as fontes com stream") {
     audio.update(scene, 0.016f);
     mixFrames(mixer, 48000);
     CHECK(mixer.voiceCount() == 0);
-    std::filesystem::remove(path);
+    std::error_code ec; // a thread do mixer pode segurar o stream por um instante
+    std::filesystem::remove(path, ec);
 }
