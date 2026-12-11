@@ -156,6 +156,13 @@ void updateAnimators(Scene& scene, float dt) {
         const float before = state.time;
         state.time += step * rate;
         state.previousTime += step;
+        // Velocidade ou parâmetro NaN/infinito vindo de script não pode envenenar o tempo para sempre.
+        if (!std::isfinite(state.time)) {
+            state.time = 0.0f;
+        }
+        if (!std::isfinite(state.previousTime)) {
+            state.previousTime = 0.0f;
+        }
         if (state.blend < 1.0f) {
             state.blend = std::min(1.0f, state.blend + dt / std::max(animator.crossfade, 1e-3f));
         }

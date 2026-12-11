@@ -5,6 +5,7 @@
 #include <glm/geometric.hpp>
 
 #include <filesystem>
+#include <limits>
 #include <functional>
 #include <vector>
 
@@ -97,4 +98,28 @@ TEST_CASE("sondas: grade, interpolação e arquivo") {
 TEST_CASE("sondas: quantidade mínima e máxima por eixo") {
     CHECK(probes::countsFor({0, 0, 0}, 2.0f) == glm::ivec3(2));
     CHECK(probes::countsFor({1000, 1, 1}, 1.0f).x == probes::kMaxCountPerAxis);
+}
+
+TEST_CASE("sondas: arquivo com NaN é recusado ou limpo") {
+    probes::ProbeGrid grid = probes::gridFor(glm::vec3(0.0f), glm::vec3(4.0f), 2.0f);
+    grid.probes.resize(grid.count());
+    for (auto& probe : grid.probes) {
+        probe.c[0] = glm::vec3(1.0f);
+    }
+    grid.probes[1].c[0] = glm::vec3(std::numeric_limits<float>::quiet_NaN());
+    const auto path = std::filesystem::temp_directory_path() / "izi_test_nan.izgi";
+    REQUIRE(probes::save(path, grid));
+    const auto loaded = probes::load(path);
+    REQUIRE(loaded);
+    CHECK(loaded->probes[1].c[0] == glm::vec3(0.0f)); // o NaN não chega à GPU
+    CHECK(loaded->probes[0].c[0] == glm::vec3(1.0f));
+    // Ponto NaN não vira índice fora da grade.
+    const probes::ShL1 s = loaded->sample(glm::vec3(std::numeric_limits<float>::quiet_NaN()));
+    CHECK(s.c[0] == glm::vec3(0.0f));
+
+    grid.origin.x = std::numeric_limits<float>::infinity();
+    REQUIRE(probes::save(path, grid));
+    CHECK_FALSE(probes::load(path));
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }

@@ -125,7 +125,7 @@ glm::vec3 ProbeGrid::position(std::size_t i) const {
 }
 
 ShL1 ProbeGrid::sample(const glm::vec3& point) const {
-    if (!valid()) {
+    if (!valid() || !std::isfinite(point.x + point.y + point.z)) {
         return {};
     }
     const glm::vec3 g = glm::clamp((point - origin) / spacing, glm::vec3(0.0f), glm::vec3(counts - 1));
@@ -234,6 +234,10 @@ std::optional<ProbeGrid> load(const std::filesystem::path& path, std::string* er
             return std::nullopt;
         }
     }
+    if (!std::isfinite(grid.origin.x + grid.origin.y + grid.origin.z)) {
+        setError(error, "origem da grade de sondas inválida");
+        return std::nullopt;
+    }
     if (!(grid.spacing > 0.0f) || !std::isfinite(grid.spacing)) {
         setError(error, "espaçamento de sondas inválido");
         return std::nullopt;
@@ -247,6 +251,9 @@ std::optional<ProbeGrid> load(const std::filesystem::path& path, std::string* er
                 return std::nullopt;
             }
             c = {v[0], v[1], v[2]};
+            if (!std::isfinite(c.x + c.y + c.z)) {
+                c = glm::vec3(0.0f); // arquivo corrompido: NaN apagaria a luz em volta
+            }
         }
     }
     return grid;

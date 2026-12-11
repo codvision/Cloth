@@ -170,7 +170,9 @@ void collectAnimEvents(const AnimationGraph& graph, std::string_view clip, float
             continue;
         }
         // Cada volta k toca o evento em k * duração + at.
-        const auto first = static_cast<long long>(std::floor((from - at) / duration)) + 1;
+        // Em double e limitado: clipe curtíssimo com tempo grande não estoura o long long.
+        const double turns = std::clamp(std::floor((static_cast<double>(from) - at) / duration), -1.0e15, 1.0e15);
+        const auto first = static_cast<long long>(std::isfinite(turns) ? turns : 0.0) + 1;
         for (long long k = std::max(first, 0LL); static_cast<float>(k) * duration + at <= to; ++k) {
             const float t = static_cast<float>(k) * duration + at;
             if (t > from) {

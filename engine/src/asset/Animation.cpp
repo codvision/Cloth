@@ -53,6 +53,9 @@ std::vector<JointPose> Skeleton::restPose() const {
 }
 
 void sampleClip(const AnimationClip& clip, float time, std::span<JointPose> pose) {
+    if (!std::isfinite(time)) {
+        time = 0.0f; // NaN passaria pelos testes abaixo e a busca sairia do vetor
+    }
     for (const AnimationChannel& channel : clip.channels) {
         if (channel.joint < 0 || static_cast<std::size_t>(channel.joint) >= pose.size() ||
             channel.times.empty() || channel.values.size() < channel.times.size()) {
