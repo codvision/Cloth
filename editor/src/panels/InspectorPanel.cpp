@@ -7,6 +7,8 @@
 #include <izi/scene/SceneSerializer.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
+#include <izi/audio/AudioEnvironment.h>
+#include <izi/audio/AudioStream.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/LightProbes.h>
 #include <izi/render/SceneRenderer.h>
@@ -21,6 +23,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 #include <type_traits>
 
@@ -301,12 +304,42 @@ void audioClipProperty(DrawContext& ctx, const char* label, std::string& value, 
     ImGui::PopID();
 }
 
+// Duração de um som sem decodificar (guardada por caminho e data do arquivo).
+std::optional<float> cachedAudioDuration(Editor& ed, const std::string& clip) {
+    static std::unordered_map<std::string, std::pair<std::string, std::optional<float>>> cache;
+    const std::filesystem::path path = ed.projectRoot() / std::filesystem::path(clip);
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(path, ec);
+    const std::string key = ec ? std::string("?") : std::to_string(time.time_since_epoch().count());
+    auto& entry = cache[clip];
+    if (entry.first != key) {
+        entry = {key, ec ? std::nullopt : audioDuration(path)};
+    }
+    return entry.second;
+}
+
+// Acima disso, o som toca do disco por padrão (decodificado inteiro ocuparia muita memória).
+constexpr float kStreamAboveSeconds = 30.0f;
+
 void drawComponent(DrawContext& ctx, AudioSourceComponent& c) {
     Editor& ed = ctx.editor;
     if (ui::beginProperties("props")) {
+        const std::string before = c.clip;
         audioClipProperty(ctx, "Som", c.clip, "Arquivo .wav ou .ogg do projeto. Arraste do painel Assets.");
+        if (c.clip != before && !c.clip.empty()) {
+            const bool longClip = cachedAudioDuration(ed, c.clip).value_or(0.0f) > kStreamAboveSeconds;
+            if (longClip != c.stream) {
+                ed.execute("Tocar do disco", [&] { c.stream = longClip; });
+            }
+        }
         if (!c.clip.empty()) {
-            if (const auto clip = ed.assets().audioClip(c.clip)) {
+            if (c.stream) { // não carrega o som inteiro só para mostrar a duração
+                if (const auto seconds = cachedAudioDuration(ed, c.clip)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextDisabled("%.1f s, tocado do disco", static_cast<double>(*seconds));
+                }
+            } else if (const auto clip = ed.assets().audioClip(c.clip)) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextDisabled("%.2f s, %s, %d Hz", static_cast<double>(clip->duration()),
@@ -328,6 +361,9 @@ void drawComponent(DrawContext& ctx, AudioSourceComponent& c) {
                           "1 = original; 2 = uma oitava acima e mais rápido.");
         ui::checkboxProperty(ed, "Repetir", c.loop, "Ajustar som");
         ui::checkboxProperty(ed, "Tocar ao iniciar", c.playOnStart, "Ajustar som");
+        ui::checkboxProperty(ed, "Tocar do disco", c.stream, "Ajustar som",
+                             "Lê o arquivo aos poucos enquanto toca, em vez de carregar tudo na memória. "
+                             "Para músicas e ambientes longos (ligado sozinho acima de 30 s).");
         ui::checkboxProperty(ed, "Posicional", c.spatial, "Ajustar som",
                              "Volume cai com a distância até a câmera e o som vai para o lado "
                              "em que está. Desligado: música e ambiente que tocam igual em "
@@ -793,6 +829,37 @@ void drawComponent(DrawContext& ctx, TriggerComponent& c) {
     if (!ctx.entity.has<ScriptComponent>()) {
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "Adicione um Script para reagir ao gatilho.");
     }
+    ImGui::PopTextWrapPos();
+}
+
+void drawComponent(DrawContext& ctx, ReverbZoneComponent& c) {
+    Editor& ed = ctx.editor;
+    constexpr const char* kUndo = "Ajustar zona de reverberação";
+    if (ui::beginProperties("props")) {
+        ui::vec3Property(ed, "Tamanho", c.size, 0.1f, kUndo);
+        ui::propertyRow("Lugar", "Pontos de partida; ajuste os valores abaixo à vontade.");
+        if (ImGui::BeginCombo("##lugar", "Escolher...")) {
+            for (const ReverbPreset& preset : reverbPresets()) {
+                if (ImGui::Selectable(preset.label, preset.settings == c.reverb)) {
+                    ed.execute("Escolher lugar da reverberação", [&] { c.reverb = preset.settings; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::sliderProperty(ed, "Tamanho do lugar", c.reverb.roomSize, 0.0f, 1.0f, kUndo, "%.2f",
+                           "Quanto maior, mais longa a cauda do eco.");
+        ui::sliderProperty(ed, "Amortecimento", c.reverb.damping, 0.0f, 1.0f, kUndo, "%.2f",
+                           "Paredes macias engolem os agudos (1); pedra e metal não (0).");
+        ui::sliderProperty(ed, "Nível", c.reverb.wet, 0.0f, 1.0f, kUndo, "%.2f", "Quanto do eco se ouve.");
+        ui::sliderProperty(ed, "Abertura", c.reverb.width, 0.0f, 1.0f, kUndo, "%.2f",
+                           "Largura estéreo do eco.");
+        ui::floatProperty(ed, "Transição", c.fade, 0.05f, 0.0f, 50.0f, kUndo, "%.1f m",
+                          "Distância, a partir da borda, em que o eco passa de fora para dentro.");
+        ui::endProperties();
+    }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Vale onde está quem a câmera segue. Zonas uma dentro da outra: a menor ganha. "
+                        "Música não recebe eco.");
     ImGui::PopTextWrapPos();
 }
 

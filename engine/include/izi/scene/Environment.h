@@ -1,5 +1,6 @@
 #pragma once
 
+#include "izi/audio/AudioEnvironment.h"
 #include "izi/render/ColorGrading.h"
 #include "izi/render/DepthOfField.h"
 #include "izi/render/TemporalAA.h"
@@ -60,6 +61,7 @@ struct Environment {
     Antialiasing antialiasing = Antialiasing::Taa;
     ColorGrading grading;     // correção de cor da imagem final
     DepthOfField depthOfField; // desfoque pela distância do foco, por camada
+    AudioEnvironment audio;    // eco fora das zonas e efeitos de som por camada
 
     // Direção em que a luz do sol viaja (normalizada).
     glm::vec3 sunDirection() const {

@@ -317,6 +317,7 @@ void write(json& j, const AudioSourceComponent& c) {
     j["spatial"] = c.spatial;
     j["minDistance"] = number(c.minDistance);
     j["maxDistance"] = number(c.maxDistance);
+    j["stream"] = c.stream;
 }
 void read(const json& j, AudioSourceComponent& c) {
     read(j, "clip", c.clip);
@@ -334,6 +335,7 @@ void read(const json& j, AudioSourceComponent& c) {
     read(j, "spatial", c.spatial);
     read(j, "minDistance", c.minDistance);
     read(j, "maxDistance", c.maxDistance);
+    read(j, "stream", c.stream);
 }
 
 void write(json& j, const CharacterAudioComponent& c) {
@@ -545,6 +547,31 @@ void read(const json& j, TriggerComponent& c) {
         }
     }
     read(j, "once", c.once);
+}
+
+json writeReverb(const ReverbSettings& r) {
+    return {{"roomSize", number(r.roomSize)}, {"damping", number(r.damping)}, {"wet", number(r.wet)},
+            {"width", number(r.width)}};
+}
+
+void readReverb(const json& j, ReverbSettings& r) {
+    read(j, "roomSize", r.roomSize);
+    read(j, "damping", r.damping);
+    read(j, "wet", r.wet);
+    read(j, "width", r.width);
+}
+
+void write(json& j, const ReverbZoneComponent& c) {
+    j["size"] = vec(c.size);
+    j["reverb"] = writeReverb(c.reverb);
+    j["fade"] = number(c.fade);
+}
+void read(const json& j, ReverbZoneComponent& c) {
+    read(j, "size", c.size);
+    if (const auto it = j.find("reverb"); it != j.end() && it->is_object()) {
+        readReverb(*it, c.reverb);
+    }
+    read(j, "fade", c.fade);
 }
 
 void write(json& j, const LightProbeVolumeComponent& c) {
@@ -872,6 +899,32 @@ void readDepthOfField(const json& j, DepthOfField& d) {
     }
 }
 
+json writeAudioEnvironment(const AudioEnvironment& a) {
+    json layers = json::object();
+    for (DepthLayer layer : kAllDepthLayers) {
+        const AudioLayerEffect& effect = a.layer(layer);
+        layers[depthLayerKey(layer)] = {
+            {"volume", number(effect.volume)}, {"lowpass", number(effect.lowpass)}, {"reverb", number(effect.reverb)}};
+    }
+    return {{"outdoor", writeReverb(a.outdoor)}, {"layers", layers}};
+}
+
+void readAudioEnvironment(const json& j, AudioEnvironment& a) {
+    if (const auto it = j.find("outdoor"); it != j.end() && it->is_object()) {
+        readReverb(*it, a.outdoor);
+    }
+    if (const auto it = j.find("layers"); it != j.end() && it->is_object()) {
+        for (DepthLayer layer : kAllDepthLayers) {
+            if (const auto l = it->find(depthLayerKey(layer)); l != it->end() && l->is_object()) {
+                AudioLayerEffect& effect = a.layer(layer);
+                read(*l, "volume", effect.volume);
+                read(*l, "lowpass", effect.lowpass);
+                read(*l, "reverb", effect.reverb);
+            }
+        }
+    }
+}
+
 void readGrading(const json& j, ColorGrading& g) {
     read(j, "temperature", g.temperature);
     read(j, "tint", g.tint);
@@ -920,6 +973,7 @@ json writeEnvironment(const Environment& e) {
         {"antialiasing", antialiasingKey(e.antialiasing)},
         {"colorGrading", writeGrading(e.grading)},
         {"depthOfField", writeDepthOfField(e.depthOfField)},
+        {"audio", writeAudioEnvironment(e.audio)},
     };
 }
 
@@ -964,6 +1018,9 @@ void readEnvironment(const json& j, Environment& e) {
     }
     if (const auto it = j.find("colorGrading"); it != j.end() && it->is_object()) {
         readGrading(*it, e.grading);
+    }
+    if (const auto it = j.find("audio"); it != j.end() && it->is_object()) {
+        readAudioEnvironment(*it, e.audio);
     }
     if (const auto it = j.find("depthOfField"); it != j.end() && it->is_object()) {
         readDepthOfField(*it, e.depthOfField);

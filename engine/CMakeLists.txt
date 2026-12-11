@@ -9,7 +9,9 @@ add_library(izi_core STATIC
     src/core/Text.cpp
     src/core/Profiler.cpp
     src/audio/AudioClip.cpp
+    src/audio/AudioStream.cpp
     src/audio/Mixer.cpp
+    src/audio/Reverb.cpp
     src/audio/SceneAudio.cpp
     src/world/DepthLayer.cpp
     src/geometry/MeshData.cpp

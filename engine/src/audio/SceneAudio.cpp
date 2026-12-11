@@ -1,9 +1,11 @@
 #include "izi/audio/SceneAudio.h"
 
+#include "izi/scene/Components.h"
 #include "izi/scene/Scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/mat4x4.hpp>
 
@@ -30,7 +32,47 @@ const CharacterStateComponent* findCharacter(const Scene& scene, entt::entity e)
 
 } // namespace
 
-SceneAudio::SceneAudio(Mixer& mixer, ClipLoader loader) : mixer_(mixer), loader_(std::move(loader)) {}
+SceneAudio::SceneAudio(Mixer& mixer, ClipLoader loader, StreamOpener opener)
+    : mixer_(mixer), loader_(std::move(loader)), opener_(std::move(opener)) {}
+
+float SceneAudio::zoneWeight(const glm::vec3& point, const glm::vec3& center, const glm::vec3& size, float fade) {
+    const glm::vec3 inside = size * 0.5f - glm::abs(point - center); // distância até cada face (negativa fora)
+    const float depth = std::min({inside.x, inside.y, inside.z});
+    if (depth <= 0.0f) {
+        return 0.0f;
+    }
+    return fade <= 0.0f ? 1.0f : std::min(depth / fade, 1.0f);
+}
+
+ReverbSettings SceneAudio::reverbAt(const Scene& scene, const glm::vec3& point) {
+    const ReverbSettings& outdoor = scene.environment().audio.outdoor;
+    float best = 0.0f;
+    float bestVolume = 0.0f;
+    const ReverbSettings* zone = nullptr;
+    for (auto [e, z] : scene.registry().view<const ReverbZoneComponent>().each()) {
+        const float weight = zoneWeight(point, scene.worldPosition(e), z.size, z.fade);
+        const float volume = z.size.x * z.size.y * z.size.z;
+        // A mais forte; empatadas (uma dentro da outra), a menor: o lugar mais específico.
+        if (weight > best + 1e-4f || (weight > 0.0f && std::abs(weight - best) <= 1e-4f && volume < bestVolume)) {
+            best = weight;
+            bestVolume = volume;
+            zone = &z.reverb;
+        }
+    }
+    return zone ? mixReverb(outdoor, *zone, best) : outdoor;
+}
+
+AudioLayerEffect SceneAudio::layerEffect(const Scene& scene, entt::entity entity) {
+    const entt::registry& registry = scene.registry();
+    DepthLayer layer = DepthLayer::Gameplay;
+    for (int guard = 0; entity != entt::null && guard < 64; ++guard, entity = scene.parentOf(entity)) {
+        if (const auto* l = registry.try_get<LayerComponent>(entity)) {
+            layer = l->layer;
+            break;
+        }
+    }
+    return scene.environment().audio.layer(layer);
+}
 
 SceneAudio::~SceneAudio() {
     stopAll();
@@ -87,10 +129,13 @@ void SceneAudio::stopAll() {
     voices_.clear();
     sourceVoices_.clear();
     active_ = false;
+    ReverbSettings dry = mixer_.reverb();
+    dry.wet = 0.0f; // a cauda que sobrou morre; prévias no editor tocam secas
+    mixer_.setReverb(dry);
 }
 
 void SceneAudio::playOneShot(const std::string& clip, const glm::vec3& position, float volume,
-                             float pitchVariation) {
+                             float pitchVariation, const AudioLayerEffect& effect) {
     if (clip.empty() || volume <= 0.0f) {
         return;
     }
@@ -100,10 +145,12 @@ void SceneAudio::playOneShot(const std::string& clip, const glm::vec3& position,
     }
     const Spatial spatial = spatialize(position, listener_, 4.0f, 30.0f);
     VoiceParams params;
-    params.gain = volume * spatial.gain;
+    params.gain = volume * spatial.gain * std::max(effect.volume, 0.0f);
     params.pan = spatial.pan;
     params.pitch = 1.0f + random() * pitchVariation;
     params.bus = AudioBus::Effects;
+    params.lowpass = effect.lowpass;
+    params.reverbSend = effect.reverb;
     if (const VoiceId voice = mixer_.play(std::move(data), params)) {
         voices_.push_back(voice);
     }
@@ -124,6 +171,7 @@ void SceneAudio::update(Scene& scene, float dt) {
             listener_.position = *focus; // quem a câmera acompanha é quem "ouve"
         }
     }
+    mixer_.setReverb(reverbAt(scene, listener_.position));
 
     entt::registry& registry = scene.registry();
     for (auto [e, source, state] : registry.view<const AudioSourceComponent, AudioSourceStateComponent>().each()) {
@@ -132,7 +180,10 @@ void SceneAudio::update(Scene& scene, float dt) {
         if (source.spatial) {
             spatial = spatialize(position, listener_, source.minDistance, source.maxDistance);
         }
-        const float gain = source.volume * spatial.gain;
+        // Música não pertence a um lugar: sem camada e sem eco.
+        const bool music = source.bus == AudioBus::Music;
+        const AudioLayerEffect effect = music ? AudioLayerEffect{1.0f, 0.0f, 0.0f} : layerEffect(scene, e);
+        const float gain = source.volume * spatial.gain * std::max(effect.volume, 0.0f);
         // Pedidos de scripts: parar e (re)começar.
         if (state.stopHandled != state.stopRequests) {
             state.stopHandled = state.stopRequests;
@@ -158,10 +209,6 @@ void SceneAudio::update(Scene& scene, float dt) {
                 mixer_.stop(state.voice, 0.05f); // recomeçar: corta o anterior
                 state.voice = 0;
             }
-            auto clip = loader_(source.clip);
-            if (!clip) {
-                continue;
-            }
             VoiceParams params;
             params.gain = gain;
             params.pan = spatial.pan;
@@ -169,13 +216,28 @@ void SceneAudio::update(Scene& scene, float dt) {
             params.loop = source.loop;
             params.bus = source.bus;
             params.fadeIn = source.loop ? 0.3f : 0.0f; // laços entram sem estalo
-            state.voice = mixer_.play(std::move(clip), params);
+            params.lowpass = effect.lowpass;
+            params.reverbSend = effect.reverb;
+            if (source.stream && opener_) {
+                auto stream = opener_(source.clip, source.loop);
+                if (!stream) {
+                    continue;
+                }
+                state.voice = mixer_.play(std::move(stream), params);
+            } else {
+                auto clip = loader_(source.clip);
+                if (!clip) {
+                    continue;
+                }
+                state.voice = mixer_.play(std::move(clip), params);
+            }
             if (state.voice) {
                 voices_.push_back(state.voice);
                 sourceVoices_.emplace_back(e, state.voice);
             }
         } else if (state.voice) {
             mixer_.setGainPan(state.voice, gain, spatial.pan);
+            mixer_.setEffects(state.voice, effect.lowpass, effect.reverb); // a entidade pode mudar de camada
         }
     }
 
@@ -193,7 +255,8 @@ void SceneAudio::update(Scene& scene, float dt) {
     });
 
     for (const SoundRequest& request : scene.takeSoundRequests()) {
-        playOneShot(request.clip, request.position, request.volume, 0.0f);
+        playOneShot(request.clip, request.position, request.volume, 0.0f,
+                    scene.environment().audio.layer(DepthLayer::Gameplay));
     }
 
     for (auto [e, sounds, state] : registry.view<const CharacterAudioComponent, CharacterAudioStateComponent>().each()) {
@@ -202,6 +265,7 @@ void SceneAudio::update(Scene& scene, float dt) {
             continue;
         }
         const glm::vec3 position = scene.worldPosition(e);
+        const AudioLayerEffect effect = layerEffect(scene, e);
         if (!state.initialized) {
             state.initialized = true;
             state.jumps = character->jumps;
@@ -211,12 +275,12 @@ void SceneAudio::update(Scene& scene, float dt) {
         }
         if (character->jumps != state.jumps) {
             state.jumps = character->jumps;
-            playOneShot(sounds.jumpClip, position, sounds.volume, sounds.pitchVariation);
+            playOneShot(sounds.jumpClip, position, sounds.volume, sounds.pitchVariation, effect);
         }
         if (character->landings != state.landings) {
             state.landings = character->landings;
             const float strength = std::clamp(character->landingSpeed / 15.0f, 0.3f, 1.0f);
-            playOneShot(sounds.landClip, position, sounds.volume * strength, sounds.pitchVariation);
+            playOneShot(sounds.landClip, position, sounds.volume * strength, sounds.pitchVariation, effect);
             state.stepTravel = sounds.stepDistance * 0.5f; // o próximo passo vem logo depois
         }
         const float moved = glm::distance(glm::vec2(position), state.lastPosition);
@@ -225,7 +289,7 @@ void SceneAudio::update(Scene& scene, float dt) {
             state.stepTravel += moved;
             if (state.stepTravel >= sounds.stepDistance) {
                 state.stepTravel = std::fmod(state.stepTravel, std::max(sounds.stepDistance, 0.1f));
-                playOneShot(sounds.stepClip, position, sounds.volume * 0.6f, sounds.pitchVariation);
+                playOneShot(sounds.stepClip, position, sounds.volume * 0.6f, sounds.pitchVariation, effect);
             }
         }
     }

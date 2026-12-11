@@ -11,6 +11,7 @@
 
 #include "izi/audio/AudioBus.h"
 #include "izi/core/UUID.h"
+#include "izi/audio/Reverb.h"
 #include "izi/scene/AnimationGraph.h"
 #include "izi/scene/CameraRig.h"
 #include "izi/world/DepthLayer.h"
@@ -221,6 +222,7 @@ struct AudioSourceComponent {
     bool spatial = true;
     float minDistance = 2.0f; // até aqui, volume cheio
     float maxDistance = 25.0f; // daqui em diante, silêncio
+    bool stream = false;       // toca direto do arquivo, aos poucos (músicas e ambientes longos)
 };
 
 // Sons do personagem (desta entidade ou de um pai): pulo, pouso e passos. Os passos
@@ -376,6 +378,18 @@ struct TriggerComponent {
     glm::vec3 offset{0.0f};
     TriggerTarget target = TriggerTarget::Player;
     bool once = false; // dispara só na primeira entrada (cutscene, checkpoint)
+};
+
+// Zona de reverberação: dentro da caixa (alinhada ao mundo, centrada na entidade), os
+// sons ganham o eco do lugar: caverna, salão, esgoto. Vale onde o ouvinte (quem a câmera
+// segue) está; perto da borda, mistura com o som de fora em `fade` metros.
+struct ReverbZoneComponent {
+    static constexpr const char* kKey = "reverbZone";
+    static constexpr const char* kLabel = "Zona de reverberação";
+
+    glm::vec3 size{12.0f, 8.0f, 6.0f};
+    ReverbSettings reverb{0.88f, 0.25f, 0.38f, 1.0f}; // caverna
+    float fade = 2.0f; // metros de transição na borda
 };
 
 // Volume de luz indireta (GI): uma caixa de sondas de luz em volta da entidade (alinhada
@@ -570,6 +584,6 @@ using SerializableComponents =
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, RigidBodyComponent,
              CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, JointComponent,
-             LightProbeVolumeComponent, ScriptComponent>;
+             LightProbeVolumeComponent, ReverbZoneComponent, ScriptComponent>;
 
 } // namespace izi

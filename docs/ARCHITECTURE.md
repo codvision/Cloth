@@ -384,6 +384,30 @@ perder eventos entre passos fixos.
 Os sons do projeto ficam em `sons/` e passam pelo `AssetManager`, como os modelos: são
 carregados sob demanda e recarregados quando o arquivo muda.
 
+### Efeitos: filtro, reverberação e camadas
+
+- Cada voz passa por um **passa-baixa** de um polo (`VoiceParams::lowpass`, em Hz) e manda
+  uma parte (`reverbSend`) para a **reverberação** do mixer (`izi/audio/Reverb.h`, no
+  estilo Freeverb: 8 pentes amortecidos e 4 passa-tudo por canal). Filtro e envio andam
+  em rampa dentro do bloco, como volume e pan.
+- Há uma reverberação só: a do lugar onde o **ouvinte** está. `SceneAudio::reverbAt`
+  escolhe a `ReverbZoneComponent` mais forte no ponto (peso 0 na borda, 1 a `fade`
+  metros para dentro; empatadas, a menor) e mistura com `Environment::audio.outdoor`.
+  Fora do jogo, o nível vai a 0 e a cauda morre.
+- **Camadas** (`Environment::audio.layers`, `AudioLayerEffect`): volume, abafamento e eco
+  por `DepthLayer`, da camada da entidade ou do ancestral mais próximo com camada. No
+  padrão, o fundo e o horizonte soam mais baixos e abafados e com mais eco. Música (grupo
+  Música) não recebe camada nem eco.
+
+### Streaming
+
+`AudioStream` toca `.ogg` e `.wav` direto do arquivo: só um anel de ~1,4 s fica na
+memória (o `.ogg` comprimido também). Uma thread do `Mixer` decodifica à frente a cada
+20 ms; a thread de áudio lê do anel sem trava e, se o disco atrasar, toca silêncio sem
+perder a posição. O laço é feito pelo próprio stream. O `AudioSourceComponent::stream`
+liga isso; o inspetor liga sozinho para arquivos acima de 30 s (`audioDuration` lê a
+duração sem decodificar).
+
 ## Física
 
 A física usa a **Jolt Physics** em 3D. O `PhysicsWorld` fica no `izi::core` (a Jolt não
@@ -1011,7 +1035,7 @@ da GPU.
 - [x] Eventos de colisão e gatilhos para scripts (onTouch, áreas), corrotinas de espera
 - [x] Controles (gamepad) com zona morta e analógico proporcional
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem
-- [ ] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
+- [x] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
 - [x] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
 - [ ] Streaming de níveis por segmentos em X
 

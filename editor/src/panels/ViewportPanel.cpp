@@ -838,6 +838,23 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         const ImU32 color = ui::color(green, alpha);
         box3(center, axes, color, isSelected || occupied ? 1.8f : 1.0f);
     };
+    // Zona de reverberação: caixa lilás alinhada ao mundo, com a borda interna da transição.
+    const auto drawReverbZone = [&](Entity entity, bool isSelected) {
+        const auto* zone = entity.tryGet<ReverbZoneComponent>();
+        if (!zone) {
+            return;
+        }
+        const glm::vec3 center = scene.worldPosition(entity.handle());
+        const glm::vec3 half = glm::max(zone->size * 0.5f, glm::vec3(0.0f));
+        const glm::vec3 axes[3] = {glm::vec3(half.x, 0, 0), glm::vec3(0, half.y, 0), glm::vec3(0, 0, half.z)};
+        box3(center, axes, ui::color({0.72f, 0.55f, 1.0f, 1.0f}, isSelected ? 0.9f : 0.3f), isSelected ? 1.6f : 1.0f);
+        if (isSelected && zone->fade > 0.0f) {
+            const glm::vec3 inner = glm::max(half - glm::vec3(zone->fade), glm::vec3(0.0f));
+            const glm::vec3 innerAxes[3] = {glm::vec3(inner.x, 0, 0), glm::vec3(0, inner.y, 0),
+                                            glm::vec3(0, 0, inner.z)};
+            box3(center, innerAxes, ui::color({0.72f, 0.55f, 1.0f, 1.0f}, 0.35f), 1.0f);
+        }
+    };
     // Volume de luz indireta: caixa amarela alinhada ao mundo; selecionado, as sondas.
     const auto drawProbeVolume = [&](Entity entity, bool isSelected) {
         const auto* volume = entity.tryGet<LightProbeVolumeComponent>();
@@ -918,6 +935,7 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             drawCameraZone(entity, false);
             drawTrigger(entity, false);
             drawProbeVolume(entity, false);
+            drawReverbZone(entity, false);
             drawJoint(entity, false);
         }
     }
@@ -925,6 +943,7 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         drawCameraZone(selected, true);
         drawTrigger(selected, true);
         drawProbeVolume(selected, true);
+        drawReverbZone(selected, true);
         drawJoint(selected, true);
     }
     if (editor.tools().showColliders) {

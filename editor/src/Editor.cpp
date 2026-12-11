@@ -96,6 +96,7 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::CameraZone:           return "Zona de câmera";
     case EntityPreset::Trigger:              return "Gatilho";
     case EntityPreset::LightProbes:          return "Luz indireta (GI)";
+    case EntityPreset::ReverbZone:           return "Zona de reverberação";
     case EntityPreset::Bridge:               return "Ponte de tábuas";
     case EntityPreset::Rope:                 return "Corda com peso";
     case EntityPreset::Lever:                return "Alavanca";
@@ -121,7 +122,10 @@ Editor::Editor(Application& app)
 
     AssetManager& assetManager = app_.renderDevice().assets();
     sceneAudio_ = std::make_unique<SceneAudio>(
-        app_.audio().mixer(), [&assetManager](const std::string& path) { return assetManager.audioClip(path); });
+        app_.audio().mixer(), [&assetManager](const std::string& path) { return assetManager.audioClip(path); },
+        [&assetManager](const std::string& path, bool loop) {
+            return AudioStream::open(assetManager.root() / std::filesystem::path(path), loop);
+        });
     applyVolume();
 }
 
@@ -427,6 +431,12 @@ Entity Editor::buildPreset(EntityPreset preset) {
         trigger.size = {2.0f, 3.0f, 3.0f};
         e.add<TriggerComponent>(trigger);
         transform.position.z = trigger.size.z * 0.5f;
+        break;
+    }
+    case EntityPreset::ReverbZone: {
+        ReverbZoneComponent zone;
+        e.add<ReverbZoneComponent>(zone);
+        transform.position.z = zone.size.z * 0.5f - 1.0f;
         break;
     }
     case EntityPreset::LightProbes: {

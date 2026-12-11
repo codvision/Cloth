@@ -62,7 +62,10 @@ public:
         }
         izi::AssetManager& assets = app().renderDevice().assets();
         audio_ = std::make_unique<izi::SceneAudio>(
-            app().audio().mixer(), [&assets](const std::string& path) { return assets.audioClip(path); });
+            app().audio().mixer(), [&assets](const std::string& path) { return assets.audioClip(path); },
+            [&assets](const std::string& path, bool loop) {
+                return izi::AudioStream::open(assets.root() / std::filesystem::path(path), loop);
+            });
         target_ = std::make_unique<izi::RenderTarget>(app().renderDevice(),
                                                       izi::RenderTarget::Kind::Swapchain);
         loadScene();

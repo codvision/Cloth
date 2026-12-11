@@ -47,6 +47,14 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
         dl->AddRect({center.x - r, center.y - r * 0.75f}, {center.x + r, center.y + r * 0.75f},
                     ui::color({0.95f, 0.80f, 0.30f, 1.0f}), 2.0f, 0, 1.5f);
         ui::drawIcon(dl, ui::Icon::Camera, center, size * 0.5f, ui::color({0.95f, 0.80f, 0.30f, 1.0f}));
+    } else if (entity.has<ReverbZoneComponent>()) {
+        // Ondas saindo de um ponto: o eco do lugar.
+        const ImU32 lilac = ui::color({0.72f, 0.55f, 1.0f, 1.0f});
+        dl->AddCircleFilled({center.x - size * 0.22f, center.y}, size * 0.09f, lilac);
+        for (int i = 1; i <= 2; ++i) {
+            dl->PathArcTo({center.x - size * 0.22f, center.y}, size * 0.2f * static_cast<float>(i), -0.9f, 0.9f, 8);
+            dl->PathStroke(lilac, 0, 1.4f);
+        }
     } else if (entity.has<LightProbeVolumeComponent>()) {
         // Grade de pontos: as sondas de luz.
         const ImU32 yellow = ui::color({0.98f, 0.82f, 0.35f, 1.0f});

@@ -49,6 +49,7 @@ enum class EntityPreset {
     CameraZone,
     Trigger,
     LightProbes,
+    ReverbZone,
     Bridge,
     Rope,
     Lever,
@@ -58,7 +59,7 @@ inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
     EntityPreset::Bridge,    EntityPreset::Rope,     EntityPreset::Lever,
-    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::LightProbes, EntityPreset::Sound,
+    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::LightProbes, EntityPreset::Sound, EntityPreset::ReverbZone,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);

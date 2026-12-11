@@ -7,6 +7,7 @@
 #include <izi/render/AssetManager.h>
 #include <izi/render/ColorGrading.h>
 #include <izi/render/EnvironmentMap.h>
+#include <izi/audio/AudioEnvironment.h>
 #include <izi/render/SceneRenderer.h>
 
 #include <glm/geometric.hpp>
@@ -226,6 +227,48 @@ void depthOfFieldSection(Editor& editor, const SceneRenderer& renderer, DepthOfF
     }
 }
 
+void audioSection(Editor& editor, AudioEnvironment& a) {
+    constexpr const char* kUndo = "Ajustar som da cena";
+    if (ui::beginProperties("eco")) {
+        ui::propertyRow("Eco fora das zonas", "Como soa a cena fora das zonas de reverberação.");
+        if (ImGui::BeginCombo("##ecofora", "Escolher...")) {
+            for (const ReverbPreset& preset : reverbPresets()) {
+                if (ImGui::Selectable(preset.label, preset.settings == a.outdoor)) {
+                    editor.execute(kUndo, [&] { a.outdoor = preset.settings; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::sliderProperty(editor, "Nível do eco", a.outdoor.wet, 0.0f, 1.0f, kUndo, "%.2f",
+                           "0 = ao ar livre, sem eco. Para uma fase toda fechada (caverna), aumente aqui "
+                           "em vez de criar uma zona.");
+        ui::sliderProperty(editor, "Tamanho do lugar", a.outdoor.roomSize, 0.0f, 1.0f, kUndo, "%.2f");
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("Som de cada camada (volume, abafamento, eco)");
+    if (ui::beginProperties("camadas_som")) {
+        for (DepthLayer layer : kAllDepthLayers) {
+            AudioLayerEffect& effect = a.layer(layer);
+            ImGui::PushID(static_cast<int>(layer));
+            ui::sliderProperty(editor, depthLayerLabel(layer), effect.volume, 0.0f, 2.0f, kUndo, "volume %.2f",
+                               "Volume dos sons das entidades desta camada.");
+            bool muffled = effect.lowpass > 0.0f;
+            ui::propertyRow("  Abafado", "Corta os agudos: o que está longe, atrás de paredes ou no fundo soa assim.");
+            if (ImGui::Checkbox("##abafado", &muffled)) {
+                editor.execute(kUndo, [&effect, muffled] { effect.lowpass = muffled ? 3000.0f : 0.0f; });
+            }
+            if (effect.lowpass > 0.0f) {
+                ui::floatProperty(editor, "  Corte", effect.lowpass, 10.0f, 100.0f, 20000.0f, kUndo, "%.0f Hz",
+                                  "Abaixo de ~1000 Hz soa como através de uma parede.");
+            }
+            ui::sliderProperty(editor, "  Eco", effect.reverb, 0.0f, 1.0f, kUndo, "%.2f",
+                               "Quanto do som vai para o eco do lugar.");
+            ImGui::PopID();
+        }
+        ui::endProperties();
+    }
+}
+
 } // namespace
 
 void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open) {
@@ -369,6 +412,9 @@ void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open)
 
     ImGui::SeparatorText("Profundidade de campo");
     depthOfFieldSection(editor, renderer, env.depthOfField);
+
+    ImGui::SeparatorText("Som");
+    audioSection(editor, env.audio);
 
     ImGui::SeparatorText("Física");
     if (ui::beginProperties("fisica")) {
