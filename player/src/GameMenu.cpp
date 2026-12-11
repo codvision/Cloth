@@ -128,7 +128,7 @@ void GameMenu::setProjectMap(const izi::InputMap& map) {
 void GameMenu::savePreferences() {
     const nlohmann::json prefs = {{"controles", map_.differencesFrom(projectMap_)}};
     std::ofstream out(preferencesFile_, std::ios::binary | std::ios::trunc);
-    out << prefs.dump(2) << '\n';
+    out << prefs.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     if (!out) {
         izi::log::warn("Não foi possível salvar os controles em {}", preferencesFile_.string());
     }

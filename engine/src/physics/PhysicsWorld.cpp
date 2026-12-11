@@ -65,6 +65,17 @@ constexpr JPH::uint kCount = 2;
 } // namespace BroadLayers
 
 constexpr float kMinExtent = 0.005f; // caixas mais finas que isso viram isso
+constexpr float kMaxExtent = 1.0e4f;  // e maiores que isso (10 km) viram isso
+constexpr float kMaxWorld = 1.0e6f;   // posições além disso: a Jolt perde precisão e trava
+
+// Valores de arquivo ou script podem ser NaN ou enormes: a Jolt para com eles (assert ou
+// inércia infinita). Tudo que vai para ela passa por aqui.
+float sane(float value, float low, float high, float fallback) {
+    return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
+}
+glm::vec3 sane(const glm::vec3& v, float low, float high, float fallback) {
+    return {sane(v.x, low, high, fallback), sane(v.y, low, high, fallback), sane(v.z, low, high, fallback)};
+}
 
 JPH::Vec3 toJ(const glm::vec3& v) {
     return {v.x, v.y, v.z};
@@ -126,6 +137,11 @@ Pose poseOf(const glm::mat4& world) {
         axes[0] = -axes[0]; // espelhado: a física usa só o tamanho
     }
     pose.rotation = glm::normalize(glm::quat_cast(glm::mat3(axes[0], axes[1], axes[2])));
+    if (!std::isfinite(pose.rotation.x + pose.rotation.y + pose.rotation.z + pose.rotation.w)) {
+        pose.rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+    pose.position = sane(pose.position, -kMaxWorld, kMaxWorld, 0.0f);
+    pose.scale = sane(pose.scale, 0.0f, kMaxExtent, 1.0f);
     return pose;
 }
 
@@ -373,7 +389,8 @@ struct PhysicsWorld::Impl {
 
     // Cápsula em pé (Z). A da Jolt é deitada em Y: gira 90° em X.
     static JPH::RefConst<JPH::Shape> uprightCapsule(float radius, float height) {
-        radius = std::max(radius, kMinExtent);
+        radius = sane(radius, kMinExtent, kMaxExtent, kMinExtent);
+        height = sane(height, 0.0f, kMaxExtent, 0.0f);
         const float halfCylinder = height * 0.5f - radius;
         if (halfCylinder <= 1e-3f) {
             return new JPH::SphereShape(radius);
@@ -397,27 +414,28 @@ struct PhysicsWorld::Impl {
         float frictionSum = 0.0f;
         float restitutionMax = 0.0f;
         if (box) {
-            const glm::vec3 half = glm::max(glm::abs(box->size * scale) * 0.5f, glm::vec3(kMinExtent));
+            const glm::vec3 half = sane(glm::abs(box->size * scale) * 0.5f, kMinExtent, kMaxExtent, kMinExtent);
             const float convex = std::min(JPH::cDefaultConvexRadius, std::min({half.x, half.y, half.z}) * 0.5f);
-            parts.push_back({new JPH::BoxShape(toJ(half), convex), box->offset * scale});
+            parts.push_back({new JPH::BoxShape(toJ(half), convex), sane(box->offset * scale, -kMaxExtent, kMaxExtent, 0.0f)});
             frictionSum += box->friction;
             restitutionMax = std::max(restitutionMax, box->restitution);
         }
         if (sphere) {
-            const float radius = std::max(std::abs(sphere->radius) * std::max({scale.x, scale.y, scale.z}), kMinExtent);
-            parts.push_back({new JPH::SphereShape(radius), sphere->offset * scale});
+            const float radius =
+                sane(std::abs(sphere->radius) * std::max({scale.x, scale.y, scale.z}), kMinExtent, kMaxExtent, kMinExtent);
+            parts.push_back({new JPH::SphereShape(radius), sane(sphere->offset * scale, -kMaxExtent, kMaxExtent, 0.0f)});
             frictionSum += sphere->friction;
             restitutionMax = std::max(restitutionMax, sphere->restitution);
         }
         if (capsule) {
             parts.push_back({uprightCapsule(std::abs(capsule->radius) * std::max(scale.x, scale.y),
                                             std::abs(capsule->height) * scale.z),
-                             capsule->offset * scale});
+                             sane(capsule->offset * scale, -kMaxExtent, kMaxExtent, 0.0f)});
             frictionSum += capsule->friction;
             restitutionMax = std::max(restitutionMax, capsule->restitution);
         }
-        friction = std::max(frictionSum / static_cast<float>(std::max<std::size_t>(parts.size(), 1)), 0.0f);
-        restitution = std::clamp(restitutionMax, 0.0f, 1.0f);
+        friction = sane(frictionSum / static_cast<float>(std::max<std::size_t>(parts.size(), 1)), 0.0f, 10.0f, 0.6f);
+        restitution = sane(restitutionMax, 0.0f, 1.0f, 0.0f);
         if (parts.size() == 1 && glm::dot(parts[0].offset, parts[0].offset) < 1e-10f) {
             return parts[0].shape;
         }
@@ -449,12 +467,12 @@ struct PhysicsWorld::Impl {
         bodySettings.mFriction = friction;
         bodySettings.mRestitution = restitution;
         if (rb && type == BodyType::Dynamic) {
-            bodySettings.mGravityFactor = rb->gravityScale;
-            bodySettings.mLinearDamping = std::clamp(rb->linearDamping, 0.0f, 1.0f);
-            bodySettings.mAngularDamping = std::clamp(rb->angularDamping, 0.0f, 1.0f);
+            bodySettings.mGravityFactor = sane(rb->gravityScale, -100.0f, 100.0f, 1.0f);
+            bodySettings.mLinearDamping = sane(rb->linearDamping, 0.0f, 1.0f, 0.05f);
+            bodySettings.mAngularDamping = sane(rb->angularDamping, 0.0f, 1.0f, 0.1f);
             // Designers pensam em kg, não em densidade.
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-            bodySettings.mMassPropertiesOverride.mMass = std::max(rb->mass, 0.01f);
+            bodySettings.mMassPropertiesOverride.mMass = sane(rb->mass, 0.01f, 1.0e7f, 20.0f);
             bodySettings.mMotionQuality = rb->bullet ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
             using D = JPH::EAllowedDOFs;
             D dofs = D::All;
@@ -481,25 +499,26 @@ struct PhysicsWorld::Impl {
     JPH::CharacterVirtual& characterFor(entt::entity e, const CharacterControllerComponent& controller,
                                         const CharacterCapsule& capsule, const glm::vec3& position) {
         CharacterRecord& record = characters[e];
-        const float radius = std::max(capsule.radius, 0.05f);
-        const float height = std::max(capsule.height, radius * 2.0f + 0.01f);
-        std::vector<float> signature{radius, height, capsule.offset.x, capsule.offset.y, capsule.offset.z};
+        const float radius = sane(capsule.radius, 0.05f, 100.0f, 0.3f);
+        const float height = std::max(sane(capsule.height, 0.0f, 400.0f, 1.7f), radius * 2.0f + 0.01f);
+        const glm::vec3 offset = sane(capsule.offset, -100.0f, 100.0f, 0.0f);
+        std::vector<float> signature{radius, height, offset.x, offset.y, offset.z};
         for (float& v : signature) {
             v = std::round(v * 1e4f) / 1e4f;
         }
         if (record.character == nullptr || record.signature != signature) {
-            const glm::vec3 previous =
-                record.character != nullptr ? toGlm(record.character->GetPosition()) : position;
+            const glm::vec3 previous = record.character != nullptr ? toGlm(record.character->GetPosition())
+                                                                   : sane(position, -kMaxWorld, kMaxWorld, 0.0f);
             record.character = nullptr; // remove o corpo interno antigo antes de criar outro
 
             const JPH::RefConst<JPH::Shape> shape = uprightCapsule(radius, height);
             JPH::Ref<JPH::CharacterVirtualSettings> characterSettings = new JPH::CharacterVirtualSettings();
             characterSettings->mUp = JPH::Vec3::sAxisZ();
             characterSettings->mShape = shape;
-            characterSettings->mShapeOffset = toJ(capsule.offset);
+            characterSettings->mShapeOffset = toJ(offset);
             // Só contatos abaixo do centro da esfera de baixo sustentam o personagem.
             const float halfCylinder = height * 0.5f - radius;
-            characterSettings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisZ(), -(capsule.offset.z - halfCylinder));
+            characterSettings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisZ(), -(offset.z - halfCylinder));
             characterSettings->mInnerBodyShape = shape;
             characterSettings->mInnerBodyLayer = Layers::kCharacter;
             characterSettings->mEnhancedInternalEdgeRemoval = true;
@@ -508,9 +527,10 @@ struct PhysicsWorld::Impl {
             record.signature = std::move(signature);
         }
         JPH::CharacterVirtual& character = *record.character;
-        character.SetMaxSlopeAngle(glm::radians(std::clamp(controller.maxSlope, 1.0f, 89.0f)));
-        character.SetMass(std::max(controller.mass, 1.0f));
-        character.SetMaxStrength(std::max(controller.mass, 1.0f) * 6.0f);
+        const float mass = sane(controller.mass, 1.0f, 1.0e6f, 70.0f);
+        character.SetMaxSlopeAngle(glm::radians(sane(controller.maxSlope, 1.0f, 89.0f, 50.0f)));
+        character.SetMass(mass);
+        character.SetMaxStrength(mass * 6.0f);
         return character;
     }
 };
@@ -1067,12 +1087,13 @@ void PhysicsWorld::moveCharacter(entt::entity e, const CharacterControllerCompon
         velocity.z = 0.0f;
         velocity += groundVelocity;
     }
+    velocity = sane(velocity, -1.0e4f, 1.0e4f, 0.0f); // velocidades de script podem ser NaN
     character.SetLinearVelocity(toJ(velocity));
 
     JPH::CharacterVirtual::ExtendedUpdateSettings update;
     update.mStickToFloorStepDown = onGround ? JPH::Vec3(0.0f, 0.0f, -0.5f) : JPH::Vec3::sZero();
-    update.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.0f, std::max(controller.stepHeight, 0.0f));
-    const JPH::Vec3 gravity(0.0f, 0.0f, -std::max(controller.gravity, 0.0f));
+    update.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.0f, sane(controller.stepHeight, 0.0f, 10.0f, 0.35f));
+    const JPH::Vec3 gravity(0.0f, 0.0f, -sane(controller.gravity, 0.0f, 1000.0f, 30.0f));
     // Consulta tudo menos personagens (o filtro de camada tira os corpos internos).
     character.ExtendedUpdate(dt, gravity, update, {}, self.worldOnly, {}, {}, *self.temp);
 

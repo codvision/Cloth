@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cctype>
 #include <format>
@@ -30,7 +31,7 @@ std::string toString(const GameManifest& manifest) {
         {"fullscreen", manifest.fullscreen},
         {"vsync", manifest.vsync},
     };
-    return j.dump(2) + "\n";
+    return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 std::optional<GameManifest> parseGameManifest(const std::string& text, std::string* error) {
@@ -41,13 +42,29 @@ std::optional<GameManifest> parseGameManifest(const std::string& text, std::stri
         }
         return std::nullopt;
     }
+    // Campo com tipo errado (arquivo editado à mão) fica com o padrão, sem exceção.
+    const auto string = [&](const char* key, std::string fallback) {
+        const auto it = j.find(key);
+        return it != j.end() && it->is_string() ? it->get<std::string>() : fallback;
+    };
+    const auto flag = [&](const char* key, bool fallback) {
+        const auto it = j.find(key);
+        return it != j.end() && it->is_boolean() ? it->get<bool>() : fallback;
+    };
+    const auto integer = [&](const char* key, int fallback, int low, int high) {
+        const auto it = j.find(key);
+        if (it == j.end() || !it->is_number() || !std::isfinite(it->get<double>())) {
+            return std::clamp(fallback, low, high);
+        }
+        return static_cast<int>(std::clamp(it->get<double>(), static_cast<double>(low), static_cast<double>(high)));
+    };
     GameManifest manifest;
-    manifest.name = j.value("name", manifest.name);
-    manifest.startScene = j.value("startScene", std::string{});
-    manifest.width = std::clamp(j.value("width", manifest.width), 320, 16384);
-    manifest.height = std::clamp(j.value("height", manifest.height), 240, 16384);
-    manifest.fullscreen = j.value("fullscreen", manifest.fullscreen);
-    manifest.vsync = j.value("vsync", manifest.vsync);
+    manifest.name = string("name", manifest.name);
+    manifest.startScene = string("startScene", {});
+    manifest.width = integer("width", manifest.width, 320, 16384);
+    manifest.height = integer("height", manifest.height, 240, 16384);
+    manifest.fullscreen = flag("fullscreen", manifest.fullscreen);
+    manifest.vsync = flag("vsync", manifest.vsync);
     if (manifest.startScene.empty()) {
         if (error) {
             *error = "jogo.json não diz qual cena abrir (startScene)";

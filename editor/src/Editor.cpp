@@ -1778,7 +1778,7 @@ void Editor::startExport() {
             saved[kOutputKey] = relative.empty() ? exportDraft_.output : relative;
             j["export"] = std::move(saved);
             std::string error;
-            if (!SceneSerializer::saveText(j.dump(2) + "\n", root / project::kProjectFileName, &error)) {
+            if (!SceneSerializer::saveText(j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n", root / project::kProjectFileName, &error)) {
                 log::warn("Não foi possível lembrar as opções de exportação: {}", error);
             }
         }

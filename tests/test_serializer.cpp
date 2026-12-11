@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <filesystem>
 
 using namespace izi;
@@ -197,4 +198,40 @@ TEST_CASE("Zona de câmera: pontos do trilho e 'só por script' (e arquivos anti
     CHECK(old.railPoints.front() == glm::vec3(-3, -9, 1));
     CHECK(old.railPoints.back() == glm::vec3(4, -9, 1));
     CHECK_FALSE(old.scriptOnly);
+}
+
+TEST_CASE("arquivo com tipos errados não derruba a leitura") {
+    Scene scene;
+    std::string error;
+    // Cabeçalho com tipos trocados: recusa com mensagem, sem exceção.
+    CHECK_FALSE(SceneSerializer::fromString(scene, R"({"format":["x"],"version":2})", &error));
+    CHECK_FALSE(SceneSerializer::fromString(scene, R"({"format":"izi-scene","version":"2"})", &error));
+    CHECK_FALSE(SceneSerializer::fromString(scene, R"({"format":"izi-scene","version":1e300})", &error));
+    CHECK(SceneSerializer::instantiate(scene, R"({"format":"izi-prefab","version":[],"entities":[]})").empty());
+
+    // Valores absurdos dentro dos componentes ficam com o padrão.
+    const char* text = R"({"format":"izi-scene","version":2,"entities":[{"id":"00000000000000a1","name":"A",
+        "components":{"transform":{"position":[1,"x",3],"scale":[1e300,1,1]},
+                      "pointLight":{"intensity":1e300,"range":"longe"}}}]})";
+    REQUIRE(SceneSerializer::fromString(scene, text, &error));
+    Entity a = scene.findByName("A");
+    REQUIRE(a);
+    CHECK(a.get<TransformComponent>().position == glm::vec3(0.0f));
+    CHECK(a.get<TransformComponent>().scale == glm::vec3(1.0f));
+    CHECK(std::isfinite(a.get<PointLightComponent>().intensity));
+
+    // Cena versão 1 (convertida) com campos de tipo errado.
+    const char* v1 = R"({"format":"izi-scene","version":1,"entities":[{"id":"00000000000000b2","name":"B",
+        "components":{"boxCollider2D":{"size":[1,1],"friction":"muito"},"rigidBody2D":{"fixedRotation":3},
+                      "animator":{"followCharacter":"sim"},"transform":{}}}]})";
+    CHECK(SceneSerializer::fromString(scene, v1, &error));
+}
+
+TEST_CASE("nome com UTF-8 quebrado ainda é salvo") {
+    Scene scene;
+    scene.createEntity(std::string("Caixa \xff\xfe"));
+    const std::string text = SceneSerializer::toString(scene); // não pode lançar exceção
+    Scene loaded;
+    REQUIRE(SceneSerializer::fromString(loaded, text));
+    CHECK(loaded.entityCount() == 1);
 }

@@ -385,7 +385,7 @@ std::optional<std::string> remapJsonText(std::string_view text, std::string_view
     if (changed == 0) {
         return std::nullopt;
     }
-    return root.dump(2) + "\n";
+    return root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 ReferenceReport updateReferences(const fs::path& root, std::string_view from, std::string_view to) {

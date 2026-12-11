@@ -41,20 +41,35 @@ json vec(const glm::vec<N, float, Q>& v) {
     return array;
 }
 
+// Número que cabe num float (arquivo editado à mão pode ter 1e999, texto, null...).
+bool finiteFloat(const json& value) {
+    if (!value.is_number()) {
+        return false;
+    }
+    const double d = value.get<double>();
+    return std::isfinite(d) && std::abs(d) <= static_cast<double>(std::numeric_limits<float>::max());
+}
+
 template <glm::length_t N, glm::qualifier Q>
 void read(const json& j, const char* key, glm::vec<N, float, Q>& out) {
     const auto it = j.find(key);
     if (it == j.end() || !it->is_array() || it->size() != static_cast<std::size_t>(N)) {
         return;
     }
+    glm::vec<N, float, Q> value;
     for (glm::length_t i = 0; i < N; ++i) {
-        out[i] = (*it)[static_cast<std::size_t>(i)].get<float>();
+        const json& item = (*it)[static_cast<std::size_t>(i)];
+        if (!finiteFloat(item)) {
+            return; // vetor com algo que não é número: fica o valor de antes, inteiro
+        }
+        value[i] = static_cast<float>(item.get<double>());
     }
+    out = value;
 }
 
 void read(const json& j, const char* key, float& out) {
-    if (const auto it = j.find(key); it != j.end() && it->is_number()) {
-        out = it->get<float>();
+    if (const auto it = j.find(key); it != j.end() && finiteFloat(*it)) {
+        out = static_cast<float>(it->get<double>());
     }
 }
 
@@ -72,8 +87,30 @@ void read(const json& j, const char* key, std::string& out) {
 
 void read(const json& j, const char* key, int& out) {
     if (const auto it = j.find(key); it != j.end() && it->is_number()) {
-        out = static_cast<int>(it->get<double>());
+        const double value = it->get<double>();
+        if (std::isfinite(value)) { // converter fora da faixa do int é comportamento indefinido
+            out = static_cast<int>(std::clamp(value, -2147483648.0, 2147483647.0));
+        }
     }
+}
+
+// Texto ou número de um campo de cabeçalho, sem exceção se o tipo estiver errado.
+std::string stringField(const json& j, const char* key) {
+    std::string out;
+    read(j, key, out);
+    return out;
+}
+int intField(const json& j, const char* key, int fallback) {
+    read(j, key, fallback);
+    return fallback;
+}
+float floatField(const json& j, const char* key, float fallback) {
+    read(j, key, fallback);
+    return fallback;
+}
+bool boolField(const json& j, const char* key, bool fallback) {
+    read(j, key, fallback);
+    return fallback;
 }
 
 UUID readUuid(const json& j, const char* key) {
@@ -716,8 +753,8 @@ void migrateEntityV1(json& components) {
 
     // Modelos que viravam sozinhos para o movimento: o giro vinha do jogo (rotação Y
     // sobrescrita); agora quem gira é o personagem.
-    if (has("animator") && components["animator"].value("followCharacter", true) &&
-        components["animator"].value("faceMovement", true) && has("transform")) {
+    if (has("animator") && boolField(components["animator"], "followCharacter", true) &&
+        boolField(components["animator"], "faceMovement", true) && has("transform")) {
         glm::vec3 rotation = jsonVec3(components["transform"], "rotation", glm::vec3(0.0f));
         rotation.y = 0.0f;
         components["transform"]["rotation"] = vec(rotation);
@@ -750,8 +787,8 @@ void migrateEntityV1(json& components) {
                 {"radius", number(std::max(size.x * 0.5f, 0.05f))},
                 {"height", number(std::max(size.y, size.x))},
                 {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
-                {"friction", old.value("friction", 0.6)},
-                {"restitution", old.value("restitution", 0.0)},
+                {"friction", number(floatField(old, "friction", 0.6f))},
+                {"restitution", number(floatField(old, "restitution", 0.0f))},
             };
         } else {
             // Em 2D a profundidade era infinita; em 3D vale a do objeto (1 unidade local,
@@ -759,8 +796,8 @@ void migrateEntityV1(json& components) {
             components["boxCollider"] = {
                 {"size", vec(glm::vec3(size.x, 1.0f, size.y))},
                 {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
-                {"friction", old.value("friction", 0.6)},
-                {"restitution", old.value("restitution", 0.0)},
+                {"friction", number(floatField(old, "friction", 0.6f))},
+                {"restitution", number(floatField(old, "restitution", 0.0f))},
             };
         }
         components.erase("boxCollider2D");
@@ -769,16 +806,16 @@ void migrateEntityV1(json& components) {
         const json& old = components["circleCollider2D"];
         const glm::vec2 offset = jsonVec2(old, "offset", glm::vec2(0.0f));
         components["sphereCollider"] = {
-            {"radius", old.value("radius", 0.5)},
+            {"radius", number(floatField(old, "radius", 0.5f))},
             {"offset", vec(glm::vec3(offset.x, 0.0f, offset.y))},
-            {"friction", old.value("friction", 0.6)},
-            {"restitution", old.value("restitution", 0.0)},
+            {"friction", number(floatField(old, "friction", 0.6f))},
+            {"restitution", number(floatField(old, "restitution", 0.0f))},
         };
         components.erase("circleCollider2D");
     }
     if (has("rigidBody2D")) {
         json body = components["rigidBody2D"];
-        body["lockRotation"] = body.value("fixedRotation", false);
+        body["lockRotation"] = boolField(body, "fixedRotation", false);
         body.erase("fixedRotation");
         components["rigidBody"] = std::move(body);
         components.erase("rigidBody2D");
@@ -1131,7 +1168,7 @@ std::string SceneSerializer::toString(const Scene& scene) {
                      {"subSteps", scene.physicsSettings().subSteps}}},
         {"entities", std::move(entities)},
     };
-    return root.dump(2) + "\n";
+    return root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::string* error) {
@@ -1139,10 +1176,10 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
     if (root.is_discarded() || !root.is_object()) {
         return fail(error, "O arquivo não é um JSON válido");
     }
-    if (root.value("format", std::string()) != kFormatName) {
+    if (stringField(root, "format") != kFormatName) {
         return fail(error, "O arquivo não é uma cena da IziEngine");
     }
-    const int version = root.value("version", 0);
+    const int version = intField(root, "version", 0);
     if (version < 1 || version > kFormatVersion) {
         return fail(error, std::format("Versão de cena {} não suportada (esta engine lê até a {})",
                                        version, kFormatVersion));
@@ -1217,7 +1254,7 @@ std::string SceneSerializer::entitiesToString(const Scene& scene,
         {"version", kFormatVersion},
         {"entities", std::move(entities)},
     };
-    return root.dump(2) + "\n";
+    return root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 namespace {
@@ -1240,7 +1277,7 @@ std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std
     std::vector<Entity> roots;
     json root = json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object() ||
-        root.value("format", std::string()) != kPrefabFormatName) {
+        stringField(root, "format") != kPrefabFormatName) {
         fail(error, "O conteúdo não é um prefab da IziEngine");
         return roots;
     }
@@ -1249,7 +1286,7 @@ std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std
         fail(error, "O prefab não tem entidades");
         return roots;
     }
-    if (root.value("version", 1) < 2) {
+    if (intField(root, "version", 1) < 2) {
         migrateEntitiesV1(*items);
     }
     try {
@@ -1421,14 +1458,14 @@ struct PrefabFile {
 bool parsePrefab(std::string_view text, PrefabFile& out, std::string* error) {
     json root = json::parse(text, nullptr, false);
     if (root.is_discarded() || !root.is_object() ||
-        root.value("format", std::string()) != SceneSerializer::kPrefabFormatName) {
+        stringField(root, "format") != SceneSerializer::kPrefabFormatName) {
         return fail(error, "O conteúdo não é um prefab da IziEngine");
     }
     auto items = root.find("entities");
     if (items == root.end() || !items->is_array()) {
         return fail(error, "O prefab não tem entidades");
     }
-    if (root.value("version", 1) < 2) {
+    if (intField(root, "version", 1) < 2) {
         migrateEntitiesV1(*items);
     }
     for (json& item : *items) {
@@ -1633,7 +1670,7 @@ std::string SceneSerializer::makePrefab(Scene& scene, Entity root, const std::st
         {"version", kFormatVersion},
         {"entities", std::move(entities)},
     };
-    return file.dump(2) + "\n";
+    return file.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
 
 void SceneSerializer::recordPrefabOverrides(Scene& scene, Entity root, std::string_view base) {

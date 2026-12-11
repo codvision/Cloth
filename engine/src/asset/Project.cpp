@@ -65,7 +65,7 @@ bool saveInputMap(const std::filesystem::path& root, const InputMap& map, std::s
         j["controles"] = map.toJson();
     }
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out << j.dump(2) << '\n';
+    out << j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
     if (!out) {
         if (error) {
             *error = "não foi possível gravar " + file.string();
@@ -92,7 +92,7 @@ bool create(const std::filesystem::path& root, std::string_view name, std::strin
     }
     std::ofstream out(root / kProjectFileName);
     out << nlohmann::json{{"format", "izi-project"}, {"version", 1}, {"name", std::string(name)}}
-               .dump(2)
+               .dump(2, ' ', false, nlohmann::json::error_handler_t::replace)
         << '\n';
     if (!out) {
         if (error) {

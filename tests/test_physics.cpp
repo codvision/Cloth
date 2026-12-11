@@ -7,6 +7,7 @@
 #include <glm/geometric.hpp>
 
 #include <cmath>
+#include <limits>
 
 using namespace izi;
 
@@ -312,4 +313,67 @@ TEST_CASE("scripts mexem em corpos dinâmicos (velocidade e impulso em 3D)") {
     CHECK(crate.get<TransformComponent>().position.y == doctest::Approx(2.0f).epsilon(0.05));
     physics.setGravity({0, 0, -10});
     CHECK(physics.gravity().z == doctest::Approx(-10.0f));
+}
+
+TEST_CASE("física aguenta valores absurdos sem travar") {
+    Scene scene;
+    const float bad[] = {0.0f, -1.0f, 1e30f, -1e30f};
+    int n = 0;
+    for (const float v : bad) {
+        for (int kind = 0; kind < 3; ++kind) {
+            Entity e = scene.createEntity("Coisa " + std::to_string(n++));
+            auto& t = e.get<TransformComponent>();
+            t.position = {static_cast<float>(n) * 3.0f, 0.0f, 5.0f};
+            t.scale = glm::vec3(kind == 0 ? v : 1.0f);
+            RigidBodyComponent body;
+            body.type = BodyType::Dynamic;
+            body.mass = v;
+            body.gravityScale = v;
+            body.linearDamping = v;
+            body.angularDamping = v;
+            e.add<RigidBodyComponent>(body);
+            if (kind == 0) {
+                BoxColliderComponent box;
+                box.size = glm::vec3(v);
+                box.friction = v;
+                box.restitution = v;
+                e.add<BoxColliderComponent>(box);
+            } else if (kind == 1) {
+                SphereColliderComponent sphere;
+                sphere.radius = v;
+                e.add<SphereColliderComponent>(sphere);
+            } else {
+                CapsuleColliderComponent capsule;
+                capsule.radius = v;
+                capsule.height = v;
+                e.add<CapsuleColliderComponent>(capsule);
+            }
+        }
+    }
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const float v : {nan, 1e30f, -1.0f}) {
+        Entity hero = scene.createEntity("Herói");
+        hero.get<TransformComponent>().position = {0.0f, 4.0f, 2.0f};
+        CharacterControllerComponent controller;
+        controller.mass = v;
+        controller.gravity = v;
+        controller.stepHeight = v;
+        controller.maxSlope = v;
+        hero.add<CharacterControllerComponent>(controller);
+        CapsuleColliderComponent capsule;
+        capsule.radius = v;
+        capsule.height = v;
+        hero.add<CapsuleColliderComponent>(capsule);
+    }
+    scene.beginPlay();
+    PlayerInput input;
+    input.moveX = 1.0f;
+    for (int i = 0; i < 30; ++i) {
+        scene.update(1.0f / 60.0f, input);
+        scene.fixedUpdate(1.0f / 60.0f);
+    }
+    for (auto [e, t] : scene.registry().view<TransformComponent>().each()) {
+        CHECK(std::isfinite(t.position.x + t.position.y + t.position.z));
+    }
+    scene.endPlay();
 }

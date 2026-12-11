@@ -336,7 +336,7 @@ std::string toTraceJson(const std::deque<Frame>& frames) {
     nlohmann::json root;
     root["traceEvents"] = std::move(events);
     root["displayTimeUnit"] = "ms";
-    return root.dump();
+    return root.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 } // namespace izi::profiler

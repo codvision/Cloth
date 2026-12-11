@@ -134,7 +134,7 @@ void EditorSettings::save() const {
         j["openScripts"].push_back(toUtf8(p));
     }
     std::string error;
-    if (!SceneSerializer::saveText(j.dump(2), path, &error)) {
+    if (!SceneSerializer::saveText(j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace), path, &error)) {
         log::warn("Não foi possível salvar as preferências: {}", error);
     }
 }
