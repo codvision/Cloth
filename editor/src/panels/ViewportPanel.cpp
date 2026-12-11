@@ -12,6 +12,7 @@
 #include <izi/geometry/Spline.h>
 #include <izi/render/AssetManager.h>
 #include <izi/render/RenderDevice.h>
+#include <izi/render/LightProbes.h>
 #include <izi/render/SceneRenderer.h>
 #include <izi/scene/SceneSerializer.h>
 
@@ -837,6 +838,29 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         const ImU32 color = ui::color(green, alpha);
         box3(center, axes, color, isSelected || occupied ? 1.8f : 1.0f);
     };
+    // Volume de luz indireta: caixa amarela alinhada ao mundo; selecionado, as sondas.
+    const auto drawProbeVolume = [&](Entity entity, bool isSelected) {
+        const auto* volume = entity.tryGet<LightProbeVolumeComponent>();
+        if (!volume) {
+            return;
+        }
+        const probes::ProbeGrid grid =
+            probes::gridFor(scene.worldPosition(entity.handle()), volume->size, volume->spacing);
+        const glm::vec3 extent = glm::vec3(grid.counts - 1) * grid.spacing;
+        const glm::vec3 axes[3] = {glm::vec3(extent.x * 0.5f, 0, 0), glm::vec3(0, extent.y * 0.5f, 0),
+                                   glm::vec3(0, 0, extent.z * 0.5f)};
+        const ImU32 color = ui::color({0.98f, 0.82f, 0.35f, 1.0f}, isSelected ? 0.9f : 0.3f);
+        box3(grid.origin + extent * 0.5f, axes, color, isSelected ? 1.6f : 1.0f);
+        if (!isSelected || grid.count() > 4096) {
+            return;
+        }
+        const ImU32 dot = ui::color({0.98f, 0.82f, 0.35f, 0.75f});
+        for (std::size_t i = 0; i < grid.count(); ++i) {
+            if (const auto p = toScreen(grid.position(i))) {
+                dl->AddCircleFilled(*p, 2.0f, dot);
+            }
+        }
+    };
     // Juntas: ponto laranja na âncora, linha até o outro lado (ou o ponto do mundo) e, na
     // dobradiça selecionada, o eixo com um círculo de giro. No jogo, usa as pontas reais.
     const auto drawJoint = [&](Entity entity, bool isSelected) {
@@ -893,12 +917,14 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
         if (entity != selected) {
             drawCameraZone(entity, false);
             drawTrigger(entity, false);
+            drawProbeVolume(entity, false);
             drawJoint(entity, false);
         }
     }
     if (selected) {
         drawCameraZone(selected, true);
         drawTrigger(selected, true);
+        drawProbeVolume(selected, true);
         drawJoint(selected, true);
     }
     if (editor.tools().showColliders) {

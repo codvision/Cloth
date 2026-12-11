@@ -8,6 +8,7 @@
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
 #include <izi/render/AssetManager.h>
+#include <izi/render/LightProbes.h>
 #include <izi/render/SceneRenderer.h>
 #include <izi/script/ScriptRuntime.h>
 #include <izi/script/LuaSyntax.h>
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <vector>
 #include <type_traits>
 
@@ -791,6 +793,85 @@ void drawComponent(DrawContext& ctx, TriggerComponent& c) {
     if (!ctx.entity.has<ScriptComponent>()) {
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "Adicione um Script para reagir ao gatilho.");
     }
+    ImGui::PopTextWrapPos();
+}
+
+// Grade gravada no .izgi (lida de novo só quando o arquivo muda): para avisar quando o
+// volume mudou depois de assado.
+const probes::ProbeGrid* bakedGrid(Editor& ed, const std::string& data) {
+    static std::string cachedKey;
+    static std::optional<probes::ProbeGrid> cached;
+    if (data.empty()) {
+        return nullptr;
+    }
+    const std::filesystem::path path = ed.projectRoot() / std::filesystem::path(data);
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(path, ec);
+    const std::string key = path.string() + "@" + (ec ? std::string("?") : std::to_string(time.time_since_epoch().count()));
+    if (key != cachedKey) {
+        cachedKey = key;
+        cached = ec ? std::nullopt : probes::load(path);
+    }
+    return cached ? &*cached : nullptr;
+}
+
+void drawComponent(DrawContext& ctx, LightProbeVolumeComponent& c) {
+    Editor& ed = ctx.editor;
+    constexpr const char* kUndo = "Ajustar luz indireta";
+    if (ui::beginProperties("props")) {
+        ui::vec3Property(ed, "Tamanho", c.size, 0.1f, kUndo);
+        ui::floatProperty(ed, "Espaçamento", c.spacing, 0.05f, probes::kMinSpacing, 16.0f, kUndo, "%.2f m",
+                          "Distância entre as sondas. Menor = mais detalhe na luz (e mais tempo para assar).");
+        ui::propertyRow("Rebatidas", "Quantas vezes a luz rebate nas superfícies. 2 já ilumina bem interiores.");
+        ImGui::SetNextItemWidth(-1.0f);
+        ed.trackItem(kUndo, ImGui::SliderInt("##rebatidas", &c.bounces, 1, 4));
+        ui::sliderProperty(ed, "Intensidade", c.intensity, 0.0f, 4.0f, kUndo, "%.2f",
+                           "Multiplica a luz indireta assada (ajuste sem assar de novo).");
+        ui::sliderProperty(ed, "Oclusão dos reflexos", c.specularOcclusion, 0.0f, 1.0f, kUndo, "%.2f",
+                           "Escurece os reflexos do céu onde chega pouca luz indireta (interiores, cantos).");
+        ui::endProperties();
+    }
+    const glm::vec3 center = ed.scene().worldPosition(ctx.entity.handle());
+    const probes::ProbeGrid grid = probes::gridFor(center, c.size, c.spacing);
+    ImGui::TextDisabled("%zu sondas (%d x %d x %d)", grid.count(), grid.counts.x, grid.counts.y, grid.counts.z);
+
+    Editor::GiBakeStatus& status = ed.giBakeStatus();
+    const bool mine = status.running && status.volume == ctx.entity.id();
+    if (mine) {
+        ImGui::ProgressBar(status.progress, ImVec2(-1.0f, 0.0f),
+                           std::format("Rebatida {} de {}  {:.0f}%", status.bounce, status.bounces,
+                                       status.progress * 100.0f).c_str());
+        if (ImGui::Button("Cancelar", ImVec2(-1.0f, 0.0f))) {
+            ed.cancelGiBake();
+        }
+    } else {
+        ImGui::BeginDisabled(status.running || !ed.isEditing());
+        if (ImGui::Button(c.data.empty() ? "Assar luz indireta" : "Assar de novo", ImVec2(-1.0f, 0.0f))) {
+            ed.requestGiBake(ctx.entity.id());
+        }
+        ImGui::EndDisabled();
+    }
+
+    ImGui::PushTextWrapPos(0.0f);
+    if (c.data.empty()) {
+        ImGui::TextDisabled("Ainda não assada: dentro da caixa vale a luz do céu, como fora dela.");
+    } else {
+        const probes::ProbeGrid* baked = bakedGrid(ed, c.data);
+        if (!baked) {
+            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f), "Arquivo %s não encontrado: asse de novo.",
+                               c.data.c_str());
+        } else {
+            ImGui::TextDisabled("Arquivo: %s", c.data.c_str());
+            const bool moved = baked->counts != grid.counts || std::abs(baked->spacing - grid.spacing) > 1e-4f ||
+                               glm::length(baked->origin - grid.origin) > 1e-3f;
+            if (moved) {
+                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f),
+                                   "O volume mudou depois de assado: asse de novo para a luz acompanhar.");
+            }
+        }
+    }
+    ImGui::TextDisabled("Assar desenha a cena em volta de cada sonda. Personagens e objetos que se movem "
+                        "não entram, mas recebem a luz. Mudou paredes ou luzes? Asse de novo.");
     ImGui::PopTextWrapPos();
 }
 

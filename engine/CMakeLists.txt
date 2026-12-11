@@ -43,6 +43,7 @@ add_library(izi_core STATIC
     src/render/DepthOfField.cpp
     src/render/TemporalAA.cpp
     src/render/LightClusters.cpp
+    src/render/LightProbes.cpp
 )
 add_library(izi::core ALIAS izi_core)
 target_include_directories(izi_core PUBLIC include)
@@ -70,6 +71,7 @@ add_library(izi_engine STATIC
     src/render/RenderTarget.cpp
     src/render/SceneRenderer.cpp
     src/render/SceneRendererEnvironment.cpp
+    src/render/SceneRendererProbes.cpp
     src/render/ShaderReloader.cpp
 )
 add_library(izi::engine ALIAS izi_engine)

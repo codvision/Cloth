@@ -48,6 +48,7 @@ enum class EntityPreset {
     Spotlight,
     CameraZone,
     Trigger,
+    LightProbes,
     Bridge,
     Rope,
     Lever,
@@ -57,7 +58,7 @@ inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Cylinder,  EntityPreset::Platform, EntityPreset::Character,
     EntityPreset::PhysicsCrate, EntityPreset::PhysicsBall, EntityPreset::Ramp,
     EntityPreset::Bridge,    EntityPreset::Rope,     EntityPreset::Lever,
-    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::Sound,
+    EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::LightProbes, EntityPreset::Sound,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
 };
 const char* presetLabel(EntityPreset preset);
@@ -320,6 +321,22 @@ public:
     bool isPreviewing(const std::string& path) const;
     void applyVolume(); // volume e mudo das preferências no mixer
 
+    // ---- Luz indireta (GI) -----------------------------------------------
+    // O inspetor pede; a EditorLayer assa um pouco a cada quadro (GiBaker).
+    struct GiBakeStatus {
+        bool running = false;
+        UUID volume = UUID::null();
+        int bounce = 0;        // rebatida atual (1..bounces)
+        int bounces = 0;
+        float progress = 0.0f; // 0..1 do total
+    };
+    void requestGiBake(UUID volume) { giBakeRequest_ = volume; }
+    UUID consumeGiBakeRequest() { return std::exchange(giBakeRequest_, UUID::null()); }
+    void cancelGiBake() { giBakeCancel_ = true; }
+    bool consumeGiBakeCancel() { return std::exchange(giBakeCancel_, false); }
+    GiBakeStatus& giBakeStatus() { return giBake_; }
+    const std::filesystem::path& scenePath() const { return scenePath_; }
+
     // ---- Avisos ---------------------------------------------------------
     void notify(std::string text, bool error = false);
     const std::deque<Toast>& toasts() const { return toasts_; }
@@ -372,6 +389,9 @@ private:
     Mode mode_ = Mode::Edit;
     std::string playSnapshot_;
     bool stepRequested_ = false;
+    UUID giBakeRequest_ = UUID::null();
+    bool giBakeCancel_ = false;
+    GiBakeStatus giBake_;
 
     glm::vec3 spawnPoint_{0.0f, 0.0f, 0.0f};
     std::deque<Toast> toasts_;

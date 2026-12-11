@@ -2,6 +2,7 @@ add_executable(iziengine-editor
     src/main.cpp
     src/Editor.cpp
     src/EditorCamera.cpp
+    src/GiBaker.cpp
     src/EditorLayer.cpp
     src/PlatformShell.cpp
     src/Settings.cpp

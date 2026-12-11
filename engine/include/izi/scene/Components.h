@@ -378,6 +378,22 @@ struct TriggerComponent {
     bool once = false; // dispara só na primeira entrada (cutscene, checkpoint)
 };
 
+// Volume de luz indireta (GI): uma caixa de sondas de luz em volta da entidade (alinhada
+// aos eixos do mundo; rotação e escala não contam). O editor assa a luz da cena nas
+// sondas e grava em `data` (.izgi); o renderer usa as sondas no lugar da luz difusa do
+// céu dentro da caixa. Só um volume vale por cena (o primeiro com dados).
+struct LightProbeVolumeComponent {
+    static constexpr const char* kKey = "lightProbes";
+    static constexpr const char* kLabel = "Luz indireta (GI)";
+
+    glm::vec3 size{24.0f, 8.0f, 10.0f}; // metros
+    float spacing = 2.0f;               // metros entre sondas
+    int bounces = 2;                    // quantas vezes a luz rebate (1 a 4)
+    float intensity = 1.0f;             // multiplica a luz indireta
+    float specularOcclusion = 1.0f;     // quanto os reflexos do céu escurecem onde a luz indireta é fraca
+    std::string data;                   // arquivo .izgi assado (relativo aos assets)
+};
+
 // Junta: prende o corpo desta entidade a outro corpo (ou ao mundo). Pontes de tábuas,
 // cordas, pêndulos, alavancas, portas e plataformas que balançam.
 //
@@ -554,6 +570,6 @@ using SerializableComponents =
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, RigidBodyComponent,
              CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, JointComponent,
-             ScriptComponent>;
+             LightProbeVolumeComponent, ScriptComponent>;
 
 } // namespace izi

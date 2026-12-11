@@ -27,6 +27,11 @@ layout(set = 2, binding = 4) uniform sampler2D occlusionMap;         // R
 layout(set = 2, binding = 5) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 6) uniform sampler2DShadow localShadowAtlas; // sombras das luzes locais
 layout(set = 2, binding = 7) uniform samplerCube environmentMap;        // céu pré-filtrado (um mip por rugosidade)
+// Luz indireta (sondas de luz): uma textura 3D por cor, rgba = coeficientes (c0, c1, c2, c3)
+// dos harmônicos de ordem 1 de cada sonda (LightProbes.h).
+layout(set = 2, binding = 8) uniform sampler3D probeRed;
+layout(set = 2, binding = 9) uniform sampler3D probeGreen;
+layout(set = 2, binding = 10) uniform sampler3D probeBlue;
 
 layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 sunDirection;   // xyz: direção em que a luz viaja
@@ -48,24 +53,27 @@ layout(std140, set = 3, binding = 0) uniform FrameUniforms {
     vec4 clusterDepth;      // x: profundidade da 1ª fatia, y: escala log das fatias, zw: pixels por bloco
     vec4 cameraForward;     // xyz: direção do centro da tela
     vec4 localShadowParams; // x: ladrilhos por linha, y: 1/tamanho do atlas, z: suavidade
+    vec4 probeOrigin;       // xyz: primeira sonda, w: ligada
+    vec4 probeGrid;         // xyz: sondas por eixo, w: 1 / espaçamento
+    vec4 probeParams;       // x: intensidade, y: oclusão dos reflexos
     mat4 shadowTiles[MAX_SHADOW_TILES];        // mundo -> clip de cada ladrilho do atlas
 } f;
 
 // Luzes locais (Forward+): todas as luzes visíveis, a lista de cada cluster e o índice
-// delas (LightClusters.h). No SDL GPU, os buffers vêm depois das 8 texturas.
+// delas (LightClusters.h). No SDL GPU, os buffers vêm depois das 11 texturas.
 struct Light {
     vec4 positionRange; // xyz: posição, w: alcance
     vec4 radiance;      // rgb: cor * intensidade, w: 1 / (cos interno - cos externo)
     vec4 spot;          // xyz: direção do cone, w: cos externo (< -1: luz pontual)
     vec4 shadow;        // x: primeiro ladrilho (< 0: sem sombra), y: texel a 1 m
 };
-layout(std430, set = 2, binding = 8) readonly buffer LightBuffer {
+layout(std430, set = 2, binding = 11) readonly buffer LightBuffer {
     Light lights[];
 };
-layout(std430, set = 2, binding = 9) readonly buffer ClusterBuffer {
+layout(std430, set = 2, binding = 12) readonly buffer ClusterBuffer {
     uvec2 clusters[]; // x: início em lightIndices, y: quantidade
 };
-layout(std430, set = 2, binding = 10) readonly buffer LightIndexBuffer {
+layout(std430, set = 2, binding = 13) readonly buffer LightIndexBuffer {
     uint lightIndices[];
 };
 
@@ -130,6 +138,25 @@ vec3 ambientDiffuse(vec3 n) {
              f.irradiance[6].rgb * (3.0 * n.z * n.z - 1.0) + f.irradiance[7].rgb * (n.x * n.z) +
              f.irradiance[8].rgb * (n.x * n.x - n.y * n.y);
     return max(e, vec3(0.0));
+}
+
+// Quanto as sondas valem neste ponto: 1 dentro da grade, some até meia célula para fora.
+float probeWeight(vec3 p) {
+    if (f.probeOrigin.w < 0.5) {
+        return 0.0;
+    }
+    vec3 cell = (p - f.probeOrigin.xyz) * f.probeGrid.w;
+    vec3 inside = min(cell, f.probeGrid.xyz - 1.0 - cell); // distância à borda, em células
+    return clamp(1.0 + 2.0 * min(min(inside.x, inside.y), inside.z), 0.0, 1.0);
+}
+
+// Luz indireta das sondas (interpolação trilinear no hardware), como ambientDiffuse.
+vec3 probeIrradiance(vec3 p, vec3 n) {
+    vec3 uvw = ((p - f.probeOrigin.xyz) * f.probeGrid.w + 0.5) / f.probeGrid.xyz;
+    vec4 basis = vec4(1.0, n.y, n.z, n.x);
+    vec3 e = vec3(dot(texture(probeRed, uvw), basis), dot(texture(probeGreen, uvw), basis),
+                  dot(texture(probeBlue, uvw), basis));
+    return max(e, vec3(0.0)) * f.probeParams.x;
 }
 
 // Resposta de uma luz direcional (difuso + especular) já multiplicada por N.L.
@@ -290,7 +317,19 @@ void main() {
     vec3 r = reflect(-v, n);
     vec3 ambientSpecular = textureLod(environmentMap, r, roughness * f.environmentParams.y).rgb * f.environmentParams.z;
     vec3 envBRDF = environmentBRDF(f0, roughness, NdotV);
-    color += (ambientDiffuse(n) * albedo * (1.0 - metallic) + ambientSpecular * envBRDF) * occlusion;
+    vec3 diffuseLight = ambientDiffuse(n);
+    // Dentro do volume de sondas, a luz indireta assada substitui a do céu. O ponto anda um
+    // pouco para fora da superfície (sondas atrás dela, dentro da parede, não escurecem).
+    // Onde ela é mais fraca que o céu (interiores, cantos), os reflexos do céu também somem.
+    vec3 probePoint = vWorldPos + n * (0.35 / max(f.probeGrid.w, 1e-3));
+    float probe = probeWeight(probePoint);
+    if (probe > 0.0) {
+        vec3 indirect = probeIrradiance(probePoint, n);
+        float ratio = clamp(luminance(indirect) / max(luminance(diffuseLight), 1e-4), 0.0, 1.0);
+        ambientSpecular *= mix(1.0, ratio, probe * f.probeParams.y);
+        diffuseLight = mix(diffuseLight, indirect, probe);
+    }
+    color += (diffuseLight * albedo * (1.0 - metallic) + ambientSpecular * envBRDF) * occlusion;
 
     color += m.emissive.rgb * texture(emissiveMap, vUv).rgb;
 

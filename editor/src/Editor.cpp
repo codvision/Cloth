@@ -95,6 +95,7 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Camera:               return "Câmera";
     case EntityPreset::CameraZone:           return "Zona de câmera";
     case EntityPreset::Trigger:              return "Gatilho";
+    case EntityPreset::LightProbes:          return "Luz indireta (GI)";
     case EntityPreset::Bridge:               return "Ponte de tábuas";
     case EntityPreset::Rope:                 return "Corda com peso";
     case EntityPreset::Lever:                return "Alavanca";
@@ -426,6 +427,13 @@ Entity Editor::buildPreset(EntityPreset preset) {
         trigger.size = {2.0f, 3.0f, 3.0f};
         e.add<TriggerComponent>(trigger);
         transform.position.z = trigger.size.z * 0.5f;
+        break;
+    }
+    case EntityPreset::LightProbes: {
+        // Caixa de sondas cobrindo a área de jogo em volta do ponto (chão um pouco abaixo).
+        LightProbeVolumeComponent volume;
+        e.add<LightProbeVolumeComponent>(volume);
+        transform.position.z = volume.size.z * 0.5f - 1.0f;
         break;
     }
     case EntityPreset::Bridge: {

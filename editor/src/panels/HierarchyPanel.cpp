@@ -47,6 +47,16 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
         dl->AddRect({center.x - r, center.y - r * 0.75f}, {center.x + r, center.y + r * 0.75f},
                     ui::color({0.95f, 0.80f, 0.30f, 1.0f}), 2.0f, 0, 1.5f);
         ui::drawIcon(dl, ui::Icon::Camera, center, size * 0.5f, ui::color({0.95f, 0.80f, 0.30f, 1.0f}));
+    } else if (entity.has<LightProbeVolumeComponent>()) {
+        // Grade de pontos: as sondas de luz.
+        const ImU32 yellow = ui::color({0.98f, 0.82f, 0.35f, 1.0f});
+        const float step = size * 0.26f;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                dl->AddCircleFilled({center.x + static_cast<float>(x) * step, center.y + static_cast<float>(y) * step},
+                                    size * 0.08f, yellow);
+            }
+        }
     } else if (entity.has<TriggerComponent>() && !entity.has<MeshRendererComponent>()) {
         // Caixa tracejada: área invisível que dispara eventos.
         const float r = size * 0.32f;

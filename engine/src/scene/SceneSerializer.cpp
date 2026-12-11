@@ -547,6 +547,23 @@ void read(const json& j, TriggerComponent& c) {
     read(j, "once", c.once);
 }
 
+void write(json& j, const LightProbeVolumeComponent& c) {
+    j["size"] = vec(c.size);
+    j["spacing"] = c.spacing;
+    j["bounces"] = c.bounces;
+    j["intensity"] = c.intensity;
+    j["specularOcclusion"] = c.specularOcclusion;
+    j["data"] = c.data;
+}
+void read(const json& j, LightProbeVolumeComponent& c) {
+    read(j, "size", c.size);
+    read(j, "spacing", c.spacing);
+    read(j, "bounces", c.bounces);
+    read(j, "intensity", c.intensity);
+    read(j, "specularOcclusion", c.specularOcclusion);
+    read(j, "data", c.data);
+}
+
 void write(json& j, const JointComponent& c) {
     j["type"] = jointTypeKey(c.type);
     j["connectedTo"] = c.connectedTo.isNull() ? "" : c.connectedTo.toString();

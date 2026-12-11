@@ -150,6 +150,7 @@ void EditorLayer::onRender(FrameContext& frame) {
         handleShortcuts();
         drawInterface();
     }
+    giBaker_.update(*editor_, *sceneRenderer_); // luz indireta: algumas sondas por quadro
     {
         IZI_PROFILE("Cena");
         viewport_->render(frame.commandBuffer, *editor_); // cena -> textura do viewport

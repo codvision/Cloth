@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -38,6 +39,10 @@ struct ColorGrading;
 struct GpuMeshPart;
 struct GpuModel;
 struct AnimatorComponent;
+namespace probes {
+struct ShL1;
+struct ProbeGrid;
+} // namespace probes
 
 struct RenderStats {
     std::uint32_t drawCalls = 0;       // objetos desenhados na câmera
@@ -105,6 +110,21 @@ public:
     std::optional<float> skyImageUpLuminance(const std::string& skyImage) const;
     // Erro ao ler a LUT da correção de cor (vazio = tudo certo).
     const std::string& colorLutError() const;
+
+    // Luz indireta (LightProbes.h). O renderer usa o .izgi do primeiro volume de sondas da
+    // cena que tiver um (recarrega quando o arquivo muda).
+    // Assar precisa do HDR em RGBA16F (para ler as faces de volta).
+    bool lightProbesSupported() const { return depthOfFieldSupported_; }
+    // Erro ao ler o .izgi da cena (vazio = tudo certo).
+    const std::string& lightProbeError() const;
+    // Captura a luz em volta de cada ponto: desenha a cena (sem objetos animados, sem
+    // pós-processamento) nas 6 direções e projeta em harmônicos. `indirect` é a rebatida
+    // anterior (nula = só luz direta e céu). O sol usa um mapa de sombra que cobre a esfera
+    // (sunCenter, sunRadius). Espera a GPU terminar; chame fora de qualquer passe.
+    static constexpr int kProbeFaceSize = 32;
+    bool captureLightProbes(const Scene& scene, std::span<const glm::vec3> positions, std::span<probes::ShL1> out,
+                            const probes::ProbeGrid* indirect, const glm::vec3& sunCenter, float sunRadius,
+                            std::string* error = nullptr);
 
 private:
     // Recriados juntos ao recarregar os shaders (reloadPipelines).
@@ -197,6 +217,13 @@ private:
         glm::vec3 domainMax;
     };
     LutBinding colorLut(const ColorGrading& grading);
+    // Luz indireta (SceneRendererProbes.cpp).
+    struct LightProbeState;
+    void createLightProbes();
+    void releaseLightProbes();
+    void updateLightProbes(const Scene& scene);
+    void probeBindings(SDL_GPUTextureSamplerBinding* out) const; // 3 texturas 3D
+    void probeUniforms(glm::vec4* out) const;                    // 3 vec4
 
     void createPipelines(Pipelines& out);
     void releasePipelines(Pipelines& pipelines);
@@ -213,6 +240,8 @@ private:
                             const glm::mat4& viewProjection);
     glm::mat4 computeLightViewProjection(const Environment& env, const CameraData& camera,
                                          float aspect) const;
+    // Mapa do sol cobrindo uma esfera (alinhado à grade de texels).
+    glm::mat4 sunMatrixAround(const Environment& env, const glm::vec3& center, float radius) const;
     void renderShadows(SDL_GPUCommandBuffer* cmd, const glm::mat4& lightViewProjection);
     // Mesmas matrizes e mesmos objetos (posição, pose) que no quadro anterior: o mapa do sol
     // e cada ladrilho do atlas são reaproveitados. Chave de cache do que projeta sombra.
@@ -305,6 +334,9 @@ private:
     RenderStats stats_;
     bool gpuTiming_ = false;
     EnvironmentLighting* environment_ = nullptr; // dono (criado e apagado em SceneRendererEnvironment.cpp)
+    LightProbeState* probes_ = nullptr;          // dono (SceneRendererProbes.cpp)
+    FrameTextures captureFrame_;                 // texturas das faces ao assar sondas
+    bool capturing_ = false;                     // dentro de captureLightProbes
 };
 
 } // namespace izi

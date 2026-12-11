@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor.h"
+#include "GiBaker.h"
 #include "ImGuiSystem.h"
 #include "panels/Panels.h"
 
@@ -57,6 +58,7 @@ private:
     ControlsPanel controls_;
     AnimationPanel animation_;
     ProfilerPanel profiler_;
+    GiBaker giBaker_;
 
     bool showHierarchy_ = true;
     bool showInspector_ = true;

@@ -26,6 +26,9 @@ void forEachAssetReference(Scene& scene, const std::function<void(std::string&)>
             fn(link.path);
         }
     }
+    for (auto [e, volume] : registry.view<LightProbeVolumeComponent>().each()) {
+        fn(volume.data);
+    }
     for (auto [e, script] : registry.view<ScriptComponent>().each()) {
         fn(script.path);
         for (auto& [name, value] : script.properties) {

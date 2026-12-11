@@ -69,6 +69,9 @@ struct FrameUniforms {
     glm::vec4 clusterDepth;  // x: início das fatias, y: escala log, zw: pixels por bloco
     glm::vec4 cameraForward;
     glm::vec4 localShadowParams;
+    glm::vec4 probeOrigin; // xyz: primeira sonda, w: ligada
+    glm::vec4 probeGrid;   // xyz: sondas por eixo, w: 1 / espaçamento
+    glm::vec4 probeParams; // x: intensidade, y: oclusão dos reflexos
     glm::mat4 shadowTiles[shadows::kMaxTiles];
 };
 
@@ -252,6 +255,7 @@ SceneRenderer::SceneRenderer(RenderDevice& device) : device_(device) {
     createShadowResources();
     createLightBuffers();
     createEnvironmentLighting();
+    createLightProbes();
     createPipelines(pipelines_);
 }
 
@@ -259,7 +263,10 @@ SceneRenderer::~SceneRenderer() {
     SDL_GPUDevice* gpu = device_.handle();
     device_.waitIdle();
     releaseFrameTextures();
+    std::swap(frame_, captureFrame_);
+    releaseFrameTextures();
     releaseEnvironmentLighting();
+    releaseLightProbes();
     releaseTexture(gpu, shadowMap_);
     releaseTexture(gpu, localShadowAtlas_);
     for (SDL_GPUBuffer* buffer : {lightBuffer_, clusterBuffer_, lightIndexBuffer_}) {
@@ -451,14 +458,14 @@ void SceneRenderer::createPipelines(Pipelines& out) {
         info.target_info.depth_stencil_format = device_.depthFormat();
         info.target_info.has_depth_stencil_target = true;
         (doubleSided ? out.litDoubleSided : out.lit) =
-            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 8, 3), "PBR");
+            build(info, load("lit.vert.spv", 1, "lit.frag.spv", 2, 11, 3), "PBR");
 
         info.vertex_input_state.vertex_buffer_descriptions = skinnedBuffers.data();
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinnedAttributes.data();
         info.vertex_input_state.num_vertex_attributes = 6;
         (doubleSided ? out.litSkinnedDoubleSided : out.litSkinned) =
-            build(info, load("lit_skinned.vert.spv", 3, "lit.frag.spv", 2, 8, 3), "PBR com skin");
+            build(info, load("lit_skinned.vert.spv", 3, "lit.frag.spv", 2, 11, 3), "PBR com skin");
     }
 
     // 3. Céu: triângulo de tela cheia no plano distante, onde nada foi desenhado.
@@ -981,7 +988,10 @@ glm::mat4 SceneRenderer::computeLightViewProjection(const Environment& env,
         radius = std::max(radius, glm::length(corner - center));
     }
     radius = std::ceil(radius * 4.0f) / 4.0f;
+    return sunMatrixAround(env, center, radius);
+}
 
+glm::mat4 SceneRenderer::sunMatrixAround(const Environment& env, const glm::vec3& center, float radius) const {
     const glm::vec3 dir = glm::normalize(env.sunDirection());
     const glm::vec3 up = std::abs(dir.z) > 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
     const glm::mat4 lightView = glm::lookAt(center - dir * radius, center, up);
@@ -1039,6 +1049,7 @@ void SceneRenderer::render(SDL_GPUCommandBuffer* cmd, RenderTarget& target, cons
     }
 
     updateEnvironmentLighting(env);
+    updateLightProbes(scene);
     {
         IZI_PROFILE("Coletar objetos e luzes");
         collectDrawItems(scene);
@@ -1441,7 +1452,11 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
         glm::vec4(static_cast<float>(shadows::kTilesPerRow), 1.0f / static_cast<float>(shadows::kAtlasSize),
                   std::clamp(env.shadowSoftness, 0.25f, 4.0f), 0.0f),
         {},
+        {},
+        {},
+        {},
     };
+    probeUniforms(&frame.probeOrigin);
     std::copy(shadowTiles_.begin(), shadowTiles_.end(), frame.shadowTiles);
     const std::array<SDL_GPUBuffer*, 3> lightBuffers{lightBuffer_, clusterBuffer_, lightIndexBuffer_};
     environmentIrradiance(frame.irradiance);
@@ -1462,14 +1477,15 @@ void SceneRenderer::renderScene(SDL_GPUCommandBuffer* cmd, const Environment& en
             SDL_BindGPUFragmentStorageBuffers(pass, 0, lightBuffers.data(), 3);
             bound = pipeline;
         }
-        std::array<SDL_GPUTextureSamplerBinding, 8> samplers{};
+        std::array<SDL_GPUTextureSamplerBinding, 11> samplers{};
         samplers[0] = {shadowMap_, shadowSampler_};
         for (std::size_t t = 0; t < 5; ++t) {
             samplers[t + 1] = {item.textures[t], materialSampler_};
         }
         samplers[6] = {localShadowAtlas_, shadowSampler_};
         samplers[7] = environmentCubeBinding();
-        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), 8);
+        probeBindings(&samplers[8]);
+        SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<std::uint32_t>(samplers.size()));
 
         const DrawUniforms draw{viewProjection, item.model, glm::inverseTranspose(item.model),
                                 motionViewProjection_ * item.model, previousViewProjection_ * item.previousModel};
