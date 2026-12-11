@@ -679,6 +679,9 @@ void ScriptRuntime::update(Scene& scene, float dt) {
     const std::vector<entt::entity> sceneOrder = scene.entities(); // cópia: scripts criam entidades
     std::vector<entt::entity> order;
     for (const entt::entity handle : sceneOrder) {
+        if (!registry.valid(handle)) {
+            continue;
+        }
         const auto* component = registry.try_get<ScriptComponent>(handle);
         if (!component || component->path.empty()) {
             continue;
@@ -692,6 +695,11 @@ void ScriptRuntime::update(Scene& scene, float dt) {
             script::releaseInstance(state, it->second);
             state.instances.erase(it);
             it = state.instances.end();
+            // onDestroy roda Lua, que pode mexer nos componentes: busca de novo em vez de confiar no ponteiro.
+            component = registry.valid(handle) ? registry.try_get<ScriptComponent>(handle) : nullptr;
+            if (!component || component->path.empty()) {
+                continue;
+            }
         }
         if (it == state.instances.end()) {
             script::createInstance(state, handle, *component, id);

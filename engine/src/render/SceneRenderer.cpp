@@ -1387,8 +1387,14 @@ void SceneRenderer::uploadLights(SDL_GPUCommandBuffer* cmd, const CameraData& ca
                         glm::vec4(l.direction, l.cosOuter),
                         glm::vec4(static_cast<float>(l.firstTile), l.texelAtOneMeter, 0.0f, 0.0f)};
     }
-    std::memcpy(mapped + kLightBytes, result.clusters.data(), result.clusters.size() * sizeof(glm::uvec2));
-    std::memcpy(mapped + kLightBytes + kClusterBytes, result.indices.data(), result.indices.size() * sizeof(std::uint32_t));
+    // Sem luzes a lista de índices fica vazia e data() pode ser nulo: memcpy com nulo é UB mesmo com 0 bytes.
+    if (!result.clusters.empty()) {
+        std::memcpy(mapped + kLightBytes, result.clusters.data(), result.clusters.size() * sizeof(glm::uvec2));
+    }
+    if (!result.indices.empty()) {
+        std::memcpy(mapped + kLightBytes + kClusterBytes, result.indices.data(),
+                    result.indices.size() * sizeof(std::uint32_t));
+    }
     SDL_UnmapGPUTransferBuffer(device_.handle(), lightTransfer_);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);

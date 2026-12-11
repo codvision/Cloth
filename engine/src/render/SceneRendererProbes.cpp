@@ -115,6 +115,12 @@ bool uploadGrid(SDL_GPUDevice* gpu, const probes::ProbeGrid& grid, std::array<SD
         return false;
     }
     auto* halfs = static_cast<std::uint16_t*>(SDL_MapGPUTransferBuffer(gpu, transfer, false));
+    if (!halfs) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTransferBuffer(gpu, transfer);
+        releaseAll(gpu, textures);
+        return false;
+    }
     for (std::size_t i = 0; i < grid.count(); ++i) {
         for (int channel = 0; channel < 3; ++channel) {
             std::uint16_t* texel = halfs + static_cast<std::size_t>(channel) * perChannel + i * 4;

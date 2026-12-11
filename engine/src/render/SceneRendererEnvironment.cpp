@@ -181,7 +181,13 @@ SDL_GPUTexture* uploadLut(SDL_GPUDevice* gpu, const grading::Lut3D& lut) {
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = alignUpload(halfs.size() * sizeof(std::uint16_t));
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(gpu, &transferInfo);
-    SDL_GPUCommandBuffer* cmd = transfer ? SDL_AcquireGPUCommandBuffer(gpu) : nullptr;
+    // Copia antes de pegar o command buffer: se o mapeamento falhar, nada fica pela metade.
+    void* mapped = transfer ? SDL_MapGPUTransferBuffer(gpu, transfer, false) : nullptr;
+    if (mapped) {
+        std::memcpy(mapped, halfs.data(), halfs.size() * sizeof(std::uint16_t));
+        SDL_UnmapGPUTransferBuffer(gpu, transfer);
+    }
+    SDL_GPUCommandBuffer* cmd = mapped ? SDL_AcquireGPUCommandBuffer(gpu) : nullptr;
     if (!cmd) {
         if (transfer) {
             SDL_ReleaseGPUTransferBuffer(gpu, transfer);
@@ -189,9 +195,6 @@ SDL_GPUTexture* uploadLut(SDL_GPUDevice* gpu, const grading::Lut3D& lut) {
         SDL_ReleaseGPUTexture(gpu, texture);
         return nullptr;
     }
-    void* mapped = SDL_MapGPUTransferBuffer(gpu, transfer, false);
-    std::memcpy(mapped, halfs.data(), halfs.size() * sizeof(std::uint16_t));
-    SDL_UnmapGPUTransferBuffer(gpu, transfer);
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureTransferInfo source{};
     source.transfer_buffer = transfer;
@@ -454,7 +457,12 @@ void SceneRenderer::updateEnvironmentLighting(const Environment& env) {
             transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
             transferInfo.size = alignUpload(halfs.size() * sizeof(std::uint16_t));
             SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(gpu, &transferInfo);
-            SDL_GPUCommandBuffer* cmd = transfer ? SDL_AcquireGPUCommandBuffer(gpu) : nullptr;
+            void* mapped = transfer ? SDL_MapGPUTransferBuffer(gpu, transfer, false) : nullptr;
+            if (mapped) {
+                std::memcpy(mapped, halfs.data(), halfs.size() * sizeof(std::uint16_t));
+                SDL_UnmapGPUTransferBuffer(gpu, transfer);
+            }
+            SDL_GPUCommandBuffer* cmd = mapped ? SDL_AcquireGPUCommandBuffer(gpu) : nullptr;
             if (!cmd) {
                 log::error("Não foi possível enviar o céu para a GPU: {}", SDL_GetError());
                 if (transfer) {
@@ -465,9 +473,6 @@ void SceneRenderer::updateEnvironmentLighting(const Environment& env) {
                     SDL_ReleaseGPUTexture(gpu, panoramaTexture);
                 }
             } else {
-                void* mapped = SDL_MapGPUTransferBuffer(gpu, transfer, false);
-                std::memcpy(mapped, halfs.data(), halfs.size() * sizeof(std::uint16_t));
-                SDL_UnmapGPUTransferBuffer(gpu, transfer);
                 SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
                 for (const Region& r : regions) {
                     SDL_GPUTextureTransferInfo source{};

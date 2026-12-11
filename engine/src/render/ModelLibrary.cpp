@@ -37,7 +37,9 @@ public:
     Uint32 stage(const void* data, std::size_t bytes) {
         const Uint32 offset = checkedSize(staging_.size());
         staging_.resize(staging_.size() + bytes);
-        std::memcpy(staging_.data() + offset, data, bytes);
+        if (bytes > 0) {
+            std::memcpy(staging_.data() + offset, data, bytes);
+        }
         while (staging_.size() % 16) {
             staging_.push_back(std::byte{0});
         }
@@ -65,6 +67,9 @@ public:
             fail("Falha ao criar buffer de transferência");
         }
         void* mapped = SDL_MapGPUTransferBuffer(device_, transfer_, false);
+        if (!mapped) {
+            fail("Falha ao mapear buffer de transferência");
+        }
         std::memcpy(mapped, staging_.data(), staging_.size());
         SDL_UnmapGPUTransferBuffer(device_, transfer_);
 

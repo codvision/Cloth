@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace izi::editor {
 
@@ -96,6 +97,16 @@ EditorSettings EditorSettings::load() {
     read(j, "snapScale", settings.snapScale);
     read(j, "internalCodeEditor", settings.internalCodeEditor);
     read(j, "codeFontSize", settings.codeFontSize);
+    // Arquivo editado à mão: números fora da faixa dos controles do editor voltam para dentro.
+    const auto keep = [](float& value, float low, float high, float fallback) {
+        value = std::isfinite(value) ? std::clamp(value, low, high) : fallback;
+    };
+    const EditorSettings defaults;
+    keep(settings.snapMove, 0.05f, 10.0f, defaults.snapMove);
+    keep(settings.snapRotate, 1.0f, 90.0f, defaults.snapRotate);
+    keep(settings.snapScale, 0.01f, 5.0f, defaults.snapScale);
+    keep(settings.codeFontSize, 10.0f, 32.0f, defaults.codeFontSize);
+    keep(settings.volume, 0.0f, 1.0f, defaults.volume);
     std::vector<std::string> scripts;
     read(j, "openScripts", scripts);
     for (const std::string& s : scripts) {
