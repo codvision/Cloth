@@ -847,6 +847,36 @@ fundo e o horizonte desfocam conforme a distância.
 - Os raios do painel são pixels numa tela de 1080 linhas (até 32) e escalam com a
   resolução. Precisa do HDR em RGBA16F; sem ele, fica desligada com um aviso no painel.
 
+### Luz indireta (sondas de luz)
+
+`LightProbeVolumeComponent` (chave `lightProbes`) e `izi/render/LightProbes.h`. Uma caixa
+alinhada ao mundo, centrada na entidade, com uma grade de sondas (`probes::gridFor`: pelo
+menos 2 e no máximo 64 por eixo). Cada sonda guarda a irradiância em harmônicos esféricos
+de ordem 1 (`probes::ShL1`, 4 coeficientes por cor, já divididos por π como os do céu).
+
+- **Assar** (`editor/src/GiBaker.cpp`): o inspetor pede, e a cada quadro do editor o
+  `GiBaker` captura algumas sondas (lotes de 4, ~45 ms por quadro).
+  `SceneRenderer::captureLightProbes` desenha a cena nas 6 direções (faces de 90° de
+  32×32, `probes::faceBasis`) só com a etapa da cena em HDR: sem TAA, desfoque, névoa
+  volumétrica nem pós. Ficam de fora objetos com esqueleto, personagens e corpos
+  dinâmicos ou cinemáticos (eles recebem a luz, mas não a bloqueiam). O sol usa um mapa
+  de sombra que cobre o volume e uma margem. As faces voltam por um transfer buffer
+  (espera a GPU) e `probes::addFace` projeta cada pixel com o ângulo sólido dele; o
+  brilho é limitado a 50 (o disco do sol já ilumina direto).
+- **Rebatidas**: a primeira enxerga só a luz direta e o céu; cada uma a mais é capturada
+  com as sondas da anterior ligadas (texturas próprias da captura). No fim, o `.izgi`
+  vai para `luz/<cena>.izgi` (`probes::save`: cabeçalho, grade e floats) e o campo
+  `data` do componente aponta para ele (com desfazer).
+- **No jogo**: o renderer usa o primeiro volume da cena que tem `data`, recarrega quando o
+  arquivo muda (checado a cada segundo, como a LUT) e envia três texturas 3D RGBA16F, uma
+  por cor (rgba = c0..c3). O `lit.frag` lê com filtro trilinear do hardware num ponto
+  afastado 0,35 célula ao longo da normal (sondas dentro da parede não escurecem a
+  superfície) e troca a luz difusa do céu pela das sondas, esmaecendo até meia célula
+  para fora da grade. Onde a luz indireta é mais fraca que a do céu, os reflexos do céu
+  também perdem força (**Oclusão dos reflexos**).
+- O inspetor avisa quando o volume mudou depois de assado (a grade do arquivo não bate) e
+  quando o arquivo sumiu. A exportação copia o projeto inteiro, então o `.izgi` vai junto.
+
 ### Recarregar shaders
 
 Os shaders ficam em `engine/shaders` (GLSL) e são compilados para SPIR-V em
@@ -957,7 +987,8 @@ da GPU.
 - [x] Luz do céu (IBL): panorama HDR ou céu procedural, difusa em harmônicos esféricos e reflexos pré-filtrados
 - [ ] Sondas de reflexo locais (interiores não refletirem o céu)
 - [x] Neblina volumétrica e feixes de luz (sol e luzes locais, com sombras)
-- [ ] Iluminação global: light probes pré-calculadas, depois DDGI
+- [x] Iluminação global: volume de sondas de luz assado no editor (rebatidas, sangramento de cor)
+- [ ] Iluminação global dinâmica (DDGI) para luz que muda durante o jogo
 - [x] HDR, bloom, ACES, vinheta, FXAA
 - [x] Correção de cor: balanço de branco, contraste, saturação, tons e LUT `.cube`
 - [x] Profundidade de campo por camada
