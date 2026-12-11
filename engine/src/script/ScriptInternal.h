@@ -14,6 +14,7 @@
 
 #include <entt/entity/entity.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -65,6 +66,7 @@ struct State {
     std::set<std::string> releasedActions;
     double elapsed = 0.0;
     int hookTicks = 0;
+    std::size_t memoryUsed = 0; // bytes que o Lua pediu (o alocador recusa passar do limite)
 
     std::unordered_map<std::string, Module> modules;
     std::unordered_map<entt::entity, Instance> instances;
@@ -80,6 +82,10 @@ struct State {
 
     static State& from(lua_State* L) { return **static_cast<State**>(lua_getextraspace(L)); }
 };
+
+// Memória máxima dos scripts: uma tabela que cresce sem fim vira erro no script, e não
+// um editor sem memória.
+inline constexpr std::size_t kMemoryLimit = std::size_t{512} * 1024 * 1024;
 
 // Limite de instruções por chamada: 2000 x 10000 = 20 milhões (laço infinito).
 inline constexpr int kHookInterval = 10000;

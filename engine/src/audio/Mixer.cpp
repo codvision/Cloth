@@ -24,6 +24,12 @@ const char* audioBusLabel(AudioBus bus) {
     return "Efeitos";
 }
 
+namespace {
+float finiteOr(float value, float fallback) {
+    return std::isfinite(value) ? value : fallback;
+}
+} // namespace
+
 Mixer::Mixer(int outputRate) : reverb_(std::max(outputRate, 1000)), outputRate_(std::max(outputRate, 1000)) {
     voices_.reserve(kMaxVoices);
 }
@@ -40,13 +46,13 @@ Mixer::~Mixer() {
 }
 
 VoiceId Mixer::addVoice(Voice voice, const VoiceParams& params) {
-    voice.pitch = std::clamp(params.pitch, 0.05f, 8.0f);
+    voice.pitch = std::clamp(finiteOr(params.pitch, 1.0f), 0.05f, 8.0f);
     voice.loop = params.loop;
     voice.bus = params.bus;
-    voice.gain = std::max(params.gain, 0.0f);
-    voice.pan = std::clamp(params.pan, -1.0f, 1.0f);
-    voice.lowpass = std::max(params.lowpass, 0.0f);
-    voice.send = std::clamp(params.reverbSend, 0.0f, 1.0f);
+    voice.gain = std::clamp(finiteOr(params.gain, 0.0f), 0.0f, 16.0f);
+    voice.pan = std::clamp(finiteOr(params.pan, 0.0f), -1.0f, 1.0f);
+    voice.lowpass = std::max(finiteOr(params.lowpass, 0.0f), 0.0f);
+    voice.send = std::clamp(finiteOr(params.reverbSend, 0.0f), 0.0f, 1.0f);
     std::lock_guard lock(mutex_);
     if (voices_.size() >= kMaxVoices) {
         return 0;
@@ -55,7 +61,7 @@ VoiceId Mixer::addVoice(Voice voice, const VoiceParams& params) {
     if (nextId_ == 0) {
         nextId_ = 1;
     }
-    if (params.fadeIn > 0.0f) {
+    if (finiteOr(params.fadeIn, 0.0f) > 0.0f) {
         voice.fade = 0.0f;
         voice.fadeStep = 1.0f / (params.fadeIn * static_cast<float>(outputRate_));
     }
@@ -146,22 +152,24 @@ void Mixer::stopAll(float fadeSeconds) {
 void Mixer::setGainPan(VoiceId voice, float gain, float pan) {
     std::lock_guard lock(mutex_);
     if (Voice* v = find(voice)) {
-        v->gain = std::max(gain, 0.0f);
-        v->pan = std::clamp(pan, -1.0f, 1.0f);
+        // NaN (posição de script) aqui viraria NaN na saída e no eco, para sempre.
+        v->gain = std::clamp(finiteOr(gain, 0.0f), 0.0f, 16.0f);
+        v->pan = std::clamp(finiteOr(pan, 0.0f), -1.0f, 1.0f);
     }
 }
 
 void Mixer::setEffects(VoiceId voice, float lowpass, float reverbSend) {
     std::lock_guard lock(mutex_);
     if (Voice* v = find(voice)) {
-        v->lowpass = std::max(lowpass, 0.0f);
-        v->send = std::clamp(reverbSend, 0.0f, 1.0f);
+        v->lowpass = std::max(finiteOr(lowpass, 0.0f), 0.0f);
+        v->send = std::clamp(finiteOr(reverbSend, 0.0f), 0.0f, 1.0f);
     }
 }
 
 void Mixer::setReverb(const ReverbSettings& settings) {
     std::lock_guard lock(mutex_);
-    reverb_.setSettings(settings);
+    const auto unit = [](float v) { return std::clamp(finiteOr(v, 0.0f), 0.0f, 1.0f); };
+    reverb_.setSettings({unit(settings.roomSize), unit(settings.damping), unit(settings.wet), unit(settings.width)});
 }
 
 ReverbSettings Mixer::reverb() const {
@@ -182,7 +190,7 @@ std::size_t Mixer::voiceCount() const {
 
 void Mixer::setMasterVolume(float volume) {
     std::lock_guard lock(mutex_);
-    master_ = std::clamp(volume, 0.0f, 2.0f);
+    master_ = std::clamp(finiteOr(volume, 1.0f), 0.0f, 2.0f);
 }
 
 float Mixer::masterVolume() const {
@@ -192,7 +200,7 @@ float Mixer::masterVolume() const {
 
 void Mixer::setBusVolume(AudioBus bus, float volume) {
     std::lock_guard lock(mutex_);
-    busVolume_[static_cast<std::size_t>(bus)] = std::clamp(volume, 0.0f, 2.0f);
+    busVolume_[static_cast<std::size_t>(bus)] = std::clamp(finiteOr(volume, 1.0f), 0.0f, 2.0f);
 }
 
 float Mixer::busVolume(AudioBus bus) const {

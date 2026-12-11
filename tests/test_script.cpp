@@ -1138,3 +1138,114 @@ return Bad
     REQUIRE(data);
     CHECK(data->position.y < -5.0f); // voltou ao enquadramento normal
 }
+
+TEST_CASE("script com valores absurdos não derruba a engine") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/caos.lua", R"(
+local C = {}
+local nan, inf = 0/0, math.huge
+local vals = { nan, inf, -inf, 1e300, -1, 0, "texto", {}, true }
+local function try(f, ...) pcall(f, ...) end
+function C:start()
+    local e = self.entity
+    local alvo = scene.find("Caixa")
+    for _, v in ipairs(vals) do
+        try(e.setPosition, e, v, v, v)
+        try(e.move, e, v, v, v)
+        try(e.setRotation, e, v, v, v)
+        try(e.setScale, e, v, v, v)
+        try(e.setVelocity, alvo, v, v, v)
+        try(e.applyImpulse, alvo, v, v, v)
+        try(alvo.setScale, alvo, v)
+        try(e.setColor, e, v, v, v, v)
+        try(e.setEmissive, e, v)
+        try(e.setLight, e, v, v)
+        try(e.setSpot, e, v, v)
+        try(e.setName, e, v)
+        try(e.setAnimParam, e, v, v)
+        try(e.playAnimation, e, v, v)
+        try(e.child, e, v)
+        try(e.has, e, v)
+        try(e.isTouching, e, v)
+        try(scene.find, v)
+        try(scene.findById, v)
+        try(scene.create, v, v, v, v)
+        try(scene.instantiate, v, v, v, v)
+        try(scene.instantiate, "../../fora.izprefab", 0, 0)
+        try(scene.raycast, v, v, v, v, v, v)
+        try(scene.setGravity, v, v, v)
+        try(scene.playSound, v, v, v, v, v)
+        try(camera.fixed, v, v, v, v)
+        try(camera.shake, v, v)
+        try(camera.shot, v, v)
+        try(camera.target, v)
+        try(camera.release, v)
+        try(math.clamp, v, v, v)
+        try(math.approach, v, v, v)
+        try(spawn, v)
+        try(wait, v)
+        try(cancel, v)
+        try(input.pressed, v)
+    end
+    try(e.setName, e, string.rep("\255", 10))
+    try(string.rep, "x", 2^40) -- memória que não existe: erro, não queda
+    e:destroy()
+    try(e.setPosition, e, 1, 1, 1)
+end
+function C:update(dt)
+    self.entity:move(0, 0, 0)
+end
+return C
+)");
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    Entity box = scene.createEntity("Caixa");
+    box.get<TransformComponent>().position = {0, 0, 3};
+    RigidBodyComponent body;
+    body.type = BodyType::Dynamic;
+    box.add<RigidBodyComponent>(body);
+    box.add<BoxColliderComponent>();
+    Entity e = addScripted(scene, "Caos", "scripts/caos.lua");
+    e.add<PointLightComponent>();
+    e.add<MeshRendererComponent>();
+    scene.beginPlay();
+    run(scene, 30);
+    for (auto [entity, t] : scene.registry().view<TransformComponent>().each()) {
+        (void)entity;
+        (void)t;
+    }
+    (void)scene.activeCamera();
+    const std::string saved = SceneSerializer::toString(scene);
+    CHECK_FALSE(saved.empty());
+    scene.endPlay();
+}
+
+TEST_CASE("script que come memória sem fim para com erro") {
+    ErrorCapture capture;
+    FakeProject project;
+    project.write("scripts/fome.lua", R"(
+local F = {}
+function F:update(dt)
+    self.t = self.t or {}
+    for i = 1, 100 do
+        self.t[#self.t + 1] = string.rep("x", 8 * 1024 * 1024) .. #self.t
+    end
+end
+return F
+)");
+    project.write("scripts/mover.lua", kMover);
+    Scene scene;
+    scene.setScriptLoader(project.loader());
+    addScripted(scene, "Fome", "scripts/fome.lua");
+    Entity good = addScripted(scene, "Bom", "scripts/mover.lua");
+    scene.beginPlay();
+    run(scene, 3);
+    CHECK(scene.scripts()->failedCount() == 1);
+    CHECK(capture.errors().find("memory") != std::string::npos);
+    // O estado da que parou é solto: a memória volta para as outras.
+    CHECK(scene.scripts()->memoryUsed() < 64u * 1024 * 1024);
+    run(scene, 60);
+    CHECK(good.get<TransformComponent>().position.x > 1.0f);
+    scene.endPlay();
+}

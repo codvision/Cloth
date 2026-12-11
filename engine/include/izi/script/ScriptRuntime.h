@@ -78,6 +78,7 @@ public:
 
     std::size_t instanceCount() const;
     std::size_t failedCount() const; // instâncias desligadas por erro
+    std::size_t memoryUsed() const;  // bytes em uso pelos scripts (há um limite)
     double elapsed() const;          // segundos de jogo
 
 private:

@@ -594,7 +594,7 @@ bool PhysicsWorld::setVelocity(entt::entity e, const glm::vec3& velocity) {
     if (body.IsInvalid()) {
         return false;
     }
-    impl_->bodyInterface().SetLinearVelocity(body, toJ(velocity)); // também acorda o corpo
+    impl_->bodyInterface().SetLinearVelocity(body, toJ(sane(velocity, -1.0e4f, 1.0e4f, 0.0f))); // também acorda o corpo
     return true;
 }
 
@@ -603,7 +603,7 @@ bool PhysicsWorld::applyImpulse(entt::entity e, const glm::vec3& impulse) {
     if (body.IsInvalid()) {
         return false;
     }
-    impl_->bodyInterface().AddImpulse(body, toJ(impulse));
+    impl_->bodyInterface().AddImpulse(body, toJ(sane(impulse, -1.0e9f, 1.0e9f, 0.0f)));
     return true;
 }
 
@@ -614,10 +614,13 @@ const std::vector<std::pair<entt::entity, entt::entity>>& PhysicsWorld::touching
 std::vector<entt::entity> PhysicsWorld::overlapBox(const glm::vec3& center, const glm::quat& rotation,
                                                    const glm::vec3& halfExtents) const {
     const Impl& self = *impl_;
-    const glm::vec3 half = glm::max(glm::abs(halfExtents), glm::vec3(kMinExtent));
+    const glm::vec3 half = sane(glm::abs(halfExtents), kMinExtent, kMaxExtent, kMinExtent);
     JPH::BoxShape box(toJ(half), std::min(JPH::cDefaultConvexRadius, std::min({half.x, half.y, half.z}) * 0.5f));
     box.SetEmbedded(); // na pilha: a contagem de referências não pode chegar a zero
-    const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(toJ(rotation), toJR(center));
+    const glm::quat turn = std::isfinite(rotation.x + rotation.y + rotation.z + rotation.w) ? glm::normalize(rotation)
+                                                                                         : glm::quat(1, 0, 0, 0);
+    const JPH::RMat44 transform =
+        JPH::RMat44::sRotationTranslation(toJ(turn), toJR(sane(center, -kMaxWorld, kMaxWorld, 0.0f)));
     JPH::CollideShapeSettings settings;
     settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
@@ -643,7 +646,8 @@ std::size_t PhysicsWorld::jointCount() const {
                                                   [](const auto& entry) { return entry.second.constraint != nullptr; }));
 }
 
-void PhysicsWorld::setGravity(const glm::vec3& gravity) {
+void PhysicsWorld::setGravity(const glm::vec3& requested) {
+    const glm::vec3 gravity = sane(requested, -1000.0f, 1000.0f, 0.0f);
     impl_->settings.gravity = gravity;
     impl_->system->SetGravity(toJ(gravity));
     // Corpos parados não percebem a gravidade nova sozinhos.
@@ -827,12 +831,14 @@ void PhysicsWorld::Impl::syncJoints(Scene& scene) {
         }
         if (record.type == JointType::Hinge) {
             auto& hinge = static_cast<JPH::HingeConstraint&>(*record.constraint);
-            hinge.SetMaxFrictionTorque(std::max(joint.friction, 0.0f));
-            if (joint.motorTorque > 0.0f) {
-                hinge.GetMotorSettings().SetTorqueLimit(joint.motorTorque);
+            hinge.SetMaxFrictionTorque(sane(joint.friction, 0.0f, 1.0e9f, 0.0f));
+            const float torque = sane(joint.motorTorque, 0.0f, 1.0e9f, 0.0f);
+            const float speed = sane(joint.motorSpeed, -1.0e5f, 1.0e5f, 0.0f);
+            if (torque > 0.0f) {
+                hinge.GetMotorSettings().SetTorqueLimit(torque);
                 hinge.SetMotorState(JPH::EMotorState::Velocity);
-                hinge.SetTargetAngularVelocity(glm::radians(joint.motorSpeed));
-                if (std::abs(joint.motorSpeed) > 1e-4f) {
+                hinge.SetTargetAngularVelocity(glm::radians(speed));
+                if (std::abs(speed) > 1e-4f) {
                     bodyInterface().ActivateBody(bodyA); // corpo parado não sente o motor
                 }
             } else {
@@ -1057,7 +1063,7 @@ void PhysicsWorld::step(Scene& scene, float dt) {
 void PhysicsWorld::teleportCharacter(entt::entity e, const glm::vec3& position) {
     const auto it = impl_->characters.find(e);
     if (it != impl_->characters.end() && it->second.character != nullptr) {
-        it->second.character->SetPosition(toJR(position));
+        it->second.character->SetPosition(toJR(sane(position, -kMaxWorld, kMaxWorld, 0.0f)));
         it->second.character->SetLinearVelocity(JPH::Vec3::sZero());
     }
 }
@@ -1146,10 +1152,11 @@ void PhysicsWorld::moveCharacter(entt::entity e, const CharacterControllerCompon
 std::optional<float> PhysicsWorld::sphereCastStatic(const glm::vec3& from, const glm::vec3& to, float radius,
                                                     const std::function<bool(entt::entity)>& accept) const {
     const glm::vec3 delta = to - from;
-    if (glm::dot(delta, delta) < 1e-8f) {
+    if (!std::isfinite(glm::dot(delta, delta)) || glm::dot(delta, delta) < 1e-8f ||
+        !std::isfinite(from.x + from.y + from.z)) {
         return std::nullopt;
     }
-    JPH::SphereShape sphere(std::max(radius, 0.01f));
+    JPH::SphereShape sphere(sane(radius, 0.01f, kMaxExtent, 0.01f));
     sphere.SetEmbedded(); // na pilha: a contagem de referências não pode chegar a zero
     const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
         &sphere, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(toJR(from)), toJ(delta));
@@ -1188,6 +1195,9 @@ std::optional<float> PhysicsWorld::sphereCastStatic(const glm::vec3& from, const
 
 std::optional<PhysicsWorld::RayHit> PhysicsWorld::raycast(const glm::vec3& from, const glm::vec3& to) const {
     const Impl& self = *impl_;
+    if (!std::isfinite(from.x + from.y + from.z + to.x + to.y + to.z)) {
+        return std::nullopt; // raio com NaN ou infinito (vindo de script)
+    }
     const JPH::RRayCast ray{toJR(from), toJ(to - from)};
     JPH::RayCastResult result;
     const JPH::NarrowPhaseQuery& query = self.system->GetNarrowPhaseQueryNoLock();

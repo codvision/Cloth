@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <fstream>
 #include <filesystem>
 #include <memory>
@@ -524,4 +525,30 @@ TEST_CASE("SceneAudio toca do disco as fontes com stream") {
     CHECK(mixer.voiceCount() == 0);
     std::error_code ec; // a thread do mixer pode segurar o stream por um instante
     std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("NaN nos parâmetros não estraga a saída nem o eco") {
+    Mixer mixer(48000);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    mixer.setReverb({nan, nan, nan, nan});
+    VoiceParams params;
+    params.gain = nan;
+    params.pan = nan;
+    params.pitch = nan;
+    params.reverbSend = nan;
+    params.lowpass = nan;
+    const VoiceId voice = mixer.play(constantClip(0.5f, 4800), params);
+    REQUIRE(voice != 0);
+    mixer.setGainPan(voice, nan, nan);
+    mixer.setEffects(voice, nan, nan);
+    mixer.setReverb({0.8f, 0.3f, 0.5f, 1.0f});
+    mixer.setGainPan(voice, 1.0f, 0.0f);
+    mixer.setEffects(voice, 0.0f, 1.0f);
+    const auto out = mixFrames(mixer, 9600);
+    bool finite = true;
+    for (const float v : out) {
+        finite = finite && std::isfinite(v);
+    }
+    CHECK(finite);
+    CHECK(peak(out) > 0.0f);
 }

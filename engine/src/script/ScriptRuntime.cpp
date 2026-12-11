@@ -10,6 +10,7 @@
 #include "izi/scene/SceneSerializer.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <optional>
 #include <system_error>
@@ -195,6 +196,13 @@ void reportFailure(State& state, Instance& instance, const std::string& error) {
     instance.failed = true;
     const std::string who = state.scene ? entityLabel(*state.scene, instance.id) : instance.id.toString();
     log::error("Script '{}' em '{}' parou: {}", instance.path, who, cleanMessage(error));
+    if (error.find("not enough memory") != std::string::npos && instance.self != LUA_NOREF) {
+        // Quem esgotou a memória a segura no próprio estado: solta, para as outras
+        // instâncias continuarem. Recarregar o script cria uma do zero.
+        luaL_unref(state.L, LUA_REGISTRYINDEX, instance.self);
+        instance.self = LUA_NOREF;
+        lua_gc(state.L, LUA_GCCOLLECT);
+    }
 }
 
 // Argumento opcional de um método: número (dt) ou entidade (o outro de um evento).
@@ -556,11 +564,37 @@ bool protectedCall(lua_State* L, int nargs, int nresults, std::string& error) {
     return true;
 }
 
+void* limitedAlloc(void* userData, void* block, std::size_t oldSize, std::size_t newSize) {
+    std::size_t& used = *static_cast<std::size_t*>(userData);
+    const std::size_t old = block ? oldSize : 0; // sem bloco, oldSize diz só o tipo do objeto
+    if (newSize == 0) {
+        std::free(block);
+        used -= old;
+        return nullptr;
+    }
+    if (newSize > old && used - old + newSize > kMemoryLimit) {
+        return nullptr; // o Lua transforma em erro "not enough memory" no script
+    }
+    void* grown = std::realloc(block, newSize);
+    if (grown) {
+        used = used - old + newSize;
+    }
+    return grown;
+}
+
+int panic(lua_State* L) {
+    const char* message = lua_tostring(L, -1);
+    log::error("Lua: erro fora de proteção: {}", message ? message : "?");
+    return 0; // o Lua aborta em seguida
+}
+
 lua_State* createLuaState(State& state) {
-    lua_State* L = luaL_newstate();
+    state.memoryUsed = 0;
+    lua_State* L = lua_newstate(limitedAlloc, &state.memoryUsed);
     if (!L) {
         return nullptr;
     }
+    lua_atpanic(L, panic);
     *static_cast<State**>(lua_getextraspace(L)) = &state;
 
     // Só bibliotecas sem acesso a arquivos, processos ou ao sistema.
@@ -742,6 +776,10 @@ std::size_t ScriptRuntime::instanceCount() const {
 std::size_t ScriptRuntime::failedCount() const {
     return static_cast<std::size_t>(std::count_if(impl_->state.instances.begin(), impl_->state.instances.end(),
                                                   [](const auto& item) { return item.second.failed; }));
+}
+
+std::size_t ScriptRuntime::memoryUsed() const {
+    return impl_->state.memoryUsed;
 }
 
 double ScriptRuntime::elapsed() const {

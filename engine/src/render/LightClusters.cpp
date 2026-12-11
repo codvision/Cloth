@@ -13,8 +13,11 @@ float sliceScale(const Grid& grid) {
 }
 
 int sliceOf(const Grid& grid, float viewDepth) {
-    if (viewDepth <= grid.nearZ) {
+    if (!(viewDepth > grid.nearZ)) { // também NaN
         return 0;
+    }
+    if (!std::isfinite(viewDepth)) {
+        return grid.slices - 1;
     }
     const int slice = static_cast<int>(std::floor(std::log(viewDepth / grid.nearZ) * sliceScale(grid)));
     return std::clamp(slice, 0, grid.slices - 1);
@@ -41,6 +44,9 @@ Result build(const Grid& grid, const glm::mat4& view, const glm::mat4& projectio
         const glm::vec3 c = glm::vec3(view * glm::vec4(lights[l].center, 1.0f));
         const float r = lights[l].radius;
         const float depth = -c.z;
+        if (!std::isfinite(c.x + c.y + c.z + r)) {
+            continue;
+        }
         if (depth + r < grid.nearZ || depth - r > grid.farZ) {
             continue;
         }

@@ -651,6 +651,12 @@ void SceneRenderer::ensureFrameTextures(glm::uvec2 size) {
 // Quadro
 // ---------------------------------------------------------------------------
 
+namespace {
+bool finiteLight(const glm::vec3& position, float range, float intensity) {
+    return std::isfinite(position.x + position.y + position.z + range + intensity);
+}
+} // namespace
+
 void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& camera,
                                        const glm::mat4& viewProjection) {
     lights_.clear();
@@ -661,6 +667,9 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
             continue;
         }
         const glm::vec3 position = scene.worldPosition(e);
+        if (!finiteLight(position, range, light.intensity)) {
+            continue; // NaN vindo de script: fora da ordenação e dos clusters
+        }
         // Só luzes cuja esfera de alcance toca a vista.
         if (!frustum.intersects(Aabb{position - glm::vec3(range), position + glm::vec3(range)})) {
             continue;
@@ -677,6 +686,9 @@ void SceneRenderer::collectPointLights(const Scene& scene, const CameraData& cam
         }
         const glm::mat4 world = scene.worldMatrix(e);
         const glm::vec3 position(world[3]);
+        if (!finiteLight(position, range, light.intensity)) {
+            continue;
+        }
         if (!frustum.intersects(Aabb{position - glm::vec3(range), position + glm::vec3(range)})) {
             continue;
         }
