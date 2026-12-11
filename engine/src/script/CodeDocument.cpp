@@ -704,7 +704,10 @@ void CodeDocument::toggleComment() {
                 }
             }
         } else {
-            const auto at = static_cast<std::size_t>(minIndent);
+            // minIndent é em colunas da tela (tab = kTabSize); a inserção é em bytes, e
+            // nunca depois do recuo desta linha.
+            const std::size_t leading = std::min(text.find_first_not_of(" \t"), text.size());
+            const auto at = std::min(static_cast<std::size_t>(byteColumnAt(text, minIndent)), leading);
             text.insert(at, "-- ");
             for (Position* p : {&cursor_, &anchor_}) {
                 if (p->line == i && p->column >= static_cast<int>(at)) {
@@ -763,8 +766,20 @@ void CodeDocument::moveLines(int delta) {
         std::rotate(lines_.begin() + first, lines_.begin() + last + 1, lines_.begin() + last + 2);
     }
     const int step = delta < 0 ? -1 : 1;
-    cursor_.line += step;
-    anchor_.line += step;
+    // As pontas dentro do bloco andam com ele. A que termina no começo da linha seguinte
+    // (fora do bloco) vai para logo depois do bloco já movido; se ele virou o fim do
+    // texto, para no fim da última linha.
+    for (Position* end : {&cursor_, &anchor_}) {
+        if (end->line >= first && end->line <= last) {
+            end->line += step;
+        } else {
+            end->line = last + step + 1;
+            end->column = 0;
+            if (end->line >= lineCount()) {
+                *end = {lineCount() - 1, static_cast<int>(lines_.back().size())};
+            }
+        }
+    }
     changed();
 }
 

@@ -148,6 +148,15 @@ TEST_CASE("Excluir manda para a lixeira do projeto, sem apagar") {
     CHECK(trashed.path.string().find(".lixeira") != std::string::npos);
     // A lixeira não aparece na busca.
     CHECK(project::search(p.root, "velho").empty());
+
+    // Dois arquivos de mesmo nome, de pastas diferentes, apagados no mesmo segundo.
+    p.write("a/x.png", "1");
+    p.write("b/x.png", "2");
+    const auto first = project::moveToTrash(p.root / "a/x.png", p.root);
+    const auto second = project::moveToTrash(p.root / "b/x.png", p.root);
+    CHECK(first.ok);
+    CHECK(second.ok);
+    CHECK(first.path != second.path);
 }
 #endif
 

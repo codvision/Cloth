@@ -7,6 +7,7 @@
 #include "EditorLayer.h"
 
 #include <izi/app/Application.h>
+#include <izi/core/Text.h>
 
 #include <SDL3/SDL_main.h> // no Windows, cria o WinMain que chama o main()
 
@@ -31,6 +32,7 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
-    EditorApp app(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path());
+    // O SDL_main entrega o argv em UTF-8 (no Windows, path(char*) leria como ANSI).
+    EditorApp app(argc > 1 ? izi::text::toPath(argv[1]) : std::filesystem::path());
     return app.run();
 }

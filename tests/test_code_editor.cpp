@@ -237,3 +237,28 @@ TEST_CASE("Código: erros do Lua viram arquivo e linha") {
     CHECK_FALSE(findErrorLocation("a.lua:99999999999999999999: linha grande demais")); // sem exceção
     CHECK_FALSE(explainLuaError(location->message).empty());
 }
+
+TEST_CASE("mover linhas com a seleção terminando no começo da última linha") {
+    CodeDocument doc("a\nb\nc");
+    doc.setSelection({0, 0}, {2, 0}); // linhas a e b; c fica fora
+    doc.moveLines(1);
+    CHECK(doc.text() == "c\na\nb");
+    const Range range = doc.selection();
+    CHECK(range.begin == Position{1, 0});
+    CHECK(range.end.line < doc.lineCount()); // antes: linha 3 de 3 (fora do texto)
+    CHECK(doc.selectedText() == "a\nb");
+    doc.insert("x"); // apagar a seleção não estoura mais
+    CHECK(doc.text() == "c\nx");
+    doc.undo();
+    doc.undo();
+    CHECK(doc.text() == "a\nb\nc");
+}
+
+TEST_CASE("comentar linhas recuadas com tab") {
+    CodeDocument doc("\tlocal x = 1\n\t\tif x then end");
+    doc.setSelection({0, 0}, {1, 3});
+    doc.toggleComment(); // antes: exceção (recuo em colunas usado como byte)
+    CHECK(doc.text() == "\t-- local x = 1\n\t-- \tif x then end");
+    doc.toggleComment();
+    CHECK(doc.text() == "\tlocal x = 1\n\t\tif x then end");
+}

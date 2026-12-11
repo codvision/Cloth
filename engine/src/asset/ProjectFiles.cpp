@@ -255,14 +255,22 @@ FileResult move(const fs::path& from, const fs::path& folder) {
         return fail("já existe \"" + display(from) + "\" em " + display(folder));
     }
     fs::rename(from, to, ec);
-    if (ec) {
-        // Outro disco: copia e apaga.
+    if (ec == std::errc::cross_device_link) {
+        // Outro disco: copia e apaga. (Outros erros, como arquivo em uso no Windows, não
+        // caem aqui: copiar e não conseguir apagar deixaria o arquivo nos dois lugares.)
         ec.clear();
         fs::copy(from, to, fs::copy_options::recursive, ec);
         if (ec) {
+            std::error_code ignored;
+            fs::remove_all(to, ignored); // nada pela metade no destino
             return fail("não foi possível mover: " + ec.message());
         }
         fs::remove_all(from, ec);
+        if (ec) {
+            return fail("copiado para " + display(folder) + ", mas o original não pôde ser apagado: " + ec.message());
+        }
+    } else if (ec) {
+        return fail("não foi possível mover: " + ec.message());
     }
     return success(to);
 }
@@ -324,7 +332,11 @@ FileResult moveToTrash(const fs::path& path, const fs::path& projectRoot) {
     const auto stamp = std::chrono::duration_cast<std::chrono::seconds>(
                            std::chrono::system_clock::now().time_since_epoch())
                            .count();
-    const fs::path trash = projectRoot / ".lixeira" / std::to_string(stamp);
+    // Uma pasta por exclusão: dois arquivos de mesmo nome apagados no mesmo segundo não colidem.
+    fs::path trash = projectRoot / ".lixeira" / std::to_string(stamp);
+    for (int n = 2; fs::exists(trash / path.filename(), ec); ++n) {
+        trash = projectRoot / ".lixeira" / (std::to_string(stamp) + "-" + std::to_string(n));
+    }
     fs::create_directories(trash, ec);
     FileResult moved = move(path, trash);
     if (!moved.ok) {

@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
             SDL_Log("Uso: iziengine-player [cena.izscene]");
             return 0;
         }
-        launch.scenePath = argv[i];
+        launch.scenePath = izi::text::toPath(argv[i]); // o SDL_main entrega o argv em UTF-8
     }
     if (launch.scenePath.empty()) {
         if (auto game = exportedGame()) {
