@@ -28,7 +28,7 @@ sem prender o jogo a ele:
                           ▼                                ▼
           ┌──────────── izi::core ───────────────────────────┐
           │  core/ world/ geometry/ asset/ audio/ physics/   │  GLM, EnTT, JSON,
-          │  script/ scene/ systems/                         │  cgltf, stb_image,
+          │  gameplay/ script/ scene/ systems/               │  cgltf, stb_image,
           │                                                  │  stb_vorbis, Jolt, Lua 
           └──────────────────────────────────────────────────┘
 ```
@@ -45,6 +45,7 @@ ser testado sem tela (`izi_tests`) e roda igual no editor e no player.
 | `asset/` | `ModelLoader` (glTF 2.0 → `ModelData` na CPU, imagens decodificadas, esqueleto e clipes), `Animation` (amostrar, misturar e calcular as matrizes das juntas), `Project` (raiz, caminhos relativos, pastas ignoradas), `ProjectFiles` (criar, renomear, mover, duplicar, Lixeira, busca e atualização das referências nas cenas e prefabs), `GamePackage` (exportar o jogo) |
 | `audio/` | `AudioClip` (WAV e Ogg Vorbis), `Mixer` (vozes, grupos de volume, pan), `SceneAudio` (cena → mixer). `AudioDevice` (saída SDL3) fica no `izi::engine` |
 | `physics/` | `PhysicsWorld`: Jolt Physics em 3D (corpos, colisores, personagem, raycast) |
+| `gameplay/` | Gameplay framework: `Actor` (handle seguro sobre a entidade), `Pawn`, `Character`, `PlayerController`, `AIController`, tipos de Actor e comportamentos (`ActorTypes`), `GameWorld` (ciclo de vida, spawn, posse) e `GameMode`. Guia em [GAMEPLAY.md](GAMEPLAY.md) |
 | `script/` | `ScriptRuntime`: scripts Lua das entidades (API em `ScriptBindings.cpp`, guia em [SCRIPTS.md](SCRIPTS.md)). `CodeDocument` (texto, cursor, recuo, busca, desfazer) e `LuaSyntax` (realce, autocompletar, erros com linha) servem à janela Código |
 | `scene/` | `Scene`, `Entity`, componentes, `CameraRig` (câmera cinematográfica), `Environment`, serialização, modelos de cena |
 | `scene/systems/` | Lógica que roda a cada passo: personagem, câmera, animação |
@@ -92,6 +93,17 @@ interpolação. A ordem de cada quadro em `Application::run` é:
 3. `onFixedUpdate(fixedDt)`: simulação, de 0 a N vezes por quadro (dt limitado a 0,25 s)
 4. `onLateUpdate(dt, alpha)`: câmera e o que depende do resultado da simulação
 5. `onRender(FrameContext)`: desenho
+
+Dentro da cena, durante o jogo:
+
+- `Scene::update`: `GameWorld::update` (controladores montam o comando de cada Pawn, `tick`
+  dos Actors), depois a entrada do personagem.
+- `Scene::fixedUpdate`: scripts Lua → `fixedTick` dos Actors → personagens → física →
+  gatilhos e eventos.
+- `Scene::lateUpdate`: interpolação → `lateTick` dos Actors → câmeras.
+
+Destruições pedidas no meio de uma etapa ficam pendentes até o fim dela (veja
+[GAMEPLAY.md](GAMEPLAY.md#ciclo-de-vida)).
 
 Com isso a física é determinística e não depende do FPS, e a imagem continua suave em
 144 Hz. O `InterpolationComponent` guarda a posição anterior e a atual de cada corpo
@@ -147,13 +159,17 @@ e para que o arquivo seja estável), o `Environment` (sol, céu, neblina, exposi
 | `SphereColliderComponent` | sim | Esfera de colisão (bolas, pedras) |
 | `CapsuleColliderComponent` | sim | Cápsula vertical (personagens, postes). No personagem, define a cápsula do controlador |
 | `RigidBodyComponent` | sim | Corpo físico: estático, dinâmico ou cinemático; massa, gravidade, amortecimento, rotação travada, travar profundidade (Y), modo projétil. Sem ele, os colisores são estáticos |
-| `CharacterControllerComponent` | sim | Movimento livre em 3D: velocidade, acelerações, pulo (coyote, buffer, altura variável), rampa máxima, altura de degrau, massa, virar para onde anda |
+| `CharacterControllerComponent` | sim | Movimento livre em 3D: velocidade, corrida, acelerações e frenagem, pulo (coyote, buffer, altura variável), rampa máxima, altura de degrau, massa, virar para onde anda |
+| `ActorComponent` | sim (`actor`) | Tipo do Actor (gameplay framework) e quais ticks ele recebe |
+| `PawnComponent` | sim (`pawn`) | Pode ser controlado: posse automática (jogador/IA) e que controladores aceita |
+| `ControllerComponent` | sim (`controller`) | Controlador do jogador ou de IA: Pawn inicial (UUID), câmera segue, ações do mapa de controles |
+| `PlayerStartComponent` | sim (`playerStart`) | Início do jogador para o GameMode: ativo e marca |
 | `CameraComponent` | sim | Câmera cinematográfica que segue um alvo (por UUID): enquadramento padrão e reação ao alvo |
 | `CameraZoneComponent` | sim | Volume (caixa) que troca a tomada quando o alvo entra: seguir, fixa ou trilho, com prioridade e tempo de mistura |
 | `TriggerComponent` | sim | Gatilho: caixa invisível (cresce com a escala) que avisa os scripts quando o jogador, um personagem ou qualquer coisa que se move entra e sai. Pode disparar só uma vez |
 | `JointComponent` | sim | Junta: prende o corpo a outro (por UUID) ou ao mundo. Dobradiça, bola, corda ou solda, com limites, motor e força de quebra |
 | `ScriptComponent` | sim | Script Lua do projeto e os ajustes das propriedades declaradas nele |
-| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent`, `TriggerStateComponent`, `JointStateComponent` | não | Estado de execução, criado em `beginPlay()` (o dos gatilhos e das juntas também ao aparecer durante o jogo) |
+| `CharacterStateComponent`, `InterpolationComponent`, `CameraStateComponent`, `AnimatorStateComponent`, `AudioSourceStateComponent`, `CharacterAudioStateComponent`, `TriggerStateComponent`, `JointStateComponent`, `ActorStateComponent`, `PawnStateComponent`, `ControllerStateComponent`, `PendingDestroyComponent` | não | Estado de execução, criado em `beginPlay()` (o dos gatilhos e das juntas também ao aparecer durante o jogo) |
 
 Entidades referenciam outras **por UUID**, nunca por `entt::entity`. Assim as
 referências sobrevivem a salvar, carregar, duplicar e desfazer.
@@ -197,6 +213,8 @@ Se esquecer o passo 3 ou 4, o erro aparece na compilação, não em tempo de exe
   "name": "Demonstração",
   "environment": { "sunAzimuthDegrees": 48.0, "...": "..." },
   "physics": { "gravity": [0.0, 0.0, -20.0], "subSteps": 1 },
+  "gameMode": { "policy": "auto", "defaultPawn": "PlayerCharacter", "defaultPawnPrefab": "",
+                "playerController": "PlayerController", "startTag": "" },
   "entities": [
     { "id": "f50f2b0af296c5d5", "name": "Jogador",
       "components": { "transform": { "position": [-14.0, 0.0, 2.0], "...": "..." } } }
@@ -1037,6 +1055,7 @@ da GPU.
 - [x] Áudio: WAV/Ogg, mixer com grupos, som posicional 3D, sons do personagem
 - [x] Áudio: streaming de músicas longas, reverb por zona, efeitos por camada
 - [x] Remapeamento de controles (ações nomeadas em vez de teclas fixas)
+- [x] Gameplay framework: Actor, Pawn, Character, PlayerController/AIController, GameMode e PlayerStart
 - [ ] Streaming de níveis por segmentos em X
 
 ### Fase 6: Produção

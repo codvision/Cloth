@@ -209,6 +209,12 @@ TEST_CASE("máquina de estados padrão do personagem troca clipes pelos parâmet
     CHECK(state.node == "Correndo");
     CHECK(state.clip == "run");
     CHECK(state.params[kParamPace] == doctest::Approx(0.5f));
+    CHECK(state.params[kParamSprinting] == doctest::Approx(0.0f));
+    character.mode = MovementMode::Sprinting; // comando de correr de um Controller
+    tick();
+    CHECK(state.params[kParamSprinting] == doctest::Approx(1.0f));
+    character.mode = MovementMode::Walking;
+    tick();
     const float before = state.time;
     tick();
     CHECK(state.time - before == doctest::Approx(0.5f / 60.0f)); // velocidade do clipe pelo parâmetro

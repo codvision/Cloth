@@ -119,6 +119,15 @@ end
 function Corda:onJointBreak(outro) -- a junta desta entidade arrebentou
 end
 
+function Heroi:onPossessed(controlador)   -- este Pawn ganhou um dono (jogador ou IA)
+end
+function Heroi:onUnpossessed(controlador) -- perdeu o dono
+end
+function Controle:onPossess(pawn)         -- este controlador assumiu um Pawn
+end
+function Controle:onUnpossess(pawn)       -- soltou o Pawn
+end
+
 function Heroi:onAnimationEvent(nome) -- o clipe passou por um evento (janela Animação)
 end
 ```
@@ -266,6 +275,53 @@ como chave de tabela.
 | `scene.time()` | Segundos desde o início do jogo |
 | `scene.gravity()`, `scene.setGravity(x, y, z)` | Gravidade dos corpos físicos (padrão `0, 0, -20`) |
 | `scene.playSound("sons/x.wav", x, y, z [, volume])` | Som avulso, posicional |
+
+### Gameplay: Actors, Pawns e controladores
+
+Veja [GAMEPLAY.md](GAMEPLAY.md) para os conceitos. Métodos de entidade:
+
+| Método | O que faz |
+|---|---|
+| `e:actorType()` | Tipo do Actor (`"PlayerCharacter"`, `"Character"`...), ou `nil` se não for um Actor |
+| `e:isA(tipo)` | É deste tipo ou de um derivado? (`npc:isA("Pawn")`) |
+| `e:controller()` | Pawn: quem o controla agora, ou `nil` |
+| `e:pawn()` | Controlador: o Pawn que ele possui, ou `nil` |
+| `e:possess(pawn)` | Controlador: assume o Pawn. Devolve `true`, ou `false` e o motivo (já tem dono, não aceita este tipo de controlador...) |
+| `e:unpossess()` | Controlador: solta o Pawn |
+| `e:moveTo(x, y [, raio])` | Controlador de IA: anda **em linha reta** até o ponto (sem desviar de nada). Raio padrão 0,5 m |
+| `e:setMove(x, y)` | Controlador de IA: anda nesta direção do mundo (-1..1) até mudar ou `stopMove()` |
+| `e:stopMove()` | Controlador de IA: para |
+| `e:jump()` | Controlador de IA: pula uma vez |
+| `e:setSprint(bool)` | Controlador de IA: corre (velocidade "Correndo" do personagem) |
+| `e:moveStatus()` | Controlador de IA: `"idle"`, `"moving"` ou `"arrived"` |
+| `e:movementMode()` | Personagem: `"idle"`, `"walking"`, `"sprinting"`, `"jumping"` ou `"falling"` |
+| `e:command()` | Pawn: o comando deste passo: `{moveX, moveY, jump, jumpHeld, sprint, interact, interactHeld}` |
+
+Os métodos de IA dão erro se a entidade não for um controlador de IA.
+
+| Função | O que faz |
+|---|---|
+| `scene.spawn(tipo [, x, y, z])` | Cria um Actor de um tipo registrado (`"Character"`, `"AIController"`, `"PlayerStart"`...). Só durante o jogo; tipo desconhecido dá erro |
+| `scene.player()` | O Pawn do jogador, ou `nil` |
+| `scene.playerController()` | O controlador do jogador, ou `nil` |
+
+```lua
+-- Um guarda que vai até a porta e avisa quando chega.
+local Guarda = {}
+function Guarda:start()
+    self.npc = scene.spawn("Character", 0, 4, 0)
+    self.ia = scene.spawn("AIController")
+    assert(self.ia:possess(self.npc))
+    self.ia:moveTo(8, 4)
+end
+function Guarda:update(dt)
+    if self.ia:moveStatus() == "arrived" then
+        log.info("o guarda chegou")
+        self.ia:stopMove()
+    end
+end
+return Guarda
+```
 
 ### `camera`
 

@@ -42,6 +42,21 @@ void entityGlyph(Entity entity, ImVec2 center, float size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (entity.has<CameraComponent>()) {
         ui::drawIcon(dl, ui::Icon::Camera, center, size, ui::color({0.55f, 0.75f, 1.0f, 1.0f}));
+    } else if (entity.has<PlayerStartComponent>()) {
+        // Bandeirinha verde: onde o jogador começa.
+        const ImU32 green = ui::color({0.45f, 0.90f, 0.55f, 1.0f});
+        const float r = size * 0.34f;
+        dl->AddLine({center.x - r * 0.6f, center.y + r}, {center.x - r * 0.6f, center.y - r}, green, 1.6f);
+        dl->AddTriangleFilled({center.x - r * 0.6f, center.y - r}, {center.x + r, center.y - r * 0.5f},
+                              {center.x - r * 0.6f, center.y}, green);
+    } else if (entity.has<ControllerComponent>()) {
+        // Controle: retângulo com dois botões (azul = jogador, laranja = IA).
+        const bool player = entity.get<ControllerComponent>().kind == ControllerKind::Player;
+        const ImU32 tint = player ? ui::color({0.55f, 0.75f, 1.0f, 1.0f}) : ui::color({1.0f, 0.65f, 0.3f, 1.0f});
+        const float r = size * 0.36f;
+        dl->AddRect({center.x - r, center.y - r * 0.55f}, {center.x + r, center.y + r * 0.55f}, tint, 3.0f, 0, 1.5f);
+        dl->AddCircleFilled({center.x - r * 0.45f, center.y}, size * 0.07f, tint);
+        dl->AddCircleFilled({center.x + r * 0.45f, center.y}, size * 0.07f, tint);
     } else if (entity.has<CameraZoneComponent>()) {
         const float r = size * 0.34f;
         dl->AddRect({center.x - r, center.y - r * 0.75f}, {center.x + r, center.y + r * 0.75f},

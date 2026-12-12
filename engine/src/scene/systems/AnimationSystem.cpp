@@ -72,6 +72,7 @@ void writeCharacterParams(AnimParamValues& params, const CharacterStateComponent
     params[kParamVerticalSpeed] = character.grounded ? 0.0f : character.velocity.z;
     params[kParamGrounded] = character.grounded ? 1.0f : 0.0f;
     params[kParamPace] = std::clamp(speed / runSpeed, 0.5f, 1.5f);
+    params[kParamSprinting] = character.mode == MovementMode::Sprinting ? 1.0f : 0.0f;
 }
 
 // Um quadro da máquina de estados: entra no estado inicial, segue no máximo uma

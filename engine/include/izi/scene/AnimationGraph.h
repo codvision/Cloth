@@ -106,7 +106,9 @@ inline constexpr const char* kParamSpeed = "velocidade";
 inline constexpr const char* kParamVerticalSpeed = "velocidadeVertical";
 inline constexpr const char* kParamGrounded = "noChao";
 inline constexpr const char* kParamPace = "ritmo";
-inline constexpr const char* kBuiltinParams[] = {kParamSpeed, kParamVerticalSpeed, kParamGrounded, kParamPace};
+inline constexpr const char* kParamSprinting = "correndo"; // 1 com o comando de correr (Character)
+inline constexpr const char* kBuiltinParams[] = {kParamSpeed, kParamVerticalSpeed, kParamGrounded, kParamPace,
+                                                 kParamSprinting};
 
 using AnimParamValues = std::unordered_map<std::string, float>;
 

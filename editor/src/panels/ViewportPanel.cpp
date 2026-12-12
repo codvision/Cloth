@@ -1048,6 +1048,23 @@ void ViewportPanel::drawSceneIcons(Editor& editor, const ImVec2& origin, const I
             dl->AddCircleFilled(*center, s * 0.55f, ui::color({0.08f, 0.09f, 0.11f, 0.8f}));
             ui::drawIcon(dl, ui::Icon::Camera, *center, s * 0.8f,
                          isSelected ? ui::color(theme::kAccent) : ui::color({0.55f, 0.75f, 1.0f, 1.0f}));
+        } else if (const auto* start = entity.tryGet<PlayerStartComponent>()) {
+            // Início do jogador: silhueta (pés → cabeça) e seta para onde ele vai olhar.
+            const ImU32 color = isSelected                ? ui::color(theme::kAccent)
+                                : start->enabled          ? ui::color({0.45f, 0.90f, 0.55f, 1.0f})
+                                                          : ui::color({0.6f, 0.6f, 0.6f, 0.6f});
+            const glm::vec3 feet = scene.worldPosition(handle);
+            const float yaw = glm::radians(entity.get<TransformComponent>().rotation.z);
+            const glm::vec3 facing{std::sin(yaw), -std::cos(yaw), 0.0f}; // rotação 0 olha para −Y
+            if (const auto head = toScreen(feet + glm::vec3(0.0f, 0.0f, 1.7f), false)) {
+                dl->AddLine(*center, *head, color, 2.0f);
+                dl->AddCircle(*head, s * 0.22f, color, 0, 2.0f);
+            }
+            if (const auto ahead = toScreen(feet + facing * 0.9f, false)) {
+                dl->AddLine(*center, *ahead, color, 2.0f);
+                dl->AddCircleFilled(*ahead, s * 0.12f, color);
+            }
+            dl->AddCircleFilled(*center, s * 0.18f, color);
         } else {
             // Grupo / entidade vazia: losango vazado.
             const float r = s * 0.35f;
