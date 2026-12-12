@@ -9,6 +9,8 @@
 #include "ScriptInternal.h"
 
 #include "izi/core/Log.h"
+#include "izi/gameplay/Actor.h"
+#include "izi/gameplay/GameWorld.h"
 #include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/InputMap.h"
 #include "izi/scene/Scene.h"
@@ -609,6 +611,186 @@ int sceneFindById(lua_State* L) {
     return 1;
 }
 
+// ---- Gameplay framework (Actor, Pawn, Controller) ---------------------------
+Actor actorAt(lua_State* L, int index) {
+    return Actor::of(requireScene(L), checkEntity(L, index));
+}
+
+void pushActorOrNil(lua_State* L, const Actor& actor) {
+    if (actor.valid()) {
+        pushEntity(L, actor.id());
+    } else {
+        lua_pushnil(L);
+    }
+}
+
+AIController checkAI(lua_State* L, const char* method) {
+    const AIController ai = AIController::from(actorAt(L, 1));
+    if (!ai) {
+        luaL_error(L, "%s: a entidade não é um controlador de IA", method);
+    }
+    return ai;
+}
+
+// e:actorType() -> "PlayerCharacter", ou nil se a entidade não tiver o componente Actor.
+int entityActorType(lua_State* L) {
+    const Actor actor = actorAt(L, 1);
+    if (const auto* component = actor.tryGet<ActorComponent>()) {
+        lua_pushstring(L, component->type.c_str());
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+// e:isA("Pawn") / e:isA("Character") / e:isA("MeuTipo")
+int entityIsA(lua_State* L) {
+    lua_pushboolean(L, actorAt(L, 1).isA(luaL_checkstring(L, 2)));
+    return 1;
+}
+
+// pawn:controller() -> quem possui (ou nil)
+int entityController(lua_State* L) {
+    pushActorOrNil(L, Pawn::from(actorAt(L, 1)).controller());
+    return 1;
+}
+
+// controller:pawn() -> Pawn possuído (ou nil)
+int entityPawn(lua_State* L) {
+    pushActorOrNil(L, Controller::from(actorAt(L, 1)).pawn());
+    return 1;
+}
+
+// controller:possess(pawn) -> true, ou false e o motivo
+int entityPossess(lua_State* L) {
+    const Controller controller = Controller::from(actorAt(L, 1));
+    if (!controller) {
+        return luaL_error(L, "possess: a entidade não é um controlador");
+    }
+    const Pawn pawn = Pawn::from(actorAt(L, 2));
+    std::string why = "o alvo não é um Pawn";
+    const bool ok = pawn && controller.possess(pawn, &why);
+    lua_pushboolean(L, ok);
+    if (ok) {
+        return 1;
+    }
+    lua_pushstring(L, why.c_str());
+    return 2;
+}
+
+int entityUnpossess(lua_State* L) {
+    const Controller controller = Controller::from(actorAt(L, 1));
+    if (!controller) {
+        return luaL_error(L, "unpossess: a entidade não é um controlador");
+    }
+    controller.unpossess();
+    return 0;
+}
+
+// ia:moveTo(x, y [, raio]): anda em linha reta até o ponto (sem desviar de nada).
+int entityMoveTo(lua_State* L) {
+    const AIController ai = checkAI(L, "moveTo");
+    ai.moveTo({checkFloat(L, 2), checkFloat(L, 3), 0.0f}, optFloat(L, 4, 0.5f));
+    return 0;
+}
+
+// ia:setMove(x, y): direção no mundo (-1..1) até mudar ou stopMove().
+int entitySetMove(lua_State* L) {
+    checkAI(L, "setMove").setMove({checkFloat(L, 2), checkFloat(L, 3)});
+    return 0;
+}
+
+int entityStopMove(lua_State* L) {
+    checkAI(L, "stopMove").stop();
+    return 0;
+}
+
+int entityJump(lua_State* L) {
+    checkAI(L, "jump").jump();
+    return 0;
+}
+
+int entitySetSprint(lua_State* L) {
+    checkAI(L, "setSprint").setSprint(lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+// ia:moveStatus() -> "idle", "moving" ou "arrived"
+int entityMoveStatus(lua_State* L) {
+    const MoveStatus status = checkAI(L, "moveStatus").moveStatus();
+    lua_pushstring(L, status == MoveStatus::Moving ? "moving" : status == MoveStatus::Arrived ? "arrived" : "idle");
+    return 1;
+}
+
+// personagem:movementMode() -> "idle", "walking", "sprinting", "jumping", "falling" (ou nil)
+int entityMovementMode(lua_State* L) {
+    const Entity entity = checkEntity(L, 1);
+    if (const auto* state = entity.tryGet<CharacterStateComponent>()) {
+        lua_pushstring(L, movementModeKey(state->mode));
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+// pawn:command() -> {moveX, moveY, jump, jumpHeld, sprint, interact, interactHeld} (ou nil)
+int entityCommand(lua_State* L) {
+    const Pawn pawn = Pawn::from(actorAt(L, 1));
+    if (!pawn) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const PawnCommand command = pawn.command();
+    lua_createtable(L, 0, 7);
+    lua_pushnumber(L, command.move.x);
+    lua_setfield(L, -2, "moveX");
+    lua_pushnumber(L, command.move.y);
+    lua_setfield(L, -2, "moveY");
+    lua_pushboolean(L, command.jumpPressed);
+    lua_setfield(L, -2, "jump");
+    lua_pushboolean(L, command.jumpHeld);
+    lua_setfield(L, -2, "jumpHeld");
+    lua_pushboolean(L, command.sprint);
+    lua_setfield(L, -2, "sprint");
+    lua_pushboolean(L, command.interactPressed);
+    lua_setfield(L, -2, "interact");
+    lua_pushboolean(L, command.interactHeld);
+    lua_setfield(L, -2, "interactHeld");
+    return 1;
+}
+
+// scene.spawn("Tipo" [, x, y, z]): cria um Actor de um tipo registrado (onSpawn e beginPlay na hora).
+int sceneSpawn(lua_State* L) {
+    const std::string type = luaL_checkstring(L, 1);
+    Scene& scene = requireScene(L);
+    GameWorld* world = scene.world();
+    if (!world) {
+        return luaL_error(L, "scene.spawn: só durante o jogo");
+    }
+    SpawnParams params;
+    params.position = {optFloat(L, 2, 0.0f), optFloat(L, 3, 0.0f), optFloat(L, 4, 0.0f)};
+    std::string error;
+    const Actor actor = world->spawn(type, params, &error);
+    if (!actor) {
+        return luaL_error(L, "scene.spawn(\"%s\"): %s", type.c_str(), error.c_str());
+    }
+    pushEntity(L, actor.id());
+    return 1;
+}
+
+// scene.player() -> o Pawn do jogador (ou nil); scene.playerController() -> o controlador.
+int scenePlayer(lua_State* L) {
+    const GameWorld* world = requireScene(L).world();
+    pushActorOrNil(L, world ? Actor(world->playerPawn()) : Actor{});
+    return 1;
+}
+
+int scenePlayerController(lua_State* L) {
+    const GameWorld* world = requireScene(L).world();
+    pushActorOrNil(L, world ? Actor(world->playerController()) : Actor{});
+    return 1;
+}
+
 int sceneCreate(lua_State* L) {
     Scene& scene = requireScene(L);
     Entity entity = scene.createEntity(luaL_optstring(L, 1, "Entidade"));
@@ -1166,6 +1348,20 @@ void registerApi(lua_State* L) {
         {"touching", entityTouching},
         {"isTouching", entityIsTouching},
         {"inside", entityInside},
+        {"actorType", entityActorType},
+        {"isA", entityIsA},
+        {"controller", entityController},
+        {"pawn", entityPawn},
+        {"possess", entityPossess},
+        {"unpossess", entityUnpossess},
+        {"moveTo", entityMoveTo},
+        {"setMove", entitySetMove},
+        {"stopMove", entityStopMove},
+        {"jump", entityJump},
+        {"setSprint", entitySetSprint},
+        {"moveStatus", entityMoveStatus},
+        {"movementMode", entityMovementMode},
+        {"command", entityCommand},
         {nullptr, nullptr},
     };
     luaL_newmetatable(L, kEntityMeta);
@@ -1201,6 +1397,9 @@ void registerApi(lua_State* L) {
         {"gravity", sceneGravity},
         {"setGravity", sceneSetGravity},
         {"playSound", scenePlaySound},
+        {"spawn", sceneSpawn},
+        {"player", scenePlayer},
+        {"playerController", scenePlayerController},
         {nullptr, nullptr},
     };
     registerTable(L, "scene", sceneFunctions);

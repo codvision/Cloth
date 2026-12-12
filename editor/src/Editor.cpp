@@ -6,6 +6,8 @@
 #include <izi/asset/Project.h>
 #include <izi/asset/ProjectFiles.h>
 #include <izi/core/Text.h>
+#include <izi/gameplay/Actor.h>
+#include <izi/gameplay/ActorTypes.h>
 #include <izi/scene/AssetReferences.h>
 #include <izi/audio/AudioDevice.h>
 #include <izi/platform/Window.h>
@@ -102,6 +104,12 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Lever:                return "Alavanca";
     case EntityPreset::Backdrop:             return "Cenário de fundo";
     case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
+    case EntityPreset::ActorEmpty:           return "Actor";
+    case EntityPreset::PlayerCharacter:      return "Personagem do jogador";
+    case EntityPreset::NpcCharacter:         return "Personagem com IA";
+    case EntityPreset::PlayerStart:          return "Início do jogador";
+    case EntityPreset::PlayerController:     return "Controlador do jogador";
+    case EntityPreset::AIController:         return "Controlador de IA";
     }
     return "?";
 }
@@ -296,8 +304,49 @@ Entity Editor::buildPreset(EntityPreset preset) {
         return UUID::null();
     };
 
+    // Monta o Actor de um tipo registrado (os mesmos componentes do spawn no jogo).
+    auto actorType = [&](const char* type) {
+        std::string error;
+        if (!scene_.actorTypes().apply(type, Actor::of(scene_, e), error)) {
+            log::error("Não foi possível montar o Actor \"{}\": {}", type, error);
+        }
+    };
+    // Corpo provisório (caixa vermelha) como filho: troque por um modelo animado.
+    auto characterBody = [&](glm::vec4 color) {
+        Entity body = scene_.createEntity("Corpo");
+        auto& bodyTransform = body.get<TransformComponent>();
+        bodyTransform.position = ground + glm::vec3(0.0f, 0.0f, 0.85f);
+        bodyTransform.scale = {0.6f, 0.45f, 1.7f};
+        MeshRendererComponent renderer;
+        renderer.color = color;
+        body.add<MeshRendererComponent>(renderer);
+        body.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
+        scene_.setParent(body, e);
+    };
+
     switch (preset) {
     case EntityPreset::Empty:
+        break;
+    case EntityPreset::ActorEmpty:
+        actorType("Actor");
+        break;
+    case EntityPreset::PlayerCharacter:
+        actorType("PlayerCharacter");
+        characterBody({0.75f, 0.12f, 0.08f, 1.0f});
+        break;
+    case EntityPreset::NpcCharacter:
+        actorType("Character");
+        e.get<PawnComponent>().autoPossess = AutoPossess::AI; // ganha um AIController no jogo
+        characterBody({0.15f, 0.35f, 0.75f, 1.0f});
+        break;
+    case EntityPreset::PlayerStart:
+        actorType("PlayerStart");
+        break;
+    case EntityPreset::PlayerController:
+        actorType("PlayerController");
+        break;
+    case EntityPreset::AIController:
+        actorType("AIController");
         break;
     case EntityPreset::Cube:
         layer(DepthLayer::Gameplay);

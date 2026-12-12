@@ -53,6 +53,13 @@ enum class EntityPreset {
     Bridge,
     Rope,
     Lever,
+    // Gameplay framework (Actors com tipo): ver docs/GAMEPLAY.md
+    ActorEmpty,
+    PlayerCharacter,
+    NpcCharacter,
+    PlayerStart,
+    PlayerController,
+    AIController,
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
@@ -61,6 +68,8 @@ inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Bridge,    EntityPreset::Rope,     EntityPreset::Lever,
     EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::LightProbes, EntityPreset::Sound, EntityPreset::ReverbZone,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
+    EntityPreset::ActorEmpty, EntityPreset::PlayerCharacter, EntityPreset::NpcCharacter,
+    EntityPreset::PlayerStart, EntityPreset::PlayerController, EntityPreset::AIController,
 };
 const char* presetLabel(EntityPreset preset);
 

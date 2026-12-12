@@ -28,6 +28,9 @@ add_library(izi_core STATIC
     src/script/ScriptBindings.cpp
     src/script/CodeDocument.cpp
     src/script/LuaSyntax.cpp
+    src/gameplay/Actor.cpp
+    src/gameplay/ActorTypes.cpp
+    src/gameplay/GameWorld.cpp
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
     src/scene/SceneTemplates.cpp

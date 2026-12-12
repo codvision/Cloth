@@ -2,6 +2,8 @@
 #include "izi/core/Profiler.h"
 
 #include "izi/core/Log.h"
+#include "izi/gameplay/ActorTypes.h"
+#include "izi/gameplay/GameWorld.h"
 #include "izi/scene/Systems.h"
 #include "izi/script/ScriptRuntime.h"
 
@@ -30,8 +32,17 @@ void copyComponents(entt::registry& registry, entt::entity from, entt::entity to
 
 } // namespace
 
-Scene::Scene() = default;
-Scene::~Scene() = default;
+Scene::Scene()
+    : lifetime_(std::make_shared<SceneLifetime>(SceneLifetime{this, 1})),
+      actorTypes_(std::make_unique<ActorTypeRegistry>()) {}
+
+Scene::~Scene() {
+    world_.reset(); // antes do resto: o GameWorld não chama callbacks ao ser apagado assim
+}
+
+void Scene::newGeneration() {
+    ++lifetime_->generation;
+}
 
 Entity Scene::createEntity(std::string name, UUID id) {
     if (id.isNull() || index_.contains(id)) {
@@ -55,10 +66,19 @@ void Scene::destroyEntity(Entity entity) {
     }
     std::vector<entt::entity> subtree;
     collectSubtree(entity.handle(), subtree);
+    if (world_) {
+        world_->entitiesDestroying(subtree); // endPlay e posse, com tudo ainda de pé
+    }
     for (entt::entity handle : subtree) {
+        if (!registry_.valid(handle)) {
+            continue; // um endPlay já apagou esta
+        }
         index_.erase(registry_.get<IdComponent>(handle).id);
         std::erase(order_, handle);
         registry_.destroy(handle);
+    }
+    if (world_) {
+        world_->entitiesDestroyed();
     }
 }
 
@@ -101,6 +121,11 @@ Entity Scene::duplicateEntity(Entity source) {
         if (auto* joint = registry_.try_get<JointComponent>(copies[i])) {
             if (const auto it = remap.find(joint->connectedTo); it != remap.end()) {
                 joint->connectedTo = it->second;
+            }
+        }
+        if (auto* controller = registry_.try_get<ControllerComponent>(copies[i])) {
+            if (const auto it = remap.find(controller->pawn); it != remap.end()) {
+                controller->pawn = it->second;
             }
         }
     }
@@ -252,12 +277,15 @@ Entity Scene::findByName(std::string_view name) {
 }
 
 void Scene::clear() {
+    world_.reset();
+    newGeneration();
     registry_.clear();
     order_.clear();
     index_.clear();
     name_ = "Sem título";
     environment_ = {};
     physicsSettings_ = {};
+    gameMode_ = {};
     scripts_.reset();
     physics_.reset();
     soundRequests_.clear();
@@ -280,6 +308,11 @@ void Scene::beginPlay() {
     } else if (!registry_.view<ScriptComponent>().empty()) {
         log::warn("A cena tem scripts, mas nenhum projeto para lê-los: eles não vão rodar");
     }
+
+    // Actors: onSpawn de todos, GameMode (jogador e posses), beginPlay de todos.
+    world_ = std::make_unique<GameWorld>(*this);
+    world_->beginPlay();
+    prepareRuntimeState(); // Pawns criados pelo GameMode
 }
 
 // Estado de execução das entidades que ainda não têm (no início do jogo e para as
@@ -314,6 +347,13 @@ void Scene::prepareRuntimeState() {
         registry_.emplace<CharacterAudioStateComponent>(e);
     }
 
+    for (auto e : registry_.view<PawnComponent>(entt::exclude<PawnStateComponent>)) {
+        registry_.emplace<PawnStateComponent>(e);
+    }
+    for (auto e : registry_.view<ControllerComponent>(entt::exclude<ControllerStateComponent>)) {
+        registry_.emplace<ControllerStateComponent>(e);
+    }
+
     for (auto [e, camera] : registry_.view<CameraComponent>(entt::exclude<CameraStateComponent>).each()) {
         CameraStateComponent state;
         const CameraTarget target = systems::cameraTarget(*this, handleOf(camera.target));
@@ -338,6 +378,10 @@ std::vector<SoundRequest> Scene::takeSoundRequests() {
 }
 
 void Scene::endPlay() {
+    if (world_) {
+        world_->endPlay(); // endPlay(EndOfPlay) dos Actors, com a física e os scripts ainda vivos
+        world_.reset();
+    }
     if (scripts_) {
         scripts_->shutdown(*this);
         scripts_.reset();
@@ -347,13 +391,18 @@ void Scene::endPlay() {
     physics_.reset();
     registry_.clear<CharacterStateComponent, InterpolationComponent, CameraStateComponent,
                     AnimatorStateComponent, AudioSourceStateComponent, CharacterAudioStateComponent,
-                    TriggerStateComponent, JointStateComponent>();
+                    TriggerStateComponent, JointStateComponent, ActorStateComponent, PendingDestroyComponent,
+                    PawnStateComponent, ControllerStateComponent>();
 }
 
 void Scene::update(float dt, const PlayerInput& input) {
     if (playing_) {
         if (scripts_) {
             scripts_->setInput(input);
+        }
+        if (world_) {
+            IZI_PROFILE("Actors e controladores");
+            world_->update(dt, input); // Controllers escrevem os comandos dos Pawns; tick
         }
         {
             IZI_PROFILE("Personagens (entrada)");
@@ -378,6 +427,11 @@ void Scene::fixedUpdate(float dt) {
     if (scripts_) {
         IZI_PROFILE("Scripts");
         scripts_->update(*this, dt); // antes da física: o que o script mexe já vale neste passo
+        prepareRuntimeState();
+    }
+    if (world_) {
+        IZI_PROFILE("Actors (passo fixo)");
+        world_->fixedUpdate(dt); // novos Actors (criados por scripts) e fixedTick
         prepareRuntimeState();
     }
     {
@@ -407,6 +461,10 @@ void Scene::lateUpdate(float dt, float alpha) {
             interpolation.renderRotation =
                 glm::slerp(interpolation.previousRotation, glm::quat(glm::radians(transform.rotation)), alpha);
         }
+    }
+    if (world_) {
+        IZI_PROFILE("Actors (depois da física)");
+        world_->lateUpdate(dt);
     }
     IZI_PROFILE("Câmeras");
     systems::updateCameras(*this, dt);
@@ -509,10 +567,21 @@ void Scene::swap(Scene& other) noexcept {
     swap(name_, other.name_);
     swap(environment_, other.environment_);
     swap(physicsSettings_, other.physicsSettings_);
+    swap(gameMode_, other.gameMode_);
     swap(physics_, other.physics_);
+    swap(world_, other.world_);
     swap(scripts_, other.scripts_);
     swap(soundRequests_, other.soundRequests_);
     swap(playing_, other.playing_);
+    // O conteúdo mudou de dono: handles de Actor das duas cargas deixam de valer.
+    newGeneration();
+    other.newGeneration();
+    if (world_) {
+        world_->rebind(*this);
+    }
+    if (other.world_) {
+        other.world_->rebind(other);
+    }
 }
 
 } // namespace izi

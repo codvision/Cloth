@@ -4,6 +4,7 @@
 #include "izi/scene/AnimationGraph.h"
 #include "izi/scene/CameraData.h"
 #include "izi/scene/Entity.h"
+#include "izi/gameplay/GameMode.h"
 #include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Environment.h"
 #include "izi/scene/PlayerInput.h"
@@ -12,6 +13,7 @@
 #include <entt/entity/registry.hpp>
 #include <glm/mat4x4.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,6 +22,18 @@
 #include <vector>
 
 namespace izi {
+
+class ActorTypeRegistry;
+class GameWorld;
+class Scene;
+
+// Identidade de uma carga da cena, para os handles de Actor (izi/gameplay/Actor.h). O objeto
+// fica com a Scene a vida toda; a geração muda quando o conteúdo é trocado (carregar,
+// clear()). Quando a Scene é destruída, os weak_ptr que apontam para cá expiram.
+struct SceneLifetime {
+    Scene* scene = nullptr;
+    std::uint64_t generation = 1;
+};
 
 // Som avulso pedido pelo jogo (scripts); o SceneAudio toca e esvazia a fila.
 struct SoundRequest {
@@ -44,7 +58,9 @@ public:
 
     // ---- Entidades -------------------------------------------------------
     Entity createEntity(std::string name = "Entidade", UUID id = UUID());
-    void destroyEntity(Entity entity);      // destrói também os filhos
+    // Destrói também os filhos. Durante o jogo, os Actors recebem endPlay(Destroyed) antes
+    // e perdem a posse (Pawn <-> Controller).
+    void destroyEntity(Entity entity);
     Entity duplicateEntity(Entity source); // duplica com os filhos (novos UUIDs)
 
     Entity findById(UUID id);
@@ -78,6 +94,15 @@ public:
     const Environment& environment() const { return environment_; }
     PhysicsSettings& physicsSettings() { return physicsSettings_; }
     const PhysicsSettings& physicsSettings() const { return physicsSettings_; }
+    GameModeSettings& gameMode() { return gameMode_; }
+    const GameModeSettings& gameMode() const { return gameMode_; }
+    // Tipos de Actor conhecidos (embutidos + os que o jogo registrar). É do host, como o
+    // leitor de scripts: continua o mesmo ao carregar outra cena.
+    ActorTypeRegistry& actorTypes() { return *actorTypes_; }
+    const ActorTypeRegistry& actorTypes() const { return *actorTypes_; }
+    // Para os handles de Actor: muda de geração quando o conteúdo é trocado.
+    std::weak_ptr<const SceneLifetime> lifetime() const { return lifetime_; }
+    std::uint64_t generation() const { return lifetime_->generation; }
 
     // ---- Simulação -------------------------------------------------------
     bool isPlaying() const { return playing_; }
@@ -92,6 +117,11 @@ public:
         return clipDurations_ ? clipDurations_(mesh, clip) : -1.0f;
     }
     ScriptRuntime* scripts() { return scripts_.get(); }
+    // Gameplay (Actors, Controllers, GameMode): existe só durante o jogo, como a física.
+    GameWorld* world() { return world_.get(); }
+    const GameWorld* world() const { return world_.get(); }
+    // O leitor de arquivos do projeto (o mesmo dos scripts): prefabs criados no jogo.
+    const ScriptLoader& fileLoader() const { return scriptLoader_; }
     void requestSound(SoundRequest request);
     std::vector<SoundRequest> takeSoundRequests();
     void beginPlay();
@@ -122,8 +152,11 @@ public:
     void swap(Scene& other) noexcept;
 
 private:
+    friend class GameWorld;
+
     void collectSubtree(entt::entity handle, std::vector<entt::entity>& out) const;
     void prepareRuntimeState();
+    void newGeneration();
 
     entt::registry registry_;
     std::vector<entt::entity> order_;
@@ -131,7 +164,11 @@ private:
     std::string name_ = "Sem título";
     Environment environment_;
     PhysicsSettings physicsSettings_;
+    GameModeSettings gameMode_;
+    std::shared_ptr<SceneLifetime> lifetime_;
+    std::unique_ptr<ActorTypeRegistry> actorTypes_; // do host: não muda ao carregar outra cena
     std::unique_ptr<PhysicsWorld> physics_;
+    std::unique_ptr<GameWorld> world_;
     std::unique_ptr<ScriptRuntime> scripts_;
     ScriptLoader scriptLoader_; // do host: não muda ao carregar outra cena
     ClipDurationLookup clipDurations_; // do host também

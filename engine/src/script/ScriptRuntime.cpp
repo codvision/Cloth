@@ -4,6 +4,8 @@
 
 #include "ScriptInternal.h"
 
+#include "izi/gameplay/GameWorld.h"
+
 #include "izi/core/Log.h"
 #include "izi/physics/PhysicsWorld.h"
 #include "izi/scene/Scene.h"
@@ -434,6 +436,11 @@ void dispatchEvents(State& state, Scene& scene) {
         animator.events.clear();
     }
 
+    std::vector<PossessionEvent> possessions;
+    if (GameWorld* world = scene.world()) {
+        possessions = world->takePossessionEvents();
+    }
+
     // Os scripts podem criar e apagar entidades: os eventos já foram copiados acima.
     for (const IdPair& pair : began) {
         notify(state, scene, UUID(pair.first), "onTouch", UUID(pair.second));
@@ -469,6 +476,12 @@ void dispatchEvents(State& state, Scene& scene) {
         if (it->second.started) {
             callMethod(state, target.handle(), it->second, "onAnimationEvent", Argument::of(std::move(event.name)));
         }
+    }
+    // Posse: o Pawn recebe onPossessed/onUnpossessed(controlador) e o Controller,
+    // onPossess/onUnpossess(pawn).
+    for (const PossessionEvent& event : possessions) {
+        notify(state, scene, event.pawn, event.possessed ? "onPossessed" : "onUnpossessed", event.controller);
+        notify(state, scene, event.controller, event.possessed ? "onPossess" : "onUnpossess", event.pawn);
     }
 }
 

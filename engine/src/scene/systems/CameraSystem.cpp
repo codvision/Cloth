@@ -188,8 +188,9 @@ void updateCameras(Scene& scene, float dt) {
         state.zone = zone;
         // O alvo renasceu: corte seco, sem viajar pela fase atrás dele.
         const auto* character = target != entt::null ? registry.try_get<CharacterStateComponent>(target) : nullptr;
-        if (character && character->respawns != state.targetRespawns) {
-            state.targetRespawns = character->respawns;
+        if (state.cut || (character && character->respawns != state.targetRespawns)) {
+            state.cut = false;
+            state.targetRespawns = character ? character->respawns : state.targetRespawns;
             state.rig.reset(shot, camera.follow, focus);
             state.wallDistance = -1.0f; // corte seco: a colisão também recomeça
         } else {

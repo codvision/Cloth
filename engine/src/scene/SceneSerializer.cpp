@@ -463,7 +463,9 @@ void read(const json& j, RigidBodyComponent& c) {
 void write(json& j, const CharacterControllerComponent& c) {
     j["playerControlled"] = c.playerControlled;
     j["runSpeed"] = number(c.runSpeed);
+    j["sprintSpeed"] = number(c.sprintSpeed);
     j["groundAcceleration"] = number(c.groundAcceleration);
+    j["groundDeceleration"] = number(c.groundDeceleration);
     j["airAcceleration"] = number(c.airAcceleration);
     j["gravity"] = number(c.gravity);
     j["jumpSpeed"] = number(c.jumpSpeed);
@@ -482,6 +484,16 @@ void read(const json& j, CharacterControllerComponent& c) {
     read(j, "playerControlled", c.playerControlled);
     read(j, "runSpeed", c.runSpeed);
     read(j, "groundAcceleration", c.groundAcceleration);
+    // Arquivos de antes da corrida e da frenagem: frear igual a acelerar (como era) e
+    // correr 60% mais rápido que andar.
+    if (!j.contains("groundDeceleration")) {
+        c.groundDeceleration = c.groundAcceleration;
+    }
+    read(j, "groundDeceleration", c.groundDeceleration);
+    if (!j.contains("sprintSpeed")) {
+        c.sprintSpeed = c.runSpeed * 1.6f;
+    }
+    read(j, "sprintSpeed", c.sprintSpeed);
     read(j, "airAcceleration", c.airAcceleration);
     read(j, "gravity", c.gravity);
     read(j, "jumpSpeed", c.jumpSpeed);
@@ -495,6 +507,104 @@ void read(const json& j, CharacterControllerComponent& c) {
     read(j, "mass", c.mass);
     read(j, "faceMovement", c.faceMovement);
     read(j, "turnSpeed", c.turnSpeed);
+}
+
+// Gameplay framework
+template <class E, std::size_t N>
+void readEnum(const json& j, const char* key, E& value, const E (&candidates)[N], const char* (*keyOf)(E)) {
+    std::string text;
+    read(j, key, text);
+    for (const E candidate : candidates) {
+        if (text == keyOf(candidate)) {
+            value = candidate;
+        }
+    }
+}
+
+void write(json& j, const ActorComponent& c) {
+    j["type"] = c.type;
+    j["tick"] = c.tick;
+    j["fixedTick"] = c.fixedTick;
+    j["lateTick"] = c.lateTick;
+}
+void read(const json& j, ActorComponent& c) {
+    read(j, "type", c.type);
+    if (c.type.empty()) {
+        c.type = "Actor";
+    }
+    read(j, "tick", c.tick);
+    read(j, "fixedTick", c.fixedTick);
+    read(j, "lateTick", c.lateTick);
+}
+
+void write(json& j, const PawnComponent& c) {
+    j["autoPossess"] = autoPossessKey(c.autoPossess);
+    j["accept"] = pawnControllersKey(c.accept);
+}
+void read(const json& j, PawnComponent& c) {
+    readEnum(j, "autoPossess", c.autoPossess, {AutoPossess::Disabled, AutoPossess::Player, AutoPossess::AI},
+             autoPossessKey);
+    readEnum(j, "accept", c.accept, {PawnControllers::Any, PawnControllers::Player, PawnControllers::AI},
+             pawnControllersKey);
+}
+
+void write(json& j, const ControllerComponent& c) {
+    j["kind"] = controllerKindKey(c.kind);
+    j["pawn"] = c.pawn.isNull() ? "" : c.pawn.toString();
+    j["followCamera"] = c.followCamera;
+    j["actions"] = {
+        {"right", c.actions.right},   {"left", c.actions.left},     {"forward", c.actions.forward},
+        {"back", c.actions.back},     {"jump", c.actions.jump},     {"sprint", c.actions.sprint},
+        {"interact", c.actions.interact},
+    };
+}
+void read(const json& j, ControllerComponent& c) {
+    readEnum(j, "kind", c.kind, {ControllerKind::Player, ControllerKind::AI}, controllerKindKey);
+    c.pawn = readUuid(j, "pawn");
+    read(j, "followCamera", c.followCamera);
+    if (const auto it = j.find("actions"); it != j.end() && it->is_object()) {
+        read(*it, "right", c.actions.right);
+        read(*it, "left", c.actions.left);
+        read(*it, "forward", c.actions.forward);
+        read(*it, "back", c.actions.back);
+        read(*it, "jump", c.actions.jump);
+        read(*it, "sprint", c.actions.sprint);
+        read(*it, "interact", c.actions.interact);
+    }
+}
+
+void write(json& j, const PlayerStartComponent& c) {
+    j["tag"] = c.tag;
+    j["enabled"] = c.enabled;
+}
+void read(const json& j, PlayerStartComponent& c) {
+    read(j, "tag", c.tag);
+    read(j, "enabled", c.enabled);
+}
+
+json writeGameMode(const GameModeSettings& g) {
+    return {
+        {"policy", playerSpawnPolicyKey(g.policy)},
+        {"defaultPawn", g.defaultPawn},
+        {"defaultPawnPrefab", g.defaultPawnPrefab},
+        {"playerController", g.playerController},
+        {"startTag", g.startTag},
+    };
+}
+void readGameMode(const json& j, GameModeSettings& g) {
+    readEnum(j, "policy", g.policy,
+             {PlayerSpawnPolicy::Auto, PlayerSpawnPolicy::AtPlayerStart, PlayerSpawnPolicy::Disabled},
+             playerSpawnPolicyKey);
+    read(j, "defaultPawn", g.defaultPawn);
+    read(j, "defaultPawnPrefab", g.defaultPawnPrefab);
+    read(j, "playerController", g.playerController);
+    read(j, "startTag", g.startTag);
+    if (g.defaultPawn.empty()) {
+        g.defaultPawn = "PlayerCharacter";
+    }
+    if (g.playerController.empty()) {
+        g.playerController = "PlayerController";
+    }
 }
 
 json writeFraming(const CameraFraming& f) {
@@ -1166,6 +1276,7 @@ std::string SceneSerializer::toString(const Scene& scene) {
         {"environment", writeEnvironment(scene.environment())},
         {"physics", {{"gravity", vec(scene.physicsSettings().gravity)},
                      {"subSteps", scene.physicsSettings().subSteps}}},
+        {"gameMode", writeGameMode(scene.gameMode())},
         {"entities", std::move(entities)},
     };
     return root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
@@ -1205,6 +1316,9 @@ bool SceneSerializer::fromString(Scene& scene, std::string_view text, std::strin
                     loaded.physicsSettings().subSteps = std::clamp(steps->get<int>(), 1, 8);
                 }
             }
+        }
+        if (const auto it = root.find("gameMode"); it != root.end() && it->is_object()) {
+            readGameMode(*it, loaded.gameMode()); // cenas antigas não têm: fica o padrão (Automático)
         }
         if (const auto it = root.find("entities"); it != root.end() && it->is_array()) {
             for (const json& item : *it) {
@@ -1322,6 +1436,11 @@ std::vector<Entity> instantiateEntities(Scene& scene, std::string_view text, std
             if (auto* joint = entity.tryGet<JointComponent>()) {
                 if (const auto it = remap.find(joint->connectedTo); it != remap.end()) {
                     joint->connectedTo = it->second;
+                }
+            }
+            if (auto* controller = entity.tryGet<ControllerComponent>()) {
+                if (const auto it = remap.find(controller->pawn); it != remap.end()) {
+                    controller->pawn = it->second;
                 }
             }
         }
@@ -1550,6 +1669,7 @@ void translateReferences(json& components, const std::unordered_map<UUID, UUID>&
     };
     translate("camera", "target");
     translate("joint", "connectedTo");
+    translate("controller", "pawn");
 }
 
 json instanceComponents(const entt::registry& registry, entt::entity handle, const Instance& instance) {

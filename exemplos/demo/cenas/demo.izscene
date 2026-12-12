@@ -3964,6 +3964,12 @@
     },
     {
       "components": {
+        "actor": {
+          "fixedTick": true,
+          "lateTick": true,
+          "tick": true,
+          "type": "PlayerCharacter"
+        },
         "capsuleCollider": {
           "friction": 0.6,
           "height": 1.7,
@@ -3989,6 +3995,7 @@
           "faceMovement": true,
           "gravity": 32.0,
           "groundAcceleration": 60.0,
+          "groundDeceleration": 60.0,
           "jumpBufferTime": 0.12,
           "jumpCutMultiplier": 2.2,
           "jumpSpeed": 12.5,
@@ -3996,13 +4003,18 @@
           "mass": 70.0,
           "maxFallSpeed": 30.0,
           "maxSlope": 50.0,
-          "playerControlled": true,
+          "playerControlled": false,
           "runSpeed": 6.5,
+          "sprintSpeed": 10.0,
           "stepHeight": 0.35,
           "turnSpeed": 720.0
         },
         "layer": {
           "layer": "gameplay"
+        },
+        "pawn": {
+          "accept": "any",
+          "autoPossess": "player"
         },
         "transform": {
           "position": [

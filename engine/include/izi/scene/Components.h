@@ -312,8 +312,10 @@ struct CharacterControllerComponent {
     static constexpr const char* kLabel = "Personagem";
 
     bool playerControlled = true;
-    float runSpeed = 5.0f;            // m/s
-    float groundAcceleration = 40.0f; // m/s²
+    float runSpeed = 5.0f;            // m/s: velocidade normal
+    float sprintSpeed = 8.0f;         // m/s: correndo (comando "correr" do Controller)
+    float groundAcceleration = 40.0f; // m/s²: ganhando velocidade no chão
+    float groundDeceleration = 40.0f; // m/s²: freando no chão sem comando de andar
     float airAcceleration = 15.0f;
     float gravity = 30.0f;
     float jumpSpeed = 9.5f;
@@ -448,6 +450,96 @@ struct JointComponent {
 };
 
 // ---------------------------------------------------------------------------
+// Gameplay framework: Actor, Pawn, Controller, PlayerStart (veja docs/GAMEPLAY.md).
+// Toda entidade pode ser tratada como Actor (izi/gameplay/Actor.h); estes componentes dão
+// a ela um tipo (classe), posse por um Controller e pontos de início do jogador.
+// ---------------------------------------------------------------------------
+
+// Tipo de Actor ("classe"): nome registrado no ActorTypeRegistry da cena. O tipo diz como
+// montar o Actor ao criá-lo e qual comportamento em C++ (ActorBehavior) ele recebe no jogo.
+// Os ticks só custam algo para Actors que têm comportamento.
+struct ActorComponent {
+    static constexpr const char* kKey = "actor";
+    static constexpr const char* kLabel = "Actor";
+
+    std::string type = "Actor";
+    bool tick = true;      // tick(dt) a cada quadro
+    bool fixedTick = true; // fixedTick(dt) a cada passo fixo, antes da física
+    bool lateTick = true;  // lateTick(dt) depois da física, antes das câmeras
+};
+
+// Quem pode possuir (controlar) um Pawn.
+enum class PawnControllers : std::uint8_t {
+    Any,    // jogador ou IA
+    Player, // só o controlador do jogador
+    AI,     // só controladores de IA
+};
+const char* pawnControllersKey(PawnControllers value);   // "any", "player", "ai"
+const char* pawnControllersLabel(PawnControllers value); // "Qualquer", "Só o jogador", "Só IA"
+
+// Quem possui o Pawn sozinho quando ele entra no jogo.
+enum class AutoPossess : std::uint8_t {
+    Disabled, // ninguém: um Controller (ou o GameMode, ou um script) decide
+    Player,   // o controlador do jogador (o GameMode cria um se não houver)
+    AI,       // um controlador de IA novo
+};
+const char* autoPossessKey(AutoPossess value);   // "disabled", "player", "ai"
+const char* autoPossessLabel(AutoPossess value); // "Não", "Jogador", "IA"
+
+// Pawn: um Actor que um Controller pode possuir. O Pawn não lê teclado nem controle: recebe
+// comandos (PawnCommand) do Controller que o possui. Com CharacterControllerComponent na
+// mesma entidade, o Pawn é um Character: os comandos movem o personagem físico.
+struct PawnComponent {
+    static constexpr const char* kKey = "pawn";
+    static constexpr const char* kLabel = "Pawn";
+
+    AutoPossess autoPossess = AutoPossess::Disabled;
+    PawnControllers accept = PawnControllers::Any;
+};
+
+enum class ControllerKind : std::uint8_t {
+    Player, // lê as ações do mapa de controles do projeto
+    AI,     // recebe comandos do código (C++, Lua): andar, ir até um ponto, pular
+};
+const char* controllerKindKey(ControllerKind kind);   // "player", "ai"
+const char* controllerKindLabel(ControllerKind kind); // "Jogador", "IA"
+
+// Nomes das ações (do mapa de controles do projeto) que o controlador do jogador traduz em
+// comandos. Ações que o projeto não tem simplesmente não acionam nada.
+struct ControllerActions {
+    std::string right = "direita";
+    std::string left = "esquerda";
+    std::string forward = "frente";
+    std::string back = "tras";
+    std::string jump = "pular";
+    std::string sprint = "correr"; // não é embutida: crie em Janela > Controles do jogo
+    std::string interact = "acao";
+
+    bool operator==(const ControllerActions&) const = default;
+};
+
+// Controller: possui um Pawn e manda nele. Controlador de jogador ou de IA.
+struct ControllerComponent {
+    static constexpr const char* kKey = "controller";
+    static constexpr const char* kLabel = "Controlador";
+
+    ControllerKind kind = ControllerKind::Player;
+    UUID pawn = UUID::null();   // Pawn possuído no início do jogo (nulo = o GameMode escolhe)
+    bool followCamera = true;   // jogador: a câmera principal passa a seguir o Pawn possuído
+    ControllerActions actions;  // jogador: ações lidas
+};
+
+// Ponto de início do jogador: o GameMode cria o Pawn padrão aqui (pés na origem da
+// entidade, virado para a rotação Z dela).
+struct PlayerStartComponent {
+    static constexpr const char* kKey = "playerStart";
+    static constexpr const char* kLabel = "Início do jogador";
+
+    std::string tag;     // o GameMode pode pedir um início com esta marca ("checkpoint_2")
+    bool enabled = true;
+};
+
+// ---------------------------------------------------------------------------
 // Script de jogo (Lua). As propriedades declaradas no script (`properties = {...}`)
 // podem ser ajustadas por entidade: aqui ficam só os valores que mudaram.
 // ---------------------------------------------------------------------------
@@ -464,6 +556,10 @@ struct ScriptComponent {
 // ---------------------------------------------------------------------------
 // Estado de execução (criado no beginPlay; nunca salvo)
 // ---------------------------------------------------------------------------
+// Como o personagem está se movendo (para animação, sons e scripts).
+enum class MovementMode : std::uint8_t { Idle, Walking, Sprinting, Jumping, Falling };
+const char* movementModeKey(MovementMode mode); // "idle", "walking", "sprinting", "jumping", "falling"
+
 struct InterpolationComponent {
     glm::vec3 previous{0.0f}; // posição no passo fixo anterior
     glm::vec3 render{0.0f};   // posição interpolada usada para desenhar
@@ -495,6 +591,56 @@ struct CharacterStateComponent {
     // que não é cortado ao soltar o botão.
     bool launchPending = false;
     bool launched = false;
+    // Movimento (preenchido a cada passo fixo).
+    bool sprinting = false;               // comando de correr neste passo
+    MovementMode mode = MovementMode::Idle;
+    glm::vec2 desiredDirection{0.0f};     // direção pedida no mundo (XY, unitária ou zero)
+};
+
+// O que um Controller manda o Pawn fazer neste quadro. Reescrito pelo Controller a cada
+// quadro; sem Controller, fica zerado (o Pawn para).
+struct PawnCommand {
+    glm::vec2 move{0.0f};      // -1..1. x = direita, y = frente
+    bool cameraRelative = true; // true: relativo à câmera (jogador); false: X/Y do mundo (IA)
+    bool jumpPressed = false;   // começou neste quadro
+    bool jumpHeld = false;
+    bool sprint = false;
+    bool interactPressed = false;
+    bool interactHeld = false;
+
+    bool operator==(const PawnCommand&) const = default;
+};
+
+// Estado de execução de um Actor (criado quando ele entra no jogo; nunca salvo).
+struct ActorStateComponent {
+    bool spawned = false; // onSpawn já foi chamado
+    bool begun = false;   // beginPlay já foi chamado
+    bool ended = false;   // endPlay já foi chamado
+};
+
+// Marca de um Actor com destruição pedida (World::destroy) e ainda não feita.
+struct PendingDestroyComponent {
+    bool pending = true;
+};
+
+struct PawnStateComponent {
+    UUID controller = UUID::null(); // quem possui agora
+    bool byPlayer = false;          // o dono é um PlayerController (gatilhos "Jogador")
+    PawnCommand command;
+    std::uint32_t possessions = 0; // quantas vezes foi possuído (contador para testes e efeitos)
+};
+
+enum class MoveStatus : std::uint8_t { Idle, Moving, Arrived };
+
+struct ControllerStateComponent {
+    UUID pawn = UUID::null(); // Pawn possuído agora
+    // IA: comando que fica valendo até mudar (o pulo vale uma vez).
+    PawnCommand aiCommand{.cameraRelative = false};
+    bool jumpRequested = false;
+    bool hasMoveTarget = false;
+    glm::vec3 moveTarget{0.0f};
+    float acceptRadius = 0.5f;
+    MoveStatus moveStatus = MoveStatus::Idle;
 };
 
 // Estado de execução de um gatilho: quem está dentro agora e no passo anterior (a
@@ -572,6 +718,7 @@ struct CameraStateComponent {
     float wallDistance = -1.0f;       // m livres até a parede (-1 = nada no caminho)
     bool hasSubject = false;
     glm::vec3 subject{0.0f};          // pés do alvo neste quadro
+    bool cut = false;                 // próximo quadro corta seco (troca de Pawn do jogador)
 };
 
 // ---------------------------------------------------------------------------
@@ -583,7 +730,8 @@ using SerializableComponents =
     TypeList<TransformComponent, LayerComponent, MeshRendererComponent, PointLightComponent, SpotLightComponent,
              AnimatorComponent, AudioSourceComponent, CharacterAudioComponent,
              BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, RigidBodyComponent,
-             CharacterControllerComponent, CameraComponent, CameraZoneComponent, TriggerComponent, JointComponent,
+             CharacterControllerComponent, ActorComponent, PawnComponent, ControllerComponent, PlayerStartComponent,
+             CameraComponent, CameraZoneComponent, TriggerComponent, JointComponent,
              LightProbeVolumeComponent, ReverbZoneComponent, ScriptComponent>;
 
 } // namespace izi

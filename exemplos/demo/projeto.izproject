@@ -1,5 +1,19 @@
 {
   "format": "izi-project",
   "name": "Demo",
-  "version": 1
+  "version": 1,
+  "controles": {
+    "actions": [
+      {
+        "name": "correr",
+        "label": "Correr",
+        "bindings": [
+          "tecla:Left Shift",
+          "botao:leftstick",
+          "",
+          ""
+        ]
+      }
+    ]
+  }
 }

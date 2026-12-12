@@ -34,7 +34,13 @@ namespace {
 bool accepts(const entt::registry& registry, entt::entity e, TriggerTarget target) {
     const auto* character = registry.try_get<CharacterControllerComponent>(e);
     switch (target) {
-    case TriggerTarget::Player: return character && character->playerControlled;
+    case TriggerTarget::Player:
+        // Pawn: vale quem um PlayerController possui agora; personagem antigo: a opção "Jogador".
+        if (registry.all_of<PawnComponent>(e)) {
+            const auto* pawn = registry.try_get<PawnStateComponent>(e);
+            return pawn && pawn->byPlayer;
+        }
+        return character && character->playerControlled;
     case TriggerTarget::Characters: return character != nullptr;
     case TriggerTarget::Anything: return true;
     }

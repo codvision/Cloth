@@ -4,6 +4,8 @@
 #include "Theme.h"
 #include "Widgets.h"
 
+#include <izi/gameplay/ActorTypes.h>
+#include <izi/gameplay/GameWorld.h>
 #include <izi/scene/SceneSerializer.h>
 #include <izi/asset/ModelLoader.h>
 #include <izi/audio/AudioClip.h>
@@ -585,10 +587,17 @@ void drawComponent(DrawContext& ctx, RigidBodyComponent& c) {
 
 void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
     Editor& ed = ctx.editor;
-    if (ui::beginProperties("props")) {
+    if (ctx.entity.has<PawnComponent>()) {
+        ImGui::TextDisabled("Character: quem manda é o Controller que possui este Pawn.");
+    } else if (ui::beginProperties("props")) {
         ui::checkboxProperty(ed, "Jogador", c.playerControlled, "Ajustar personagem",
-                             "Recebe os comandos do teclado/controle (relativos à câmera).");
+                             "Recebe os comandos do teclado/controle (relativos à câmera). Para usar "
+                             "Controllers e o GameMode, acrescente um Pawn.");
         ui::endProperties();
+    }
+    if (const auto* state = ctx.entity.tryGet<CharacterStateComponent>()) {
+        ImGui::TextDisabled("Agora: %s, %.1f m/s%s", movementModeKey(state->mode),
+                            glm::length(glm::vec2(state->velocity)), state->grounded ? ", no chão" : "");
     }
     if (!ctx.entity.has<CapsuleColliderComponent>()) {
         ImGui::TextDisabled("Sem \"Colisor cápsula\": usa uma de 0,3 x 1,7 m com a origem nos pés.");
@@ -596,7 +605,11 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
     ImGui::SeparatorText("Movimento");
     if (ui::beginProperties("movimento")) {
         ui::floatProperty(ed, "Velocidade", c.runSpeed, 0.05f, 0.0f, 50.0f, "Ajustar personagem", "%.2f m/s");
+        ui::floatProperty(ed, "Correndo", c.sprintSpeed, 0.05f, 0.0f, 80.0f, "Ajustar personagem", "%.2f m/s",
+                          "Velocidade com o comando de correr (ação \"correr\" do controlador do jogador).");
         ui::floatProperty(ed, "Acel. no chão", c.groundAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
+        ui::floatProperty(ed, "Frenagem", c.groundDeceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f",
+                          "Desaceleração no chão quando ninguém manda andar.");
         ui::floatProperty(ed, "Acel. no ar", c.airAcceleration, 0.5f, 0.0f, 500.0f, "Ajustar personagem", "%.1f");
         ui::floatProperty(ed, "Rampa máxima", c.maxSlope, 0.5f, 0.0f, 89.0f, "Ajustar personagem", "%.0f°",
                           "Rampas até esta inclinação são chão; mais íngremes são parede.");
@@ -626,6 +639,163 @@ void drawComponent(DrawContext& ctx, CharacterControllerComponent& c) {
                           "Abaixo desta altura (Z) o personagem volta ao ponto inicial.");
         ui::endProperties();
     }
+}
+
+// ---- Gameplay framework ----------------------------------------------------
+template <class E, std::size_t N>
+void enumProperty(Editor& ed, const char* label, E& value, const E (&options)[N], const char* (*labelOf)(E),
+                  const char* undo, const char* tooltip = nullptr) {
+    ui::propertyRow(label, tooltip);
+    ImGui::PushID(label);
+    if (ImGui::BeginCombo("##v", labelOf(value))) {
+        for (const E option : options) {
+            if (ImGui::Selectable(labelOf(option), option == value) && option != value) {
+                ed.execute(undo, [&] { value = option; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopID();
+}
+
+// Escolhe uma ação do mapa de controles do projeto (ou digita outro nome).
+void actionProperty(Editor& ed, const char* label, std::string& value) {
+    ui::propertyRow(label);
+    ImGui::PushID(label);
+    const InputMap& map = ed.inputMap();
+    const InputAction* current = map.find(value);
+    const std::string preview = current ? value : value + " (não existe no projeto)";
+    if (ImGui::BeginCombo("##v", preview.c_str())) {
+        for (const InputAction& action : map.actions) {
+            const std::string text = std::format("{} ({})", action.name, action.label);
+            if (ImGui::Selectable(text.c_str(), action.name == value) && action.name != value) {
+                const std::string name = action.name;
+                ed.execute("Mudar ação do controlador", [&] { value = name; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopID();
+}
+
+std::string entityLabel(Scene& scene, UUID id, const char* none) {
+    const Entity e = scene.findById(id);
+    return e ? e.name() : std::string(none);
+}
+
+void drawComponent(DrawContext& ctx, ActorComponent& c) {
+    Editor& ed = ctx.editor;
+    const ActorTypeRegistry& types = ed.scene().actorTypes();
+    if (ui::beginProperties("props")) {
+        ui::propertyRow("Tipo", "A \"classe\" do Actor: diz o comportamento em C++ que ele recebe no jogo. "
+                                "Trocar aqui não acrescenta componentes (crie pelo menu Criar para isso).");
+        const ActorType* type = types.find(c.type);
+        const std::string preview = type ? type->label + " (" + c.type + ")" : c.type + " (não registrado)";
+        if (ImGui::BeginCombo("##tipo", preview.c_str())) {
+            for (const std::string& name : types.names()) {
+                const ActorType* candidate = types.find(name);
+                const std::string text = candidate->label + " (" + name + ")";
+                if (ImGui::Selectable(text.c_str(), name == c.type) && name != c.type) {
+                    ed.execute("Mudar tipo de Actor", [&] { c.type = name; });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ui::checkboxProperty(ed, "Tick", c.tick, "Ajustar Actor", "tick(dt) a cada quadro.");
+        ui::checkboxProperty(ed, "Tick fixo", c.fixedTick, "Ajustar Actor", "fixedTick(dt) a cada passo fixo (60 Hz).");
+        ui::checkboxProperty(ed, "Tick tardio", c.lateTick, "Ajustar Actor", "lateTick(dt) depois da física.");
+        ui::endProperties();
+    }
+    if (!types.find(c.type)) {
+        ImGui::TextColored(theme::kWarning, "Tipo não registrado neste executável: roda sem comportamento.");
+    }
+    if (const auto* state = ctx.entity.tryGet<ActorStateComponent>()) {
+        const GameWorld* world = ed.scene().world();
+        const bool hasBehavior = world && world->behavior(Actor::of(ed.scene(), ctx.entity));
+        ImGui::TextDisabled("Agora: %s%s", state->ended ? "terminou" : state->begun ? "em jogo" : "entrando",
+                            hasBehavior ? ", com comportamento" : ", sem comportamento em C++");
+    }
+}
+
+void drawComponent(DrawContext& ctx, PawnComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        enumProperty(ed, "Possuir sozinho", c.autoPossess, {AutoPossess::Disabled, AutoPossess::Player, AutoPossess::AI},
+                     autoPossessLabel, "Ajustar Pawn",
+                     "Jogador: o controlador do jogador possui este Pawn no início (o GameMode cria um se "
+                     "precisar). IA: ganha um controlador de IA próprio.");
+        enumProperty(ed, "Aceita", c.accept, {PawnControllers::Any, PawnControllers::Player, PawnControllers::AI},
+                     pawnControllersLabel, "Ajustar Pawn", "Que tipo de controlador pode possuir este Pawn.");
+        ui::endProperties();
+    }
+    if (!ctx.entity.has<CharacterControllerComponent>()) {
+        ImGui::TextDisabled("Sem \"Personagem\": recebe comandos, mas quem move é um script ou comportamento.");
+    }
+    if (const auto* state = ctx.entity.tryGet<PawnStateComponent>()) {
+        ImGui::TextDisabled("Controlado por: %s", entityLabel(ed.scene(), state->controller, "(ninguém)").c_str());
+    }
+}
+
+void drawComponent(DrawContext& ctx, ControllerComponent& c) {
+    Editor& ed = ctx.editor;
+    Scene& scene = ed.scene();
+    if (ui::beginProperties("props")) {
+        enumProperty(ed, "Tipo", c.kind, {ControllerKind::Player, ControllerKind::AI}, controllerKindLabel,
+                     "Ajustar controlador", "Jogador lê os controles do projeto; IA recebe comandos do código.");
+        ui::propertyRow("Possuir no início", "Pawn possuído quando o jogo começa. Vazio: o GameMode escolhe "
+                                             "(jogador) ou fica sem (IA).");
+        if (ImGui::BeginCombo("##pawn", entityLabel(scene, c.pawn, "(automático)").c_str())) {
+            if (ImGui::Selectable("(automático)", c.pawn.isNull())) {
+                ed.execute("Mudar Pawn do controlador", [&] { c.pawn = UUID::null(); });
+            }
+            for (const entt::entity handle : scene.entities()) {
+                Entity candidate = scene.wrap(handle);
+                if (!candidate.has<PawnComponent>()) {
+                    continue;
+                }
+                ImGui::PushID(static_cast<int>(entt::to_integral(handle)));
+                if (ImGui::Selectable(candidate.name().c_str(), candidate.id() == c.pawn)) {
+                    const UUID id = candidate.id();
+                    ed.execute("Mudar Pawn do controlador", [&] { c.pawn = id; });
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (c.kind == ControllerKind::Player) {
+            ui::checkboxProperty(ed, "Câmera segue", c.followCamera, "Ajustar controlador",
+                                 "A câmera principal passa a seguir o Pawn possuído (se seguia o anterior, "
+                                 "um início do jogador ou nada).");
+        }
+        ui::endProperties();
+    }
+    if (c.kind == ControllerKind::Player) {
+        ImGui::SeparatorText("Ações (Janela > Controles do jogo)");
+        if (ui::beginProperties("acoes")) {
+            actionProperty(ed, "Direita", c.actions.right);
+            actionProperty(ed, "Esquerda", c.actions.left);
+            actionProperty(ed, "Frente", c.actions.forward);
+            actionProperty(ed, "Trás", c.actions.back);
+            actionProperty(ed, "Pular", c.actions.jump);
+            actionProperty(ed, "Correr", c.actions.sprint);
+            actionProperty(ed, "Interagir", c.actions.interact);
+            ui::endProperties();
+        }
+    }
+    if (const auto* state = ctx.entity.tryGet<ControllerStateComponent>()) {
+        ImGui::TextDisabled("Possui: %s", entityLabel(scene, state->pawn, "(nada)").c_str());
+    }
+}
+
+void drawComponent(DrawContext& ctx, PlayerStartComponent& c) {
+    Editor& ed = ctx.editor;
+    if (ui::beginProperties("props")) {
+        ui::checkboxProperty(ed, "Ativo", c.enabled, "Ajustar início do jogador");
+        ui::textProperty(ed, "Marca", c.tag, "Ajustar início do jogador");
+        ImGui::SetItemTooltip("O GameMode da cena pode pedir um início com esta marca (vazio = qualquer).");
+        ui::endProperties();
+    }
+    ImGui::TextDisabled("O Pawn padrão nasce com os pés aqui, virado para a rotação Z.");
 }
 
 // Enquadramento de uma tomada (câmera ou zona).

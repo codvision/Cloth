@@ -58,25 +58,43 @@ void updateCharacterInput(Scene& scene, float dt, const PlayerInput& input) {
     const float cameraYaw = scene.cameraYaw().value_or(0.0f);
     for (auto [e, controller, state] : registry.view<CharacterControllerComponent, CharacterStateComponent>().each()) {
         state.jumpBuffer = std::max(state.jumpBuffer - dt, 0.0f);
-        if (!controller.playerControlled) {
+        // De onde vem o comando: com PawnComponent, do Controller que possui o Pawn (sem
+        // dono, comando zerado: para). Sem Pawn, o personagem antigo com "Jogador" marcado lê
+        // a entrada direto, como sempre.
+        PawnCommand command;
+        if (registry.all_of<PawnComponent>(e)) {
+            const auto* pawn = registry.try_get<PawnStateComponent>(e);
+            command = pawn ? pawn->command : PawnCommand{};
+        } else if (controller.playerControlled) {
+            command.move = {input.moveX, input.moveY};
+            command.jumpPressed = input.jumpPressed;
+            command.jumpHeld = input.jumpHeld;
+        } else {
             continue;
         }
-        glm::vec2 move{input.moveX, input.moveY};
+        glm::vec2 move = command.move;
+        if (!std::isfinite(move.x) || !std::isfinite(move.y)) {
+            move = glm::vec2(0.0f);
+        }
         const float length = glm::length(move);
         if (length > 1.0f) {
             move /= length;
         }
         state.moveInput = move;
-        // Parado, a entrada adota o ângulo da câmera na hora. Andando, acompanha devagar:
-        // uma troca de tomada não muda de repente a direção de quem segura o direcional.
-        if (!state.inputYawReady || length < 0.1f) {
+        state.sprinting = command.sprint;
+        if (!command.cameraRelative) {
+            state.inputYaw = 0.0f; // X/Y do mundo (IA): base fixa, sem acompanhar a câmera
+            state.inputYawReady = false;
+        } else if (!state.inputYawReady || length < 0.1f) {
+            // Parado, a entrada adota o ângulo da câmera na hora. Andando, acompanha devagar:
+            // uma troca de tomada não muda de repente a direção de quem segura o direcional.
             state.inputYaw = cameraYaw;
             state.inputYawReady = true;
         } else {
             state.inputYaw = approachAngle(state.inputYaw, cameraYaw, kInputYawSpeed * dt);
         }
-        state.jumpHeld = input.jumpHeld;
-        if (input.jumpPressed) {
+        state.jumpHeld = command.jumpHeld;
+        if (command.jumpPressed) {
             state.jumpBuffer = controller.jumpBufferTime;
         }
     }
@@ -94,10 +112,17 @@ void stepCharacters(Scene& scene, float dt) {
         const glm::vec3 right = cameraRight(state.inputYaw);
         const glm::vec2 right2{right.x, right.y};
         const glm::vec2 ahead2{-right.y, right.x};
-        const glm::vec2 wish = (right2 * state.moveInput.x + ahead2 * state.moveInput.y) * controller.runSpeed;
+        const glm::vec2 direction = right2 * state.moveInput.x + ahead2 * state.moveInput.y;
+        const float speed = state.sprinting ? std::max(controller.sprintSpeed, controller.runSpeed) : controller.runSpeed;
+        const glm::vec2 wish = direction * speed;
+        const bool steering = glm::length(direction) > 1e-3f;
+        state.desiredDirection = steering ? glm::normalize(direction) : glm::vec2(0.0f);
 
-        // --- velocidade no chão (vetorial: curvas suaves, sem patinar nas diagonais)
-        const float acceleration = state.grounded ? controller.groundAcceleration : controller.airAcceleration;
+        // --- velocidade no chão (vetorial: curvas suaves, sem patinar nas diagonais). Sem
+        // comando de andar, freia com a desaceleração; no ar, vale o controle no ar.
+        const float acceleration = !state.grounded ? controller.airAcceleration
+                                   : steering      ? controller.groundAcceleration
+                                                   : controller.groundDeceleration;
         const glm::vec2 horizontal = approach(glm::vec2(state.velocity), wish, acceleration * dt);
         state.velocity.x = horizontal.x;
         state.velocity.y = horizontal.y;
@@ -140,14 +165,24 @@ void stepCharacters(Scene& scene, float dt) {
 
         // --- vira para onde anda (o modelo, filho ou na própria entidade, gira junto)
         if (controller.faceMovement) {
-            const bool steering = glm::length(state.moveInput) > 0.1f;
-            const glm::vec2 direction = steering ? wish : glm::vec2(state.velocity);
-            if (glm::length(direction) > (steering ? 1e-3f : 0.5f)) {
+            const bool turning = glm::length(state.moveInput) > 0.1f;
+            const glm::vec2 facing = turning ? wish : glm::vec2(state.velocity);
+            if (glm::length(facing) > (turning ? 1e-3f : 0.5f)) {
                 // Modelos olham para -Y (para a câmera) na rotação 0.
-                const float target = glm::degrees(std::atan2(direction.x, -direction.y));
+                const float target = glm::degrees(std::atan2(facing.x, -facing.y));
                 state.yaw = approachAngle(state.yaw, target, std::max(controller.turnSpeed, 1.0f) * dt);
             }
             transform.rotation.z = state.yaw;
+        }
+
+        // --- estado de movimento (animação, sons, scripts)
+        const float groundSpeed = glm::length(glm::vec2(state.velocity));
+        if (!state.grounded) {
+            state.mode = state.velocity.z > 0.0f ? MovementMode::Jumping : MovementMode::Falling;
+        } else if (groundSpeed < 0.1f) {
+            state.mode = MovementMode::Idle;
+        } else {
+            state.mode = state.sprinting && steering ? MovementMode::Sprinting : MovementMode::Walking;
         }
 
         // --- caiu do mundo: volta ao início sem interpolar (teleporte)
