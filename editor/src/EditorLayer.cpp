@@ -1,5 +1,7 @@
 #include "EditorLayer.h"
 
+#include "GameplayAutotest.h"
+
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -36,8 +38,8 @@ std::string recentLabel(const std::filesystem::path& path) {
 constexpr const char* kAboutPopup = "Sobre a IziEngine";
 } // namespace
 
-EditorLayer::EditorLayer(std::filesystem::path startPath)
-    : Layer("Editor"), startPath_(std::move(startPath)) {}
+EditorLayer::EditorLayer(std::filesystem::path startPath, bool gameplayAutotest)
+    : Layer("Editor"), autotestRequested_(gameplayAutotest), startPath_(std::move(startPath)) {}
 EditorLayer::~EditorLayer() = default;
 
 void EditorLayer::onAttach() {
@@ -185,11 +187,22 @@ void EditorLayer::drawInterface() {
     if (showControls_) {
         controls_.draw(*editor_, app().input(), &showControls_);
     }
+    if (gameplay_.consumeControlsRequest()) {
+        showControls_ = true;
+        ImGui::SetWindowFocus(window::kControls);
+    }
+    gameplay_.draw(*editor_, app().input()); // as seis janelas de gameplay
     if (showImGuiDemo_) ImGui::ShowDemoWindow(&showImGuiDemo_);
     editor_->processDrops(); // o que nenhum painel pegou vai para a pasta padrão do tipo
 
     drawModals();
     drawToasts();
+    if (autotestRequested_ && !autotest_) {
+        autotest_ = std::make_unique<GameplayAutotest>(*editor_, gameplay_, app());
+    }
+    if (autotest_) {
+        autotest_->update();
+    }
 }
 
 void EditorLayer::handleShortcuts() {
@@ -332,6 +345,11 @@ void EditorLayer::drawMenuBar() {
         for (EntityPreset preset : kAllPresets) {
             if (ImGui::MenuItem(presetLabel(preset))) ed.createEntity(preset);
         }
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Gameplay")) {
+            gameplayCreateMenu(ed);
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Executar")) {
@@ -370,6 +388,10 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(window::kControls, nullptr, &showControls_);
         ImGui::MenuItem(window::kAnimation, nullptr, &showAnimation_);
         ImGui::MenuItem(window::kProfiler, nullptr, &showProfiler_);
+        if (ImGui::BeginMenu("Gameplay")) {
+            gameplay_.windowMenuItems();
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Restaurar layout padrão")) {
             showHierarchy_ = showInspector_ = showEnvironment_ = showConsole_ = showAssets_ = true;
@@ -404,6 +426,11 @@ void EditorLayer::drawToolbar() {
         if (ImGui::BeginPopup("criar")) {
             for (EntityPreset preset : kAllPresets) {
                 if (ImGui::MenuItem(presetLabel(preset))) ed.createEntity(preset);
+            }
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Gameplay")) {
+                gameplayCreateMenu(ed);
+                ImGui::EndMenu();
             }
             ImGui::EndPopup();
         }
@@ -560,6 +587,14 @@ void EditorLayer::buildDefaultLayout(unsigned int dockspaceId) {
     ImGui::DockBuilderDockWindow(window::kEnvironment, rightBottom);
     ImGui::DockBuilderDockWindow(window::kConsole, bottom);
     ImGui::DockBuilderDockWindow(window::kAssets, bottom);
+    // Janelas de gameplay (Janela > Gameplay): a lista de Actors junto da hierarquia, o
+    // GameMode junto do ambiente e os editores ao lado do inspetor.
+    for (const gameplay::WindowInfo& info : gameplay::windows()) {
+        const ImGuiID node = info.id == gameplay::Window::ActorManager ? left
+                             : info.id == gameplay::Window::GameMode   ? rightBottom
+                                                                       : right;
+        ImGui::DockBuilderDockWindow(info.title, node);
+    }
     ImGui::DockBuilderFinish(dockspaceId);
 }
 

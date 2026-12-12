@@ -1,3 +1,9 @@
+# Modelo das janelas de gameplay: sem ImGui nem janela, testado em izi_editor_tests.
+add_library(izi_editor_gameplay STATIC src/gameplay/GameplayModel.cpp)
+target_include_directories(izi_editor_gameplay PUBLIC src)
+target_link_libraries(izi_editor_gameplay PUBLIC izi::core)
+izi_set_warnings(izi_editor_gameplay)
+
 add_executable(iziengine-editor
     src/main.cpp
     src/Editor.cpp
@@ -20,9 +26,11 @@ add_executable(iziengine-editor
     src/panels/HierarchyPanel.cpp
     src/panels/InspectorPanel.cpp
     src/panels/ViewportPanel.cpp
+    src/panels/GameplayPanels.cpp
+    src/GameplayAutotest.cpp
 )
 target_include_directories(iziengine-editor PRIVATE src)
-target_link_libraries(iziengine-editor PRIVATE izi::engine izi_imgui)
+target_link_libraries(iziengine-editor PRIVATE izi::engine izi_imgui izi_editor_gameplay)
 if(WIN32)
     target_link_libraries(iziengine-editor PRIVATE shell32) # Explorer com o arquivo selecionado
 endif()

@@ -18,7 +18,7 @@ namespace izi::editor {
 
 class EditorLayer final : public Layer {
 public:
-    explicit EditorLayer(std::filesystem::path startPath = {});
+    explicit EditorLayer(std::filesystem::path startPath = {}, bool gameplayAutotest = false);
     ~EditorLayer() override;
 
     void onAttach() override;
@@ -58,7 +58,10 @@ private:
     ControlsPanel controls_;
     AnimationPanel animation_;
     ProfilerPanel profiler_;
+    GameplayWindows gameplay_;
     GiBaker giBaker_;
+    bool autotestRequested_ = false;
+    std::unique_ptr<class GameplayAutotest> autotest_;
 
     bool showHierarchy_ = true;
     bool showInspector_ = true;

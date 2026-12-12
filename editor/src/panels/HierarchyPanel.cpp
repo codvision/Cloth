@@ -35,6 +35,11 @@ void createMenuItems(Editor& editor) {
             editor.createEntity(preset);
         }
     }
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Gameplay")) {
+        gameplayCreateMenu(editor);
+        ImGui::EndMenu();
+    }
 }
 
 // Ícone pequeno que diz o "tipo" da entidade.
@@ -242,6 +247,7 @@ void HierarchyPanel::drawRow(Frame& frame, entt::entity handle, bool hasChildren
         if (ImGui::MenuItem("Focar na cena", "F")) {
             frame.editor.requestFocusOnSelection();
         }
+        gameplayContextItems(frame.editor, entity); // "Abrir no Editor de ..." (Actors)
         ImGui::Separator();
         if (ImGui::MenuItem("Copiar", "Ctrl+C")) {
             frame.copy = true;

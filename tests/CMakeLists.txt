@@ -49,3 +49,15 @@ target_link_libraries(izi_engine_tests PRIVATE izi::engine doctest::doctest)
 izi_set_warnings(izi_engine_tests)
 izi_configure_executable(izi_engine_tests)
 add_test(NAME izi_engine_tests COMMAND izi_engine_tests)
+
+# Modelo das janelas de gameplay do editor (sem janela nem GPU).
+if(TARGET izi_editor_gameplay)
+    add_executable(izi_editor_tests
+        main.cpp
+        test_editor_gameplay.cpp
+    )
+    target_link_libraries(izi_editor_tests PRIVATE izi_editor_gameplay doctest::doctest)
+    izi_set_warnings(izi_editor_tests)
+    izi_configure_executable(izi_editor_tests)
+    add_test(NAME izi_editor_tests COMMAND izi_editor_tests)
+endif()

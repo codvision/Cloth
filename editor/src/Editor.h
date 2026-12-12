@@ -2,6 +2,7 @@
 
 #include "Settings.h"
 #include "UndoStack.h"
+#include "gameplay/GameplayModel.h"
 
 #include <izi/asset/GamePackage.h>
 #include <izi/audio/SceneAudio.h>
@@ -53,13 +54,7 @@ enum class EntityPreset {
     Bridge,
     Rope,
     Lever,
-    // Gameplay framework (Actors com tipo): ver docs/GAMEPLAY.md
-    ActorEmpty,
-    PlayerCharacter,
-    NpcCharacter,
-    PlayerStart,
-    PlayerController,
-    AIController,
+    // Actors do gameplay framework: menu Gameplay (gameplay::Preset, Editor::createGameplay).
 };
 inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Empty,     EntityPreset::Cube,     EntityPreset::Sphere,
@@ -68,8 +63,6 @@ inline constexpr EntityPreset kAllPresets[] = {
     EntityPreset::Bridge,    EntityPreset::Rope,     EntityPreset::Lever,
     EntityPreset::Camera,    EntityPreset::CameraZone, EntityPreset::Trigger, EntityPreset::Lamp,     EntityPreset::Spotlight, EntityPreset::LightProbes, EntityPreset::Sound, EntityPreset::ReverbZone,
     EntityPreset::Backdrop,  EntityPreset::ForegroundSilhouette,
-    EntityPreset::ActorEmpty, EntityPreset::PlayerCharacter, EntityPreset::NpcCharacter,
-    EntityPreset::PlayerStart, EntityPreset::PlayerController, EntityPreset::AIController,
 };
 const char* presetLabel(EntityPreset preset);
 
@@ -146,6 +139,23 @@ public:
 
     // ---- Entidades ------------------------------------------------------
     Entity createEntity(EntityPreset preset);
+    // ---- Gameplay (Actors com tipo; ver docs/GAMEPLAY.md) ------------------
+    // Cria pelo modelo das janelas (a mesma fábrica do jogo), com desfazer: insere na cena,
+    // seleciona e abre a janela especializada do que foi criado.
+    Entity createGameplay(gameplay::Preset preset, bool openWindow = true);
+    // Actor de um tipo registrado qualquer (inclusive os do projeto), com desfazer.
+    Entity createActorOfType(const std::string& type, bool openWindow = true);
+    // Pede para abrir (e focar) uma janela de gameplay; `section` escolhe a aba (-1 = manter).
+    struct GameplayWindowRequest {
+        gameplay::Window window = gameplay::Window::ActorManager;
+        int section = -1;
+    };
+    void openGameplayWindow(gameplay::Window window, int section = -1) {
+        gameplayRequests_.push_back({window, section});
+    }
+    std::vector<GameplayWindowRequest> takeGameplayWindowRequests() { return std::exchange(gameplayRequests_, {}); }
+    // Padrões dos tipos de Actor (para "mudou do padrão"); refeito quando a cena é trocada.
+    gameplay::TypeDefaults& typeDefaults() { return typeDefaults_; }
     void duplicateSelected();
     void deleteSelected();
     void setSpawnPoint(const glm::vec3& point) { spawnPoint_ = point; }
@@ -448,6 +458,8 @@ private:
     std::filesystem::path importTarget_; // pasta do diálogo "Importar arquivos"
 
     ExportDraft exportDraft_;
+    std::vector<GameplayWindowRequest> gameplayRequests_;
+    gameplay::TypeDefaults typeDefaults_;
     std::future<PackageReport> exportTask_;
     void finishExport();
 };

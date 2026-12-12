@@ -30,6 +30,10 @@ struct EditorSettings {
     float codeFontSize = 15.0f;
     std::vector<std::filesystem::path> openScripts; // abas abertas, reabertas ao iniciar
 
+    // Janelas de gameplay abertas (títulos), reabertas ao iniciar; o lugar no docking fica
+    // no imgui.ini junto com o resto do layout.
+    std::vector<std::string> gameplayWindows;
+
     // Som do editor (prévia e modo de jogo)
     float volume = 0.8f;
     bool muted = false;

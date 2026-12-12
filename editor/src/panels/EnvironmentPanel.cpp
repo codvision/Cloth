@@ -272,57 +272,6 @@ void audioSection(Editor& editor, AudioEnvironment& a) {
 
 } // namespace
 
-// Combo com os tipos de Actor registrados que derivam de `base`.
-void actorTypeProperty(Editor& editor, const char* label, std::string& value, const char* base, const char* tooltip) {
-    ui::propertyRow(label, tooltip);
-    ImGui::PushID(label);
-    const ActorTypeRegistry& types = editor.scene().actorTypes();
-    const std::string preview = types.derivesFrom(value, base) ? value : value + " (tipo inválido)";
-    if (ImGui::BeginCombo("##v", preview.c_str())) {
-        for (const std::string& name : types.names()) {
-            if (!types.derivesFrom(name, base)) {
-                continue;
-            }
-            if (ImGui::Selectable(name.c_str(), name == value) && name != value) {
-                editor.execute("Ajustar GameMode", [&value, name] { value = name; });
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::PopID();
-}
-
-void gameModeSection(Editor& editor, GameModeSettings& mode) {
-    if (!ui::beginProperties("gamemode")) {
-        return;
-    }
-    ui::propertyRow("Criar o jogador",
-                    "Automático: usa o Pawn do jogador que já está na cena; se não houver, cria o Pawn "
-                    "padrão no Início do jogador. Sempre no início: cria um novo mesmo que haja um. "
-                    "Nunca: a cena cuida disso (scripts).");
-    if (ImGui::BeginCombo("##politica", playerSpawnPolicyLabel(mode.policy))) {
-        for (PlayerSpawnPolicy policy :
-             {PlayerSpawnPolicy::Auto, PlayerSpawnPolicy::AtPlayerStart, PlayerSpawnPolicy::Disabled}) {
-            if (ImGui::Selectable(playerSpawnPolicyLabel(policy), policy == mode.policy) && policy != mode.policy) {
-                editor.execute("Ajustar GameMode", [&mode, policy] { mode.policy = policy; });
-            }
-        }
-        ImGui::EndCombo();
-    }
-    actorTypeProperty(editor, "Pawn padrão", mode.defaultPawn, "Pawn", "Tipo de Actor criado para o jogador.");
-    ui::textProperty(editor, "Prefab do Pawn", mode.defaultPawnPrefab, "Ajustar GameMode");
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Opcional: um prefab do projeto (prefabs/heroi.izprefab) no lugar do tipo acima.");
-    }
-    actorTypeProperty(editor, "Controlador", mode.playerController, "PlayerController",
-                      "Tipo do controlador do jogador criado quando a cena não tem um.");
-    ui::textProperty(editor, "Marca do início", mode.startTag, "Ajustar GameMode");
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Vazio: o primeiro Início do jogador ativo. Com marca: só o que tiver a mesma.");
-    }
-    ui::endProperties();
-}
-
 void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open) {
     if (!ImGui::Begin(window::kEnvironment, open)) {
         ImGui::End();
@@ -486,8 +435,17 @@ void EnvironmentPanel::draw(Editor& editor, SceneRenderer& renderer, bool* open)
         ui::endProperties();
     }
 
+    // O GameMode tem janela própria (Janela > Gameplay): regras, inícios e verificação.
     ImGui::SeparatorText("Jogo (GameMode)");
-    gameModeSection(editor, scene.gameMode());
+    {
+        const GameModeSettings& mode = scene.gameMode();
+        ImGui::TextDisabled("%s · Pawn %s · %s", playerSpawnPolicyLabel(mode.policy),
+                            mode.defaultPawnPrefab.empty() ? mode.defaultPawn.c_str() : mode.defaultPawnPrefab.c_str(),
+                            mode.playerController.c_str());
+        if (ImGui::Button("Abrir janela Jogo (GameMode)", ImVec2(-FLT_MIN, 0.0f))) {
+            editor.openGameplayWindow(gameplay::Window::GameMode);
+        }
+    }
 
     ImGui::Spacing();
     if (ImGui::Button("Restaurar padrões")) {

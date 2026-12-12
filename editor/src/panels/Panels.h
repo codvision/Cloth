@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorCamera.h"
+#include "gameplay/GameplayModel.h"
 
 #include <izi/core/Profiler.h>
 #include <izi/core/UUID.h>
@@ -14,7 +15,10 @@
 #include <glm/vec2.hpp>
 #include <imgui.h>
 
+#include <array>
 #include <cstdint>
+#include <string_view>
+#include <utility>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -29,6 +33,7 @@ namespace izi {
 struct AnimationGraph;
 struct AnimatorComponent;
 struct AnimatorStateComponent;
+struct CameraFraming;
 struct GpuModel;
 class Input;
 class RenderDevice;
@@ -52,6 +57,56 @@ inline constexpr const char* kControls = "Controles do jogo";
 inline constexpr const char* kAnimation = "Animação";
 inline constexpr const char* kProfiler = "Profiler";
 } // namespace window
+
+// Partes do inspetor reaproveitadas pelas janelas de gameplay (mesmos widgets, com desfazer).
+namespace inspector {
+// Desenha o editor detalhado de um componente (chave do arquivo: "characterController"...).
+// false se a entidade não tem o componente.
+bool drawComponent(Editor& editor, Entity entity, std::string_view key);
+// Combo com as ações do mapa de controles do projeto.
+void actionProperty(Editor& editor, const char* label, std::string& value);
+void framingProperties(Editor& editor, CameraFraming& framing, bool follow, const char* undoLabel);
+} // namespace inspector
+
+// Itens de criação de Actors (menus Entidade > Gameplay, "+ Criar", Hierarquia).
+void gameplayCreateMenu(Editor& editor);
+// Itens "Abrir no Editor de ..." do menu de contexto da hierarquia (só para Actors).
+void gameplayContextItems(Editor& editor, Entity entity);
+
+// As seis janelas de gameplay (Actors, Editor de Actor, Editor de Character, Editor de
+// PlayerCharacter, Controllers e Jogo/GameMode). Guardam só UUIDs: tudo é procurado na
+// cena a cada quadro, então apagar, trocar de cena ou desfazer nunca deixa referência solta.
+class GameplayWindows {
+public:
+    GameplayWindows();
+    ~GameplayWindows();
+    GameplayWindows(const GameplayWindows&) = delete;
+    GameplayWindows& operator=(const GameplayWindows&) = delete;
+
+    void draw(Editor& editor, const Input& input);
+    void windowMenuItems();                   // Janela > Gameplay
+    bool consumeControlsRequest() { return std::exchange(controlsRequested_, false); }
+    bool isOpen(gameplay::Window window) const { return open_[static_cast<std::size_t>(window)]; }
+
+    struct State; // estado de cada janela (filtros, alvos fixados, abas)
+
+private:
+    void drawActorManager(Editor& editor);
+    void drawActorEditor(Editor& editor);
+    void drawCharacterEditor(Editor& editor);
+    void drawPlayerEditor(Editor& editor, const Input& input);
+    void drawControllerEditor(Editor& editor, const Input& input);
+    void drawGameMode(Editor& editor);
+    void syncSettings(Editor& editor);
+
+    std::array<bool, gameplay::kWindowCount> open_{};
+    std::array<bool, gameplay::kWindowCount> savedOpen_{};
+    std::array<int, gameplay::kWindowCount> requestedTab_{};
+    bool loaded_ = false;
+    bool controlsRequested_ = false;
+    std::uint64_t generation_ = 0;
+    std::unique_ptr<State> state_;
+};
 
 // Tempo de CPU por zona, etapas da GPU, histórico de quadros e capturas para o Perfetto.
 class ProfilerPanel {

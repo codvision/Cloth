@@ -107,6 +107,7 @@ EditorSettings EditorSettings::load() {
     keep(settings.snapScale, 0.01f, 5.0f, defaults.snapScale);
     keep(settings.codeFontSize, 10.0f, 32.0f, defaults.codeFontSize);
     keep(settings.volume, 0.0f, 1.0f, defaults.volume);
+    read(j, "gameplayWindows", settings.gameplayWindows);
     std::vector<std::string> scripts;
     read(j, "openScripts", scripts);
     for (const std::string& s : scripts) {
@@ -140,6 +141,7 @@ void EditorSettings::save() const {
     j["snapScale"] = snapScale;
     j["internalCodeEditor"] = internalCodeEditor;
     j["codeFontSize"] = codeFontSize;
+    j["gameplayWindows"] = gameplayWindows;
     j["openScripts"] = json::array();
     for (const auto& p : openScripts) {
         j["openScripts"].push_back(toUtf8(p));

@@ -1461,6 +1461,47 @@ void addComponentMenu(Editor& editor, Entity entity, TypeList<T...>) {
 
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Partes do inspetor usadas pelas janelas de gameplay (os mesmos widgets, com desfazer)
+// ---------------------------------------------------------------------------
+namespace inspector {
+
+namespace {
+template <class... T>
+bool drawByKey(DrawContext& ctx, std::string_view key, TypeList<T...>) {
+    bool drawn = false;
+    (
+        [&] {
+            if (!drawn && key == T::kKey && ctx.entity.has<T>()) {
+                ImGui::PushID(T::kKey);
+                izi::editor::drawComponent(ctx, ctx.entity.get<T>());
+                ImGui::PopID();
+                drawn = true;
+            }
+        }(),
+        ...);
+    return drawn;
+}
+} // namespace
+
+bool drawComponent(Editor& editor, Entity entity, std::string_view key) {
+    if (!entity) {
+        return false;
+    }
+    DrawContext ctx{editor, entity};
+    return drawByKey(ctx, key, SerializableComponents{});
+}
+
+void actionProperty(Editor& editor, const char* label, std::string& value) {
+    izi::editor::actionProperty(editor, label, value);
+}
+
+void framingProperties(Editor& editor, CameraFraming& framing, bool follow, const char* undoLabel) {
+    izi::editor::framingProperties(editor, framing, follow, undoLabel);
+}
+
+} // namespace inspector
+
 namespace {
 
 // Faixa de instância de prefab: de onde veio, o que mudou e os botões Aplicar/Reverter/Desligar.

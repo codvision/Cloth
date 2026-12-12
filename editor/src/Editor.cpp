@@ -104,12 +104,6 @@ const char* presetLabel(EntityPreset preset) {
     case EntityPreset::Lever:                return "Alavanca";
     case EntityPreset::Backdrop:             return "Cenário de fundo";
     case EntityPreset::ForegroundSilhouette: return "Silhueta de primeiro plano";
-    case EntityPreset::ActorEmpty:           return "Actor";
-    case EntityPreset::PlayerCharacter:      return "Personagem do jogador";
-    case EntityPreset::NpcCharacter:         return "Personagem com IA";
-    case EntityPreset::PlayerStart:          return "Início do jogador";
-    case EntityPreset::PlayerController:     return "Controlador do jogador";
-    case EntityPreset::AIController:         return "Controlador de IA";
     }
     return "?";
 }
@@ -304,49 +298,8 @@ Entity Editor::buildPreset(EntityPreset preset) {
         return UUID::null();
     };
 
-    // Monta o Actor de um tipo registrado (os mesmos componentes do spawn no jogo).
-    auto actorType = [&](const char* type) {
-        std::string error;
-        if (!scene_.actorTypes().apply(type, Actor::of(scene_, e), error)) {
-            log::error("Não foi possível montar o Actor \"{}\": {}", type, error);
-        }
-    };
-    // Corpo provisório (caixa vermelha) como filho: troque por um modelo animado.
-    auto characterBody = [&](glm::vec4 color) {
-        Entity body = scene_.createEntity("Corpo");
-        auto& bodyTransform = body.get<TransformComponent>();
-        bodyTransform.position = ground + glm::vec3(0.0f, 0.0f, 0.85f);
-        bodyTransform.scale = {0.6f, 0.45f, 1.7f};
-        MeshRendererComponent renderer;
-        renderer.color = color;
-        body.add<MeshRendererComponent>(renderer);
-        body.add<LayerComponent>(LayerComponent{DepthLayer::Gameplay});
-        scene_.setParent(body, e);
-    };
-
     switch (preset) {
     case EntityPreset::Empty:
-        break;
-    case EntityPreset::ActorEmpty:
-        actorType("Actor");
-        break;
-    case EntityPreset::PlayerCharacter:
-        actorType("PlayerCharacter");
-        characterBody({0.75f, 0.12f, 0.08f, 1.0f});
-        break;
-    case EntityPreset::NpcCharacter:
-        actorType("Character");
-        e.get<PawnComponent>().autoPossess = AutoPossess::AI; // ganha um AIController no jogo
-        characterBody({0.15f, 0.35f, 0.75f, 1.0f});
-        break;
-    case EntityPreset::PlayerStart:
-        actorType("PlayerStart");
-        break;
-    case EntityPreset::PlayerController:
-        actorType("PlayerController");
-        break;
-    case EntityPreset::AIController:
-        actorType("AIController");
         break;
     case EntityPreset::Cube:
         layer(DepthLayer::Gameplay);
@@ -649,6 +602,48 @@ Entity Editor::createEntity(EntityPreset preset) {
     execute(std::format("Criar {}", presetLabel(preset)), [&] { created = buildPreset(preset); });
     select(created);
     return created;
+}
+
+Entity Editor::createGameplay(gameplay::Preset preset, bool openWindow) {
+    if (!isEditing()) {
+        notify("Pare o jogo (F5) para criar Actors pelo editor; no jogo, use spawnActor.", true);
+        return {};
+    }
+    // Z para cima: nasce no chão (z = 0), sob o centro da vista.
+    const glm::vec3 ground{spawnPoint_.x, spawnPoint_.y, 0.0f};
+    Actor created;
+    std::string error;
+    execute(std::format("Criar {}", gameplay::presetLabel(preset)),
+            [&] { created = gameplay::createPreset(scene_, preset, ground, &error); });
+    if (!created) {
+        notify("Não foi possível criar: " + error, true);
+        return {};
+    }
+    select(created.entity());
+    if (openWindow) {
+        openGameplayWindow(gameplay::windowForPreset(preset));
+    }
+    return created.entity();
+}
+
+Entity Editor::createActorOfType(const std::string& type, bool openWindow) {
+    if (!isEditing()) {
+        notify("Pare o jogo (F5) para criar Actors pelo editor; no jogo, use spawnActor.", true);
+        return {};
+    }
+    const glm::vec3 ground{spawnPoint_.x, spawnPoint_.y, 0.0f};
+    Actor created;
+    std::string error;
+    execute("Criar " + type, [&] { created = gameplay::createOfType(scene_, type, ground, &error); });
+    if (!created) {
+        notify("Não foi possível criar \"" + type + "\": " + error, true);
+        return {};
+    }
+    select(created.entity());
+    if (openWindow) {
+        openGameplayWindow(gameplay::bestWindowFor(scene_, created.handle()));
+    }
+    return created.entity();
 }
 
 void Editor::duplicateSelected() {
@@ -1046,6 +1041,7 @@ void Editor::resetScene(bool demo) {
     selection_ = UUID::null();
     ++version_;
     ++sceneGeneration_;
+    typeDefaults_.clear(); // a cena nova pode registrar outros tipos
     dirty_ = false;
     notify(demo ? "Cena de demonstração criada" : "Nova cena criada");
 }
@@ -1167,6 +1163,7 @@ bool Editor::loadFrom(const std::filesystem::path& path) {
     selection_ = UUID::null();
     ++version_;
     ++sceneGeneration_;
+    typeDefaults_.clear(); // a cena nova pode registrar outros tipos
     dirty_ = false;
     prefabCache_.clear();
     const int updated = syncPrefabs(); // prefabs que mudaram com a cena fechada
